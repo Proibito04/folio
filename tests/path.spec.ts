@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { PDFDocument } from 'pdf-lib'
-import type { Workspace } from '../lib/types'
+import type { Notebook, Workspace } from '../lib/types'
 
 test.use({ baseURL: 'http://127.0.0.1:3179' })
 
@@ -148,6 +148,105 @@ test('interrupt cancels grading and a failed checkpoint can be retried without l
   await page.getByRole('button', { name: 'Correggi' }).click()
   await expect(page.getByText('Parzialmente corretta')).toBeVisible()
   await expect.poll(async () => (await course(page)).course.attempts.length).toBe(1)
+})
+
+test('guided lesson clock saves the last seconds on exit, step changes and completion', async ({ page }) => {
+  await page.clock.install()
+  await prepareLesson(page)
+  const start = page.getByRole('button', { name: 'Studia Limitare i privilegi' })
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000)
+  await start.click()
+  const timer = page.getByRole('timer')
+  await expect(timer).toContainText('00:00')
+  await page.clock.runFor(3000)
+  await expect(timer).toContainText('00:03')
+  await page.getByRole('button', { name: 'Salva ed esci' }).click()
+  await expect.poll(async () => (await course(page)).place?.seconds).toBe(3)
+  await page.clock.fastForward(120000)
+  await page.getByRole('button', { name: 'Continua' }).click()
+  await expect(timer).toContainText('00:03')
+  await page.clock.fastForward(4000)
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  await expect.poll(async () => (await course(page)).place?.seconds).toBe(7)
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  await page.clock.fastForward(2000)
+  await page.getByRole('button', { name: 'Salta e termina' }).click()
+  await expect(page.getByText('00:09 di studio')).toBeVisible()
+  await page.clock.fastForward(60000)
+  await expect.poll(async () => (await course(page)).studied).toBe(9)
+  expect((await course(page)).place).toBeUndefined()
+})
+
+test('an interruption freezes the clock through a lost response and one made on another device', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await prepareLesson(page)
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000)
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  const timer = page.getByRole('timer')
+  const resume = page.getByRole('button', { name: 'Riprendi lezione' })
+  await expect.poll(async () => (await course(page)).place?.seconds).toBe(0)
+  await page.clock.fastForward(12000)
+  // The server saves the interruption, but its answer never arrives.
+  await page.route(
+    '**/api/state',
+    async (route) => {
+      await route.fetch()
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: 'Interrompi lezione' }).click()
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(resume).toBeEnabled()
+  await expect(page.getByText('00:12 di studio')).toBeVisible()
+  await page.clock.fastForward(90000)
+  expect((await course(page)).place).toMatchObject({ paused: true, seconds: 12 })
+  await resume.click()
+  await expect(timer).toContainText('00:12')
+  await expect.poll(async () => (await course(page)).place?.paused).toBe(false)
+
+  // Another device interrupts at 20 seconds, while this one goes on until its next save.
+  const { workspace, rev } = await (await page.request.get('/api/state')).json()
+  const place = workspace.books.find((b: Notebook) => b.id === workspace.current).place
+  Object.assign(place, { paused: true, seconds: 20 })
+  const headers = { origin: new URL(page.url()).origin }
+  expect((await page.request.post('/api/state', { data: { workspace, rev }, headers })).ok()).toBe(true)
+  await page.clock.fastForward(30000)
+  await expect(page.getByText('00:20 di studio')).toBeVisible()
+  await page.reload()
+  await resume.click()
+  await expect(timer).toContainText('00:20')
+  await page.clock.fastForward(3000)
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  await expect.poll(async () => (await course(page)).place).toMatchObject({ step: 1, seconds: 23 })
+})
+
+test('leaving through the menu while an answer is graded still records the grade', async ({ page }) => {
+  await prepareLesson(page)
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  await page.getByLabel('La tua risposta').fill('Accesso in sola lettura')
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(
+    '**/api/path',
+    async (route) => {
+      await held
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  const grading = page.waitForRequest('**/api/path')
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await grading
+  await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
+  release()
+  await expect.poll(async () => (await course(page)).course.attempts.length).toBe(1)
+  await page.getByRole('button', { name: 'Continua' }).click()
+  await expect(page.getByText('Parzialmente corretta')).toBeVisible()
 })
 
 test('from slides to an approved path, a lesson, corrected exercises and a review', async ({ page }) => {

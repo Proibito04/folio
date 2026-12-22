@@ -60,7 +60,7 @@ Each day before the exam is a potential session. Folio reserves a share of the e
 
 The planner uses your actual first-attempt times to adjust estimates unless you override them. Mistakes and assisted answers get priority. Correct answers are due again after one day, then after 3, 7 and 14 days of successful unaided practice. For two-skill topics, both explaining and applying must be demonstrated. Two unaided successes on different days are required for confirmation. Ungraded work has no effect on a correct streak. The intervals and minute estimates are pilot assumptions.
 
-The study timer counts visible, unpaused time. When it runs out you can finish the current activity. Unfinished topics remain in the next plan. The timed mock uses elapsed wall time instead.
+The study timer counts visible, unpaused time. It advances in the browser and saves every 30 seconds, when the page is hidden or closed, and at every step, so it needs no request per second. After a reload or a failed save it continues from the last second studied. If another device saved first, the later time of the same lesson is kept. Conflicting answers still ask you to reload. The logic is in [lib/lesson-clock.ts](lib/lesson-clock.ts). When it runs out you can finish the current activity. Unfinished topics remain in the next plan. The timed mock uses elapsed wall time instead.
 
 ### Lesson states
 
@@ -73,7 +73,7 @@ A guided lesson or review is saved as `place`, a standalone session as `session`
 | Interrupted | `paused: true` | Resuming sets `paused: false` |
 | Finished | removed, its time added to `studied` | |
 
-Interrupting saves the exact elapsed time (`place.seconds` or `session.elapsed`) in the same write as `paused`. Nothing adds time while `paused` is true. `stepStarted` is on that same clock, so the time of one answer also excludes interruptions. Resuming stays disabled until the interruption is saved. If saving fails, **Retry** sends it again. The server rejects negative times and malformed flags, and a save from an older revision cannot undo an interruption.
+Interrupting saves the exact elapsed time (`place.seconds` or `session.elapsed`) in the same write as `paused`. The lesson clock runs only in the active state. Nothing adds time while `paused` is true, and an interruption from another device also stops the clock at the time saved there. `stepStarted` is on that same clock, so the time of one answer also excludes interruptions. Resuming stays disabled until the interruption is saved. If saving fails, **Retry** sends it again. The server rejects negative times and malformed flags, and a save from an older revision cannot undo an interruption.
 
 ## Optional ChatGPT access
 

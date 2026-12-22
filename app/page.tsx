@@ -13,8 +13,9 @@ import {
   UserRound,
 } from 'lucide-react'
 import { localDay } from '../lib/dates'
-import { message, request, type Actions, type Screen } from '../lib/client'
-import type { Workspace, Notebook, Ref, Activity, Session } from '../lib/types'
+import { message, request, RequestError, type Actions, type Screen } from '../lib/client'
+import { reconcileClocks } from '../lib/lesson-clock'
+import type { Workspace, Ref, Activity, Session } from '../lib/types'
 import { Settings, type Accounts } from '../components/Account'
 import { TimeOfDayPhoto } from '../components/TimeOfDayPhoto'
 import { Today } from '../components/Today'
@@ -121,6 +122,7 @@ export default function Home() {
     if (saving.current) return
     saving.current = true
     setSavingChanges(true)
+    let reconciled = false
     try {
       while (pending.current) {
         const next = pending.current
@@ -147,7 +149,24 @@ export default function Home() {
               },
             }
           : { workspace: next }
-        const data = await request('state', { ...payload, rev: revision.current })
+        let data
+        try {
+          data = await request('state', { ...payload, rev: revision.current })
+        } catch (e) {
+          // A matching revision acknowledges the exact time sent. On drift (including
+          // a lost response), fetch the authoritative progress and retry at most once.
+          if (reconciled || !saved || !(e instanceof RequestError) || e.status !== 409) throw e
+          const fresh = await request('state')
+          const merged = reconcileClocks(saved, pending.current, fresh.workspace)
+          if (!merged) throw e
+          reconciled = true
+          revision.current = fresh.rev
+          persisted.current = fresh.workspace
+          pending.current = merged === fresh.workspace ? undefined : merged
+          latest.current = merged
+          setWorkspace(merged)
+          continue
+        }
         persisted.current = next
         revision.current = data.rev
         if (next === pending.current) pending.current = undefined
@@ -160,6 +179,14 @@ export default function Home() {
       setSavingChanges(false)
     }
   }, [])
+  useEffect(() => {
+    // A final checkpoint can fail even after the player has unmounted.
+    const retry = () => {
+      if (pending.current) void flush()
+    }
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [flush])
   function commit(value: Workspace) {
     latest.current = pending.current = value
     setWorkspace(value)
@@ -167,11 +194,13 @@ export default function Home() {
   }
   // Bound to the course on screen: a correction can arrive after switching.
   const id = workspace?.current
-  const update = useCallback(
-    (patch: Partial<Notebook>) => {
+  const update = useCallback<Actions['update']>(
+    (patch) => {
       const w = latest.current!
-      if (round !== restarts.current || !w.books.some((b) => b.id === id)) return
-      commit({ ...w, books: w.books.map((b) => (b.id === id ? { ...b, ...patch } : b)) })
+      const current = w.books.find((b) => b.id === id)
+      if (round !== restarts.current || !current) return
+      const change = typeof patch === 'function' ? patch(current) : patch
+      if (change) commit({ ...w, books: w.books.map((b) => (b.id === id ? { ...b, ...change } : b)) })
     },
     [flush, id, round],
   )

@@ -103,9 +103,8 @@ export function ExerciseCard({
     seconds: Math.min(1200, Math.max(0, elapsed() - (retryStarted ?? stepStarted))),
   })
   function finish(value: Answered) {
-    if (!alive.current || signal.aborted) return
     answered(value)
-    setError('')
+    if (alive.current) setError('')
   }
 
   async function submit() {

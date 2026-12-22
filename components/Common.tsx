@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, FileText, Pause, Play, X, Sparkles } from 'luc
 import { lookup, message, request } from '../lib/client'
 import type { Actions } from '../lib/client'
 import { clock } from '../lib/dates'
+import { useLessonClock } from './useLessonClock'
 import type { Ref } from '../lib/types'
 
 export function Modal({
@@ -75,6 +76,8 @@ export function Paused({ actions }: { actions: Actions }) {
   const { book, saveStatus, resume, go } = actions
   const { place, session } = book
   const review = place?.kind === 'review'
+  // The saved time replaces this tab's snapshot, which can be ahead if another device interrupted.
+  const { seconds } = useLessonClock(actions, place ? 'place' : 'session', false)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   return (
@@ -84,8 +87,8 @@ export function Paused({ actions }: { actions: Actions }) {
       </h2>
       <p>
         {place
-          ? 'Passaggio ' + (place.step + 1) + ' · ' + clock(place.seconds) + ' di studio'
-          : 'Activity ' + (session!.index + 1) + ' · ' + clock(session!.elapsed) + ' studied'}
+          ? 'Passaggio ' + (place.step + 1) + ' · ' + clock(seconds) + ' di studio'
+          : 'Activity ' + (session!.index + 1) + ' · ' + clock(seconds) + ' studied'}
       </p>
       <p role="status">
         {place

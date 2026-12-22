@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   ArrowRight,
   ArrowLeft,
@@ -18,30 +18,14 @@ import { planSession, statusFor } from '../lib/planner'
 import type { Session, Lesson, Feedback, Attempt } from '../lib/types'
 import { Paused, References, Send } from './Common'
 import { Clarify } from './Clarify'
+import { useLessonClock } from './useLessonClock'
 
 export function Study(actions: Actions) {
   const { book, today, update, go } = actions
   const { course, session: s } = book
   const [summary, setSummary] = useState<{ id: string; seconds: number }>()
   const [send, setSend] = useState<'lesson' | 'feedback'>()
-  const [seconds, setSeconds] = useState(s?.elapsed || 0)
-  const current = useRef(s)
-  current.current = s
-  useEffect(() => {
-    if (!s || s.paused) return
-    let time = s.elapsed
-    let then = Date.now()
-    const timer = setInterval(() => {
-      const now = Date.now()
-      const increment = Math.min(Math.round((now - then) / 1000), 2)
-      then = now
-      if (document.hidden || !current.current) return
-      time += increment
-      setSeconds(time)
-      if (time - current.current.elapsed >= 5) update({ session: { ...current.current, elapsed: time } })
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [s?.id, s?.paused, update])
+  const timer = useLessonClock(actions, 'session', !!s && !s.paused)
   if (!s) {
     const plan = planSession(course, today, book.time?.day === today ? book.time.minutes : course.minutes)
     const done = course.attempts.filter((a) => a.sessionId === summary?.id)
@@ -90,13 +74,7 @@ export function Study(actions: Actions) {
             </button>
           ) : (
             duration > 0 && (
-              <button
-                className="primary"
-                onClick={() => {
-                  setSeconds(0)
-                  actions.start(plan.activities, duration)
-                }}
-              >
+              <button className="primary" onClick={() => actions.start(plan.activities, duration)}>
                 Start session <ArrowRight size={17} />
               </button>
             )
@@ -114,7 +92,7 @@ export function Study(actions: Actions) {
   const lesson = s.lesson?.keyPoints.length ? s.lesson : lessonFor(course, activity, s.variant)
   const attempt = course.attempts.find((a) => a.id === s.attemptId)
   const status = statusFor(course, obj.id, today)
-  const remaining = Math.max(0, s.minutes * 60 - seconds)
+  const remaining = Math.max(0, s.minutes * 60 - timer.seconds)
   const studyRefs = obj.refs.flatMap((r) => excerpt(course, r)).slice(0, 5)
   const patterns = course.sources
     .filter((src) => !src.heldOut)
@@ -135,12 +113,13 @@ export function Study(actions: Actions) {
       lesson.refs.every((ref) => studyRefs.some((p) => p.page === ref.page && p.sourceId === ref.sourceId)))
   const last = s.index === s.activities.length - 1
   function patch(changes: Partial<Session>) {
-    update({ session: { ...session, lesson, elapsed: seconds, ...changes } })
+    update({ session: { ...session, lesson, elapsed: timer.read(), ...changes } })
   }
   function pause() {
     if (!session.paused) patch({ paused: true })
   }
   function grade(value: Feedback, ai = false) {
+    const seconds = timer.read()
     const result: Attempt = {
       ...value,
       ai,
@@ -173,15 +152,16 @@ export function Study(actions: Actions) {
       hint: false,
       retry: true,
       stage: scratch ? 'learn' : 'question',
-      stepStarted: seconds,
+      stepStarted: timer.read(),
     })
   }
   function finish() {
+    const seconds = timer.read()
     update({ session: undefined, studied: (book.studied || 0) + seconds })
     setSummary({ id: session.id, seconds })
   }
   function advance() {
-    if (last || !remaining) {
+    if (last || timer.read() >= session.minutes * 60) {
       finish()
       return
     }
@@ -190,7 +170,7 @@ export function Study(actions: Actions) {
     patch({
       index: session.index + 1,
       stage: state.attempted ? 'question' : 'learn',
-      stepStarted: seconds,
+      stepStarted: timer.read(),
       lesson: undefined,
       attemptId: undefined,
       assisted: false,
@@ -221,7 +201,7 @@ export function Study(actions: Actions) {
               onClick={() =>
                 patch({
                   activities: session.activities.slice(0, s.index + 1),
-                  minutes: Math.min(session.minutes, Math.ceil(seconds / 60) + activity.minutes),
+                  minutes: Math.min(session.minutes, Math.ceil(timer.read() / 60) + activity.minutes),
                 })
               }
             >
@@ -229,7 +209,7 @@ export function Study(actions: Actions) {
               Shorten session
             </button>
           )}
-          <span className="row">
+          <span className="row" role="timer">
             <Clock3 size={17} />
             {clock(remaining)}
           </span>

@@ -5,10 +5,11 @@ import { clock, shift } from '../lib/dates'
 import { partMinutes, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
 import { statusFor } from '../lib/planner'
-import type { Attempt, Place, Ref } from '../lib/types'
+import type { Attempt, Notebook, Place, Ref } from '../lib/types'
 import { References } from './Common'
 import { ExerciseCard, verdicts, type Answered } from './Exercise'
 import { LessonView } from './Lesson'
+import { useLessonClock } from './useLessonClock'
 import styles from './Path.module.css'
 
 export const dayName = (day: string, today: string) =>
@@ -32,8 +33,6 @@ export function Player({
   finished: (place: Place) => void
 }) {
   const { book, today, update } = actions
-  const latest = useRef(book)
-  latest.current = book
   const place = book.place!
   const [activity] = useState(() => new AbortController())
   const initialSeconds = useRef(place.seconds)
@@ -49,33 +48,15 @@ export function Player({
   const index = Math.min(place.step, steps.length - 1)
   const step = steps[index]
   const last = index === steps.length - 1
+  const timer = useLessonClock(actions, 'place', !!step)
 
-  // PathPage only mounts this player while active. Snapshot the visible time
-  // between ten-second saves on pause, step changes and completion.
-  const visibleSince = useRef<number | null>(null)
-  const elapsed = () =>
-    visibleSince.current === null
-      ? latest.current.place!.seconds
-      : Math.max(latest.current.place!.seconds, Math.floor((Date.now() - visibleSince.current) / 1000))
   const patch = (change: Partial<Place>) => {
-    const current = latest.current.place
-    if (current && !activity.signal.aborted) update({ place: { ...current, seconds: elapsed(), ...change } })
+    update(({ place: current }) =>
+      current?.id === place.id && !activity.signal.aborted
+        ? { place: { ...current, seconds: timer.read(), ...change } }
+        : undefined,
+    )
   }
-  useEffect(() => {
-    function visibility() {
-      if (visibleSince.current !== null) patch({})
-      visibleSince.current = document.hidden ? null : Date.now() - latest.current.place!.seconds * 1000
-    }
-    visibility()
-    const timer = setInterval(() => {
-      if (!document.hidden) patch({})
-    }, 10000)
-    document.addEventListener('visibilitychange', visibility)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', visibility)
-    }
-  }, [place.id, update, activity])
   useEffect(() => {
     window.scrollTo({ top: 0 })
   }, [index])
@@ -94,27 +75,35 @@ export function Player({
   const attemptFor = (id: string) =>
     book.course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === id)
   function record(e: Exercise, value: Answered) {
-    const { course, place } = latest.current
-    if (!place || activity.signal.aborted) return
-    const inputs = { ...place.inputs }
-    delete inputs[e.id]
-    const attempt: Attempt = {
-      ...value,
-      id: crypto.randomUUID(),
-      sessionId: place.id,
-      exerciseId: e.id,
-      objectiveId: e.objectiveId,
-      day: today,
-      skill: e.skill,
-      question: value.review?.lang === 'en' && 'questionEn' in e ? e.questionEn : e.question,
-      refs: e.refs,
-      variation:
-        course.attempts.some((a) => a.objectiveId === e.objectiveId) &&
-        !course.attempts.some((a) => a.exerciseId === e.id),
-    }
-    update({
-      course: { ...course, attempts: [...course.attempts, attempt] },
-      place: { ...place, seconds: elapsed(), inputs, draft: undefined },
+    // Grading can end after the student has left this step or lesson, but not after an interruption.
+    if (activity.signal.aborted) return
+    update(({ course, place: current }) => {
+      const attempt: Attempt = {
+        ...value,
+        id: crypto.randomUUID(),
+        sessionId: place.id,
+        exerciseId: e.id,
+        objectiveId: e.objectiveId,
+        day: today,
+        skill: e.skill,
+        question: value.review?.lang === 'en' && 'questionEn' in e ? e.questionEn : e.question,
+        refs: e.refs,
+        variation:
+          course.attempts.some((a) => a.objectiveId === e.objectiveId) &&
+          !course.attempts.some((a) => a.exerciseId === e.id),
+      }
+      const change: Partial<Notebook> = { course: { ...course, attempts: [...course.attempts, attempt] } }
+      if (current?.id === place.id) {
+        const inputs = { ...current.inputs }
+        delete inputs[e.id]
+        change.place = {
+          ...current,
+          inputs,
+          seconds: Math.max(current.seconds, timer.read()),
+          draft: current.step === index ? undefined : current.draft,
+        }
+      }
+      return change
     })
   }
   const card = (e: Exercise) => (
@@ -123,7 +112,7 @@ export function Player({
       exercise={e}
       book={book.id}
       signal={activity.signal}
-      elapsed={elapsed}
+      elapsed={timer.read}
       stepStarted={stepStarted}
       attempt={attemptFor(e.id)}
       online={actions.ai}
@@ -158,19 +147,18 @@ export function Player({
     />
   )
   function interrupt(exit: boolean) {
-    if (activity.signal.aborted) return
+    patch({ paused: true, stepStarted })
     activity.abort()
-    update({ place: { ...place, paused: true, seconds: elapsed(), stepStarted } })
     if (exit) actions.go('Today')
   }
   function moveTo(step: number) {
-    patch({ step, stepStarted: elapsed(), draft: undefined, inputs: undefined, consulted: undefined })
+    patch({ step, stepStarted: timer.read(), draft: undefined, inputs: undefined, consulted: undefined })
   }
   function advance() {
     if (last) {
-      const completed = { ...place, seconds: elapsed() }
-      update({ place: undefined, studied: (book.studied || 0) + completed.seconds })
-      finished(completed)
+      const seconds = timer.read()
+      update({ place: undefined, studied: (book.studied || 0) + seconds })
+      finished({ ...place, seconds })
     } else moveTo(index + 1)
   }
 
@@ -188,9 +176,9 @@ export function Player({
           <ArrowLeft size={17} />
           Salva ed esci
         </button>
-        <span className="row muted small">
+        <span className="row muted small" role="timer">
           <Clock3 size={16} />
-          {clock(place.seconds)}
+          {clock(timer.seconds)}
           {minutes > 0 && ' di circa ' + minutes + ' min'}
         </span>
         <button className="secondary" autoFocus={place.paused === false} onClick={() => interrupt(false)}>

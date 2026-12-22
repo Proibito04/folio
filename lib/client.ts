@@ -3,7 +3,7 @@ export type Screen = 'Today' | 'Course' | 'Percorso' | 'Study' | 'Exam'
 export type Actions = {
   book: Notebook
   today: string
-  update: (patch: Partial<Notebook>) => void
+  update: (patch: Partial<Notebook> | ((latest: Notebook) => Partial<Notebook> | undefined)) => void
   saveStatus: 'saving' | 'saved' | 'error'
   go: (screen: Screen) => void
   start: (activities: Activity[], minutes: number) => void
@@ -15,6 +15,14 @@ export type Actions = {
   create: () => void
   settings: () => void
   ai: boolean
+}
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
 }
 export async function request(url: string, body?: unknown, signal?: AbortSignal) {
   const payload = body === undefined ? undefined : JSON.stringify(body)
@@ -33,7 +41,7 @@ export async function request(url: string, body?: unknown, signal?: AbortSignal)
   if (!res.headers.get('content-type')?.includes('application/json'))
     throw Error('Could not reach Folio. Make sure the local server is running.')
   const data = await res.json()
-  if (!res.ok) throw Error(data.error || 'Could not save your changes.')
+  if (!res.ok) throw new RequestError(data.error || 'Could not save your changes.', res.status)
   return data
 }
 export function lookup(course: Course, ref: Ref) {
