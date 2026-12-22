@@ -21,6 +21,7 @@ import type { Actions } from '../lib/client'
 import { formatDate } from '../lib/dates'
 import { planSession, statusFor, examStats, inScope } from '../lib/planner'
 import { References, Modal } from './Common'
+import { TimeOfDayPhoto } from './TimeOfDayPhoto'
 const kinds = {
   review: { title: 'Review', Icon: RefreshCw },
   new: { title: 'New topic', Icon: BookOpen },
@@ -66,7 +67,7 @@ export function Today(actions: Actions) {
   return (
     <>
       <section className="hero">
-        <div className="heroArt" aria-hidden />
+        <TimeOfDayPhoto className="heroArt" />
         <div className="heroContent">
           <div className="date">
             <CalendarDays size={18} />

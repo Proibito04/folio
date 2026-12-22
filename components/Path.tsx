@@ -34,6 +34,7 @@ import { drawPages } from '../lib/pdf'
 import { statusFor } from '../lib/planner'
 import type { Place, Ref } from '../lib/types'
 import { Modal, References } from './Common'
+import { TimeOfDayPhoto } from './TimeOfDayPhoto'
 import { EnglishMistakes } from './English'
 import { move } from './Exercise'
 import { dayName, Finished, Player } from './Player'
@@ -152,7 +153,7 @@ export function PathToday(actions: Actions) {
   return (
     <div lang="it">
       <section className="hero">
-        <div className="heroArt" aria-hidden />
+        <TimeOfDayPhoto className="heroArt" />
         <div className="heroContent">
           <div className="date">
             <CalendarDays size={18} />

@@ -2,6 +2,13 @@ export function localDay(date = new Date()) {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
   return local.toISOString().slice(0, 10)
 }
+export function timeOfDay(date: Date) {
+  const hour = date.getHours()
+  if (hour < 6 || hour >= 22) return 'night'
+  if (hour < 12) return 'morning'
+  if (hour < 18) return 'afternoon'
+  return 'evening'
+}
 export function shift(day: string, by: number) {
   const date = new Date(day + 'T12:00:00Z')
   date.setUTCDate(date.getUTCDate() + by)

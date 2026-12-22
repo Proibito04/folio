@@ -16,6 +16,7 @@ import { localDay } from '../lib/dates'
 import { message, request, type Actions, type Screen } from '../lib/client'
 import type { Workspace, Notebook, Ref, Activity, Session } from '../lib/types'
 import { Settings, type Accounts } from '../components/Account'
+import { TimeOfDayPhoto } from '../components/TimeOfDayPhoto'
 import { Today } from '../components/Today'
 import { CoursePage, CourseForm, History } from '../components/Course'
 import { AddMaterial, ViewSource } from '../components/Materials'
@@ -264,6 +265,7 @@ export default function Home() {
               </button>
               {menu && (
                 <div className="menu stack">
+                  <TimeOfDayPhoto className="menuPhoto" />
                   {workspace.books.map((b) => (
                     <button
                       key={b.id}
