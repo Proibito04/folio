@@ -128,15 +128,16 @@ function Flow({ block, id }: { block: FlowBlock; id: string }) {
     tops[i] = i ? tops[i - 1] + Math.max(...rows[i - 1].map(height)) + gap : 6
   })
   const widest = Math.max(...rows.map((r) => r.length))
-  const side = block.edges.some((e) => loops.has(e) || rank.get(e.to)! - rank.get(e.from)! > 1) ? 56 : 8
+  // Longer links and loops run along the sides, clear of the boxes between.
+  const outer = (e: FlowBlock['edges'][number]) => loops.has(e) || rank.get(e.to)! - rank.get(e.from)! > 1
+  const side = !block.edges.some(outer) ? 8 : block.edges.some((e) => outer(e) && e.label) ? 104 : 56
   const width = widest * (boxWidth + 26) - 26 + side * 2
   const total = tops.at(-1)! + Math.max(...rows.at(-1)!.map(height)) + 6
   const x = (n: string) => width / 2 + place.get(n)! * (boxWidth + 26)
   const y = (n: string) => tops[rank.get(n)!] + (Math.max(...rows[rank.get(n)!].map(height)) - height(n)) / 2
   let lane = 0
   const lines = block.edges.map((e) => {
-    const span = rank.get(e.to)! - rank.get(e.from)!
-    if (!loops.has(e) && span === 1) {
+    if (!outer(e)) {
       const leaving = block.edges.filter((o) => o.from === e.from && !loops.has(o))
       const arriving = block.edges.filter((o) => o.to === e.to && !loops.has(o))
       const spread = (list: typeof leaving, other: 'from' | 'to') => {
@@ -155,18 +156,19 @@ function Flow({ block, id }: { block: FlowBlock; id: string }) {
         ty: middle,
       }
     }
-    // Longer links and loops run along the side, clear of the boxes between.
-    const right = lane++ % 2 === 0
-    const edge = right ? width - 14 : 14
-    const sign = right ? 1 : -1
+    const lean = place.get(e.from)! + place.get(e.to)!
+    const sign = lean > 0 || (!lean && lane++ % 2 === 0) ? 1 : -1
     const y1 = y(e.from) + height(e.from) / 2
     const y2 = y(e.to) + height(e.to) / 2 + (e.from === e.to ? 12 : 0)
     const x1 = x(e.from) + (sign * boxWidth) / 2
     const x2 = x(e.to) + (sign * boxWidth) / 2
+    // Choose the control points so that the curve peaks inside the margin.
+    const peak = sign > 0 ? width - side / 2 : side / 2
+    const pull = (8 * peak - x1 - x2) / 6
     return {
       e,
-      d: `M${x1} ${y1}C${edge} ${y1} ${edge} ${y2} ${x2} ${y2}`,
-      tx: edge - sign * 16,
+      d: `M${x1} ${y1}C${pull} ${y1} ${pull} ${y2} ${x2} ${y2}`,
+      tx: peak,
       ty: (y1 + y2) / 2,
     }
   })
@@ -210,7 +212,13 @@ function Flow({ block, id }: { block: FlowBlock; id: string }) {
         {lines.map(
           ({ e, tx, ty }, i) =>
             e.label && (
-              <Label key={i} lines={wrapText(e.label, 18)} x={tx} y={ty} className={styles.edgeLabel} />
+              <Label
+                key={i}
+                lines={wrapText(e.label, outer(e) ? 13 : 18)}
+                x={tx}
+                y={ty}
+                className={styles.edgeLabel}
+              />
             ),
         )}
       </svg>
@@ -219,7 +227,7 @@ function Flow({ block, id }: { block: FlowBlock; id: string }) {
 }
 
 function Sequence({ block, id }: { block: Extract<Block, { type: 'sequence' }>; id: string }) {
-  const column = Math.max(170, 560 / block.actors.length)
+  const column = Math.max(170, 440 / block.actors.length)
   const width = column * block.actors.length
   const x = (actor: string) => (block.actors.findIndex((a) => a.id === actor) + 0.5) * column
   let y = 62
@@ -234,7 +242,7 @@ function Sequence({ block, id }: { block: Extract<Block, { type: 'sequence' }>; 
     <div className={styles.diagram}>
       <svg
         viewBox={`0 0 ${width} ${y + 26}`}
-        style={{ width, minWidth: block.actors.length * 130 }}
+        style={{ width, minWidth: width * 0.8 }}
         role="img"
         aria-label={
           block.title +
