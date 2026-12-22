@@ -1,0 +1,72 @@
+# Folio
+
+A personal study planner built with TypeScript, Next.js, SQLite and PDF.js. Open [Folio](https://folio.edo) over Tailscale or [use the local address](http://127.0.0.1:3177) on the host.
+
+## Private deployment
+
+The `folio.service` systemd unit starts the production build on boot. Caddy serves `https://folio.edo` on the Tailscale interface and limits access to the owner's current Tailscale addresses. New devices may need an entry in the `folio.edo` block in `~/caddy/Caddyfile`. Clients need the same trusted Caddy root certificate as the other private sites.
+
+All devices use the same SQLite library. Reload when switching devices to pick up saved changes. Manage ChatGPT connections on the host at `http://127.0.0.1:3177` because the authorization callback uses loopback. Reload the private site to use the connected account.
+
+Run `systemctl status folio` to check the service. After code changes, run `npm run build` and then `sudo systemctl restart folio`. The installed unit matches [deploy/folio.service](deploy/folio.service) and uses the Node executable installed on this host. It enables the private origin with `FOLIO_ORIGIN=https://folio.edo`. Without that setting the API only accepts loopback hosts.
+
+## Start a standalone copy
+
+Use Node.js 22.18 or newer with npm. From this directory run
+
+```sh
+npm ci
+npm run dev
+```
+
+For a production build on the same computer, stop the development server and run `npm run build` followed by `npm start`. Both servers listen on the loopback address. No API key, account or separate database server is needed to study locally.
+
+## Try a session
+
+1. Open **Today**. The first course is a sample with 12 objectives, five labeled sample attempts and an exam 24 days after first launch. Choose 5, 15, 30 or a custom number of minutes. Expand a plan row to check its sources.
+2. Select **Start session**. The 15-minute sample opens with a review question about reading one report. Try “Read-only access to that report until the end of the day.” The next two activities cover independent safeguards and limiting access to the intended service.
+3. **Save and exit** returns to Today. **Resume session** restores your step and draft. Use **Study history** to inspect answers and feedback. A sample attempt is labeled in the history and excluded from personal study time and the delayed variation statistic.
+4. Select **Create your own** or use the course selector to start with a clean history. Set the date, usual daily minutes and exam format. You can switch courses at any time.
+
+The sample explanations and examples were written for the MVP. Page 27 and 32 are illustrative references from the supplied plan. The original course slides and exercise PDF were unavailable.
+
+## Course materials
+
+- In **Course → Add material**, choose a material type, then select or drop one or more PDFs (up to 64 MB each). You can rename or remove individual files before saving. Each PDF becomes a separate source. If an upload fails, you can retry it independently. You can also paste text separated by blank lines.
+- Text is extracted in the browser one page at a time. Open a source to inspect a paragraph, read the original page or add a transcription or diagram description. Image and layout detection are heuristic. There is no OCR.
+- Notes and instructor solutions support grading. An optional syllabus sets scope. Check objectives marked **Missing material** and **Outside syllabus**. Expand and edit an objective to change its chapter, outcome, references, prerequisites, time or skill coverage. Use **Merge into** to combine duplicates.
+- Complete past exams need a unique identifier such as the date and time slot. Matching text or a repeated identifier is counted once. Standalone exercises and recalled questions influence practice format separately. Counts describe uploaded exams only. Automatic topic and question matching may need corrections, especially with multi-column documents.
+- Set one paper or unseen exercise aside **during import**. Its contents stay out of scheduling, matching, exam frequencies and generated lessons. Click that material to begin a timed mock. Its deadline survives closing the app. Review your submitted answers manually against the instructor’s solutions. A new mock replaces the previous mock response set for that course.
+
+## How scheduling works
+
+Each day before the exam is a potential session. Folio reserves a share of the estimated time needed for first attempts and brings prerequisites forward. When the schedule is too tight, Today shows the minutes missing and the objectives at risk. Try shorter activities or change the usual daily time.
+
+The planner uses your actual first-attempt times to adjust estimates unless you override them. Mistakes and assisted answers get priority. Correct answers are due again after one day, then after 3, 7 and 14 days of successful unaided practice. For two-skill topics, both explaining and applying must be demonstrated. Two unaided successes on different days are required for confirmation. Ungraded work has no effect on a correct streak. The intervals and minute estimates are pilot assumptions.
+
+The study timer counts visible, unpaused time. When it runs out you can finish the current activity. Unfinished topics remain in the next plan. The timed mock uses elapsed wall time instead.
+
+## Optional ChatGPT access
+
+1. Open **Settings → Continue with ChatGPT**. Select your account and workspace and review the separate permission to use your plan.
+2. Check for **ChatGPT plan usage enabled** and choose **Test connection**. This sends a short confirmation request with no study data. A successful response displays its model and text.
+3. **Suggest with ChatGPT**, **Generate with ChatGPT** and **Check with ChatGPT** show the exact course payload for approval. Generation is on demand. The objective preview includes up to 30 readable pages with 2,000 characters each. Remaining pages use local extraction. Lessons use up to five supporting excerpts and two question examples. An interrupted or invalid response cannot count as success.
+
+Folio uses [OpenAI’s loopback sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) and the [streaming Responses API](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference). Review [workspace permissions and plan usage](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites) for account requirements. There is no separate API billing fallback. The offline tutor uses curated questions for the sample and source-based recall, multiple choice and true/false variations for imported text. It may leave unfamiliar paraphrases ungraded. Use optional model feedback for nuanced open-ended answers and check its reasoning against the source.
+
+## Local data
+
+Keep this app private. Anyone with access can use the same course library and any connected plan. Changing the connected ChatGPT account does not partition study data. The SQLite database at `.data/folio.sqlite` stores PDFs, material text, sessions and answers. The server stores its OAuth registration and tokens separately in `.data/connections.json` with owner-only permissions. Files are local and unencrypted. Keep that folder private. For a course backup, stop the server before copying `folio.sqlite` and any accompanying SQLite journal files. Use the `FOLIO_DATA` environment variable to choose a different data directory.
+
+## Checks
+
+```sh
+npm run check
+npm test
+npm run build
+npm run test:e2e
+```
+
+Browser tests launch a separate local production server on port 3178 with temporary SQLite storage. They use system Chromium at `/usr/bin/chromium` if present. Otherwise install the Playwright browser with `npx playwright install chromium`. PDF tests generate their own slide deck. Authentication tests use synthetic tokens and simulated network responses. Use the in-app connection test to verify an authorized live workspace.
+
+The [illustration prompt](ARTWORK.md) describes the artwork in `public/hills.png`.

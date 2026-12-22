@@ -1,0 +1,22 @@
+[Unit]
+Description=Folio personal study planner
+After=network.target
+
+[Service]
+Type=simple
+User=edoardo
+Group=edoardo
+WorkingDirectory=/home/edoardo/projects/forStudy
+Environment=NODE_ENV=production
+Environment=FOLIO_ORIGIN=https://folio.edo
+Environment=NEXT_TELEMETRY_DISABLED=1
+ExecStart=/home/edoardo/.nvm/versions/node/v22.23.2/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3177
+Restart=always
+RestartSec=4
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

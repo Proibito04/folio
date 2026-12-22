@@ -1,0 +1,54 @@
+import type { Activity, Notebook, Ref, Course } from './types'
+export type Screen = 'Today' | 'Course' | 'Study'
+export type Actions = {
+  book: Notebook
+  today: string
+  update: (patch: Partial<Notebook>) => void
+  go: (screen: Screen) => void
+  start: (activities: Activity[], minutes: number) => void
+  source: (ref: Ref) => void
+  history: () => void
+  edit: () => void
+  add: () => void
+  create: () => void
+  settings: () => void
+  ai: boolean
+}
+export async function request(url: string, body?: unknown) {
+  const payload = body === undefined ? undefined : JSON.stringify(body)
+  const res = await fetch(
+    '/api/' + url,
+    payload === undefined
+      ? { cache: 'no-store' }
+      : {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: url === 'state' && payload.length < 16000,
+        },
+  )
+  if (!res.headers.get('content-type')?.includes('application/json'))
+    throw Error('Could not reach Folio. Make sure the local server is running.')
+  const data = await res.json()
+  if (!res.ok) throw Error(data.error || 'Could not save your changes.')
+  return data
+}
+export function lookup(course: Course, ref: Ref) {
+  const source = course.sources.find((s) => s.id === ref.sourceId && !s.heldOut)
+  return { source, page: source?.pages.find((p) => p.number === ref.page) }
+}
+export function excerpt(course: Course, ref: Ref) {
+  const { source, page } = lookup(course, ref)
+  if (
+    !page ||
+    !source ||
+    (page.needsAttention && !page.details?.trim()) ||
+    !['notes', 'solution'].includes(source.kind)
+  )
+    return []
+  return [
+    { ...ref, kind: source.kind, text: [page.text, page.details].filter(Boolean).join('\n').slice(0, 6000) },
+  ]
+}
+export const message = (e: unknown) =>
+  e instanceof Error ? e.message : 'Something went wrong. Please try again.'

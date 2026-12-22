@@ -1,0 +1,10 @@
+node_modules
+.next
+*.tsbuildinfo
+.env*
+!.env.example
+.data/
+.codex-attachments/
+public/pdf.worker.min.mjs
+next-env.d.ts
+test-results/

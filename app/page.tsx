@@ -1,0 +1,332 @@
+'use client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  GraduationCap,
+  Plus,
+  Settings2,
+  Settings as Cog,
+  Sun,
+  UserRound,
+} from 'lucide-react'
+import { localDay } from '../lib/dates'
+import { message, request, type Actions, type Screen } from '../lib/client'
+import type { Workspace, Notebook, Ref, Activity, Session } from '../lib/types'
+import { Settings, type Accounts } from '../components/Account'
+import { Today } from '../components/Today'
+import { CoursePage, CourseForm, History } from '../components/Course'
+import { AddMaterial, ViewSource } from '../components/Materials'
+import { Study } from '../components/Study'
+import { MockExam } from '../components/Mock'
+
+const nav = { Today: Sun, Course: BookOpen, Study: GraduationCap }
+type Dialog = 'settings' | 'create' | 'edit' | 'history' | 'add'
+export default function Home() {
+  const [workspace, setWorkspace] = useState<Workspace>()
+  const latest = useRef<Workspace>(undefined)
+  const revision = useRef(0)
+  const persisted = useRef<Workspace>(undefined)
+  const pending = useRef<Workspace>(undefined)
+  const saving = useRef(false)
+  const [error, setError] = useState('')
+  const [today, setToday] = useState(localDay)
+  const [accounts, setAccounts] = useState<Accounts>({ active: -1, accounts: [] })
+  const [notice, setNotice] = useState('')
+  const [screen, setScreen] = useState<Screen>('Today')
+  const [dialog, setDialog] = useState<Dialog>()
+  const [menu, setMenu] = useState(false)
+  const [ref, setRef] = useState<Ref>()
+  const [showMock, setShowMock] = useState(false)
+  const picker = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let cancelled = false
+    request('state')
+      .then((data) => {
+        if (cancelled) return
+        revision.current = data.rev
+        latest.current = persisted.current = data.workspace
+        setWorkspace(data.workspace)
+      })
+      .catch((e) => setError(message(e)))
+    request('account')
+      .then(setAccounts)
+      .catch(() => {})
+    const status = new URLSearchParams(location.search).get('connection')
+    if (status) {
+      setNotice(
+        status === 'connected'
+          ? 'Signed in. Check plan access above.'
+          : 'Could not complete authorization. Reconnect or continue locally.',
+      )
+      setDialog('settings')
+      window.history.replaceState(null, '', '/')
+    }
+    const timer = setInterval(() => setToday(localDay()), 15000)
+    function outside(e: Event) {
+      if (!picker.current?.contains(e.target as Node)) setMenu(false)
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMenu(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [])
+  const flush = useCallback(async () => {
+    if (saving.current) return
+    saving.current = true
+    try {
+      while (pending.current) {
+        const next = pending.current
+        // Draft edits and timer ticks needn't resend every extracted PDF page.
+        const index = next.books.findIndex((b) => b.id === next.current)
+        const book = next.books[index]
+        const saved = persisted.current
+        const progressOnly =
+          saved?.current === next.current &&
+          saved.books.length === next.books.length &&
+          next.books.every((b, i) =>
+            i === index ? b.course === saved.books[i].course : b === saved.books[i],
+          )
+        const payload = progressOnly
+          ? {
+              index,
+              id: book.id,
+              progress: { session: book.session, mock: book.mock, time: book.time, studied: book.studied },
+            }
+          : { workspace: next }
+        const data = await request('state', { ...payload, rev: revision.current })
+        persisted.current = next
+        revision.current = data.rev
+        if (next === pending.current) pending.current = undefined
+      }
+      setError('')
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      saving.current = false
+    }
+  }, [])
+  function commit(value: Workspace) {
+    latest.current = pending.current = value
+    setWorkspace(value)
+    void flush()
+  }
+  const update = useCallback(
+    (patch: Partial<Notebook>) => {
+      const w = latest.current!
+      commit({ ...w, books: w.books.map((b) => (b.id === w.current ? { ...b, ...patch } : b)) })
+    },
+    [flush],
+  )
+  const book = workspace?.books.find((b) => b.id === workspace.current)
+  useEffect(() => {
+    if (book?.mock && !book.mock.finished) setShowMock(true)
+  }, [book?.mock?.start, book?.mock?.finished])
+  if (!workspace || !book) return <div className="loading">{error || 'Opening Folio…'}</div>
+  function go(next: Screen) {
+    setScreen(next)
+    setMenu(false)
+    window.scrollTo({ top: 0 })
+  }
+  function start(activities: Activity[], minutes: number) {
+    if (!activities.length) return
+    const a = activities[0]
+    const session: Session = {
+      id: crypto.randomUUID(),
+      day: today,
+      activities,
+      minutes,
+      index: 0,
+      stage: book!.course.attempts.some((x) => x.objectiveId === a.objectiveId) ? 'question' : 'learn',
+      assisted: false,
+      hint: false,
+      answer: '',
+      variant: book!.course.attempts.filter((x) => x.objectiveId === a.objectiveId && x.skill === a.skill)
+        .length,
+      retry: false,
+      elapsed: 0,
+      stepStarted: 0,
+    }
+    update({ session })
+    go('Study')
+  }
+  const active = accounts.accounts[accounts.active]
+  const close = () => setDialog(undefined)
+  const actions: Actions = {
+    book,
+    update,
+    today,
+    go,
+    start,
+    source: setRef,
+    history: () => setDialog('history'),
+    edit: () => setDialog('edit'),
+    add: () => setDialog('add'),
+    create: () => setDialog('create'),
+    settings: () => setDialog('settings'),
+    ai: !!active?.sharing,
+  }
+  const mock = book.mock && (!book.mock.finished || showMock)
+  return (
+    <>
+      <header>
+        <div className="site headerInner">
+          <div className="leftHeader">
+            <button className="brand" onClick={() => go('Today')} aria-label="Folio home">
+              <img src="/icon.svg" width={37} height={35} alt="" />
+              Folio
+            </button>
+            <div className="picker" ref={picker}>
+              <button className="pickerBtn" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+                <span>{book.course.name}</span>
+                <ChevronDown size={16} />
+              </button>
+              {menu && (
+                <div className="menu stack">
+                  {workspace.books.map((b) => (
+                    <button
+                      key={b.id}
+                      className="spread"
+                      onClick={() => {
+                        commit({ ...workspace, current: b.id })
+                        setShowMock(false)
+                        go('Today')
+                      }}
+                    >
+                      <span>
+                        {b.course.name}
+                        {b.sample && <small>Sample course</small>}
+                      </span>
+                      {b.id === book.id && <Check size={17} />}
+                    </button>
+                  ))}
+                  <hr />
+                  <button
+                    className="row"
+                    onClick={() => {
+                      setMenu(false)
+                      actions.create()
+                    }}
+                  >
+                    <Plus size={17} />
+                    New course
+                  </button>
+                  <button
+                    className="row"
+                    onClick={() => {
+                      setMenu(false)
+                      actions.edit()
+                    }}
+                  >
+                    <Settings2 size={17} />
+                    Course settings
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <nav aria-label="Main">
+            {(Object.keys(nav) as Screen[]).map((label) => {
+              const Icon = nav[label]
+              return (
+                <button
+                  key={label}
+                  aria-current={screen === label ? 'page' : undefined}
+                  onClick={() => go(label)}
+                >
+                  <Icon size={19} />
+                  {label}
+                </button>
+              )
+            })}
+          </nav>
+          <div className="row rightHeader">
+            <button className="icon" onClick={actions.settings} aria-label="Settings">
+              <Cog size={21} />
+            </button>
+            <button className="avatar" aria-label="Account settings" onClick={actions.settings}>
+              {active?.email?.[0]?.toUpperCase() || <UserRound size={20} />}
+            </button>
+          </div>
+        </div>
+      </header>
+      <main className="site" key={book.id}>
+        {error && (
+          <div role="alert" className="spread">
+            {error}
+            <button
+              className="link"
+              onClick={() => {
+                if (error.includes('Another tab')) location.reload()
+                else void flush()
+              }}
+            >
+              {error.includes('Another tab') ? 'Reload' : 'Retry'}
+            </button>
+          </div>
+        )}
+        {mock ? (
+          <MockExam
+            key={book.id + book.mock?.start}
+            book={book}
+            update={update}
+            close={() => {
+              setShowMock(false)
+              go('Course')
+            }}
+          />
+        ) : screen === 'Today' ? (
+          <Today {...actions} />
+        ) : screen === 'Course' ? (
+          <CoursePage {...actions} showMock={() => setShowMock(true)} />
+        ) : (
+          <Study {...actions} />
+        )}
+      </main>
+      {dialog === 'settings' && (
+        <Settings
+          info={accounts}
+          setInfo={setAccounts}
+          notice={notice}
+          close={() => {
+            setNotice('')
+            close()
+          }}
+        />
+      )}
+      {(dialog === 'create' || dialog === 'edit') && (
+        <CourseForm
+          actions={actions}
+          create={dialog === 'create'}
+          close={close}
+          save={(course) => {
+            if (dialog === 'create') {
+              const id = crypto.randomUUID()
+              commit({ current: id, books: [...workspace.books, { id, course }] })
+              go('Course')
+            } else update({ course, time: undefined })
+            close()
+          }}
+        />
+      )}
+      {dialog === 'history' && <History actions={actions} close={close} />}
+      {dialog === 'add' && <AddMaterial actions={actions} close={close} />}
+      {ref && (
+        <ViewSource
+          key={ref.sourceId + '-' + ref.page}
+          actions={actions}
+          initial={ref}
+          close={() => setRef(undefined)}
+        />
+      )}
+    </>
+  )
+}

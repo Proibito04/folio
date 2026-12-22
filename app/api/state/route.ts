@@ -1,0 +1,58 @@
+import { database, local, fail } from '../../../lib/local'
+import { demoCourse } from '../../../lib/sample'
+import { localDay } from '../../../lib/dates'
+import type { Workspace, Notebook } from '../../../lib/types'
+
+export function GET(req: Request) {
+  if (!local(req)) return fail('Open Folio on this computer.', 403)
+  const db = database()
+  let row = db.prepare('SELECT * FROM state WHERE id=1').get()
+  if (!row) {
+    const sample: Workspace = {
+      current: 'sample',
+      books: [{ id: 'sample', sample: true, course: demoCourse(localDay()) }],
+    }
+    row = db.prepare('INSERT INTO state VALUES(1,1,?) RETURNING *').get(JSON.stringify(sample))!
+  }
+  return Response.json(
+    { rev: row.rev, workspace: JSON.parse(row.data as string) },
+    { headers: { 'Cache-Control': 'no-store' } },
+  )
+}
+interface Save {
+  rev: number
+  workspace?: Workspace
+  progress?: Pick<Notebook, 'session' | 'mock' | 'time' | 'studied'>
+  id?: string
+  index?: number
+}
+export async function POST(req: Request) {
+  if (!local(req)) return fail('Only local requests are allowed.', 403)
+  const { rev, workspace, progress, index, id }: Save = await req.json()
+  if (!Number.isInteger(rev)) return fail('Invalid revision')
+  const db = database()
+  let changed
+  if (progress && index !== undefined && Number.isSafeInteger(index) && index >= 0 && id) {
+    const path = '$.books[' + index + ']'
+    // Patch just this notebook, including removals when a session finishes.
+    const delta = JSON.stringify({
+      session: progress.session ?? null,
+      mock: progress.mock ?? null,
+      time: progress.time ?? null,
+      studied: progress.studied ?? null,
+    })
+    changed = db
+      .prepare(
+        `UPDATE state SET data=json_set(data,?,json_patch(json_remove(json_extract(data,?),'$.session','$.mock','$.time'),?)), rev=rev+1
+      WHERE id=1 AND rev=? AND json_extract(data,?)=?`,
+      )
+      .run(path, path, delta, rev, path + '.id', id)
+  } else if (workspace?.books?.some((b) => b.id === workspace.current)) {
+    changed = db
+      .prepare('UPDATE state SET data=?, rev=rev+1 WHERE id=1 AND rev=?')
+      .run(JSON.stringify(workspace), rev)
+  } else return fail('Invalid course')
+  if (!changed.changes)
+    return fail('Another tab changed this course. Reload to see the latest saved version.', 409)
+  return Response.json({ rev: rev + 1 })
+}
