@@ -33,6 +33,6 @@
     "pdf-lib": "^1.17.1",
     "prettier": "^3.10.3",
     "tsx": "^4.23.16",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   }
 }
