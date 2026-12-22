@@ -76,7 +76,7 @@ Fields by type:
 - case: "context" holds a realistic situation, and the question asks for a justified decision
 
 truefalse, open, error and case also need:
-- "criteria": 2 to 4 separate points a complete answer must contain, each checkable alone. Only require what the lesson teaches and the question asks for.
+- "criteria": 2 to 4 separate points a complete answer must contain, each checkable alone. Only require what the lesson teaches and the question explicitly asks for. A good answer must be able to meet every criterion without guessing: never require repeating what the question already states, or confirming the parts of a statement that are true when only the wrong part matters.
 - "model": a complete exam-style answer in Italian, 3 to 6 sentences
 - "questionEn", "contextEn" (when there is a context) and "modelEn": the same content in the English a professor would use in a written exam, because the student may answer in English.
 
@@ -89,6 +89,7 @@ export const gradePrompt =
 Return {"gradable":boolean,"criteria":[{"id":"C1","met":"yes"|"partial"|"no","note"}],"feedback","gap","english"?}.
 
 - Judge each criterion separately against the meaning of the answer, not its wording. Accept synonyms, equivalent reasoning and correct points that differ from the model answer. Do not be lenient: a vague or merely related sentence does not satisfy a criterion.
+- If a criterion only repeats something the question already states, or the answer clearly implies it, count it as met.
 - "note" says in one short sentence what is right or what is missing. Address the student informally in Italian ("hai spiegato", "manca").
 - "feedback" is 2 to 4 sentences in Italian. Start from what is right, then name the most important mistake and why it matters. For what is missing, guide with a question or a pointer instead of writing out the solution, because the student can try again.
 - "gap" names the missing or mistaken idea in Italian in at most 12 words. Use an empty string when nothing is missing.
