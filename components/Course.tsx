@@ -22,6 +22,7 @@ import { formatDate, shift, clock } from '../lib/dates'
 import { reconcile } from '../lib/materials'
 import { estimatedMinutes, examStats, statusFor, inScope } from '../lib/planner'
 import { Modal, References } from './Common'
+import { EnglishFeedback } from './English'
 import { kinds } from './Materials'
 
 export function CourseForm({
@@ -225,6 +226,7 @@ export function History({ actions, close }: { actions: Actions; close: () => voi
                   <div className="inset prose">{a.answer}</div>
                   <strong>{a.ai ? 'AI-generated feedback' : 'Local feedback'}</strong>
                   <p>{a.feedback}</p>
+                  {a.review?.english && <EnglishFeedback english={a.review.english} />}
                   {(a.refs || obj) && <References actions={actions} refs={a.refs ?? obj!.refs} />}
                 </div>
               </details>

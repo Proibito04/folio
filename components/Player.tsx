@@ -107,6 +107,7 @@ export function Player({
       book={book.id}
       attempt={attemptFor(e.id)}
       online={actions.ai}
+      consent={!!path.consent}
       lang={path.lang}
       setLang={(lang: Lang) => {
         setPath({ lang })

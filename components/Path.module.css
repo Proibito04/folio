@@ -14,22 +14,45 @@
   margin: 7px 0 5px;
 }
 .parts {
-  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 9px;
 }
 .part {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
 }
 .part > span {
   min-width: 0;
 }
-.done {
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  text-wrap: balance;
+}
+.part[data-state='complete'] {
+  background: #e9f4e9;
+  border-color: #c9e2cd;
+}
+.part[data-state='review'] {
+  background: #fff3dc;
+  border-color: #f0d7a8;
+}
+.part[data-state] .progress {
   color: var(--green);
   font-weight: 600;
+}
+.part[data-state='review'] .progress {
+  color: #854b11;
+}
+.part[data-state] small:not(.progress) {
+  color: #536057;
 }
 .editRow {
   display: flex;
@@ -518,6 +541,46 @@
   margin: 0;
   color: inherit;
 }
+.clarify [role='log']:not(:empty),
+.clarify [role='alert'] {
+  margin-bottom: 12px;
+}
+.turn {
+  padding: 3px 0 3px 14px;
+  border-left: 3px solid #c2dac8;
+  margin-bottom: 12px;
+}
+.turn strong {
+  color: var(--green);
+  font-size: 14px;
+}
+.turn p {
+  margin-top: 5px;
+  color: var(--ink);
+}
+.clarify > div > :global(.secondary) {
+  background: #f1f5ef;
+  border-color: transparent;
+  padding: 0 13px;
+  min-height: 40px;
+  border-radius: 20px;
+  font-size: 14px;
+}
+.clarify form {
+  flex: 1 1 200px;
+  position: relative;
+}
+.clarify form input {
+  width: 100%;
+  padding: 8px 42px 8px 14px;
+  border-radius: 20px;
+  font-size: 14px;
+}
+.clarify form button {
+  position: absolute;
+  right: 2px;
+  color: var(--green);
+}
 .english {
   border: 1px solid #ccd5ea;
   background: #f5f7fc;
@@ -543,6 +606,16 @@
   }
   .part {
     align-items: flex-start;
+    padding: 12px;
+    gap: 10px;
+  }
+  .part button {
+    padding: 0 12px;
+  }
+  .clarify > div > :global(.secondary) {
+    flex: 1 1 auto;
+    padding: 0 9px;
+    font-size: 13px;
   }
   .pairs label {
     grid-template-columns: 1fr;

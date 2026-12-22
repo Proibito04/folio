@@ -3,13 +3,15 @@ import { z } from 'zod'
 import { infer, InferError } from './auth'
 import { database } from './local'
 import { repairSymbols } from './materials'
-import { exercisesPrompt, gradePrompt, lessonPrompt, skeletonPrompt } from './prompts'
+import { clarificationPrompt, exercisesPrompt, gradePrompt, lessonPrompt, skeletonPrompt } from './prompts'
 import {
+  clarification,
   exerciseBody,
   gradeOutput,
   lessonOutput,
   skeletonOutput,
   type Exercise,
+  type FollowUp,
   type LessonContent,
   type ReasonedExercise,
   type Slot,
@@ -410,6 +412,48 @@ async function makePart(
   reached('done')
 }
 
+function exercisePages(book: string, exercise: Exercise) {
+  const course = courseOf(book)
+  return exercise.refs.flatMap((ref) => {
+    const source = course.sources.find((s) => s.id === ref.sourceId)
+    const page = source && teaches(source) && source.pages.find((p) => p.number === ref.page)
+    return page ? [pageText(page).slice(0, 3000)] : []
+  })
+}
+
+export async function clarifyAnswer(book: string, exercise: Exercise, input: FollowUp) {
+  const english = input.review?.lang === 'en' && 'questionEn' in exercise
+  // Keep the solution and the grading key out of a hint before a retry.
+  return ask(clarification, 'teach', readPath(book), clarificationPrompt('it'), {
+    ...input,
+    exercise: {
+      question: english ? exercise.questionEn : exercise.question,
+      context: english ? exercise.contextEn || exercise.context : exercise.context,
+      hint: exercise.hint,
+      text: exercise.type === 'cloze' ? exercise.text : undefined,
+      options: exercise.type === 'choice' ? exercise.options.map((o) => o.text) : undefined,
+      explanation: input.revealed ? exercise.explanation : undefined,
+      solution: input.revealed ? solutionFor(exercise, english) : undefined,
+    },
+    pages: exercisePages(book, exercise),
+  })
+}
+
+function solutionFor(exercise: Exercise, english: boolean) {
+  switch (exercise.type) {
+    case 'choice':
+      return exercise.options
+    case 'match':
+      return exercise.pairs
+    case 'order':
+      return exercise.steps
+    case 'cloze':
+      return exercise.gaps.map((gap) => gap.answer)
+    default:
+      return english ? exercise.modelEn : exercise.model
+  }
+}
+
 export async function gradeReasoned(
   book: string,
   exercise: ReasonedExercise,
@@ -417,7 +461,6 @@ export async function gradeReasoned(
   lang: Lang,
   truth?: boolean,
 ) {
-  const course = courseOf(book)
   const english = lang === 'en'
   const grade = await ask(gradeOutput, 'grade', readPath(book), gradePrompt, {
     answerLanguage: lang,
@@ -426,11 +469,7 @@ export async function gradeReasoned(
     ...(exercise.type === 'truefalse' ? { correctJudgement: exercise.answer, studentJudgement: truth } : {}),
     criteria: exercise.criteria.map((text, i) => ({ id: 'C' + (i + 1), text })),
     modelAnswer: english ? exercise.modelEn : exercise.model,
-    pages: exercise.refs.flatMap((ref) => {
-      const source = course.sources.find((s) => s.id === ref.sourceId)
-      const page = source && teaches(source) && source.pages.find((p) => p.number === ref.page)
-      return page ? [pageText(page).slice(0, 3000)] : []
-    }),
+    pages: exercisePages(book, exercise),
     studentAnswer: answer,
   })
   return english ? grade : { ...grade, english: undefined }

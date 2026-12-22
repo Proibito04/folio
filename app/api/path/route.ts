@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { listModels } from '../../../lib/auth'
 import { fail, local } from '../../../lib/local'
 import {
+  clarifyAnswer,
   courseOf,
   dropContents,
   editPath,
@@ -17,6 +18,7 @@ import {
   startJob,
 } from '../../../lib/generate'
 import { isReasoned } from '../../../lib/path'
+import { followUp } from '../../../lib/path-schema'
 
 const book = z.string().min(1).max(100)
 const id = z.string().min(1).max(100)
@@ -37,6 +39,7 @@ const action = z.discriminatedUnion('action', [
     modules: z.array(z.object({ id, title: z.string().trim().min(1).max(140) })).min(1),
   }),
   z.object({ action: z.literal('generate'), book, module: id }),
+  z.object({ action: z.literal('clarify'), book, exercise: id, input: followUp }),
   z.object({
     action: z.literal('grade'),
     book,
@@ -94,15 +97,17 @@ export async function POST(req: Request) {
       }))
     }
     // Everything below sends course content to the model.
-    if (['skeleton', 'generate', 'grade'].includes(body.action) && 'book' in body) {
+    if (['skeleton', 'generate', 'grade', 'clarify'].includes(body.action)) {
       if (!readPath(body.book).consent)
         return fail('Prima autorizza l’invio dei materiali di questo corso.', 403)
     }
-    if (body.action === 'grade') {
+    if (body.action === 'grade' || body.action === 'clarify') {
       const exercise = Object.values(readContents(body.book))
         .flatMap((c) => c.exercises)
         .find((e) => e.id === body.exercise)
-      if (!exercise || !isReasoned(exercise)) return fail('Esercizio non trovato. Ricarica la pagina.', 404)
+      if (!exercise) return fail('Esercizio non trovato. Ricarica la pagina.', 404)
+      if (body.action === 'clarify') return reply(await clarifyAnswer(body.book, exercise, body.input))
+      if (!isReasoned(exercise)) return fail('Esercizio non trovato. Ricarica la pagina.', 404)
       return reply(await gradeReasoned(body.book, exercise, body.answer, body.lang, body.truth))
     }
     if (body.action === 'skeleton' || body.action === 'generate') {

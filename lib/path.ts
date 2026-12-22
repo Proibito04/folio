@@ -103,6 +103,16 @@ export function partProgress(part: string, contents: Contents, course: Course) {
   return { done, total: practice.length, complete: practice.length > 0 && done === practice.length }
 }
 
+/** An open gap is visible straight away, even if its first review is tomorrow. */
+export function partReviewDay(part: PathPart, course: Course, today: string) {
+  return part.objectives
+    .map((o) => statusFor(course, o.id, today))
+    .filter((s) => s.attempted && (s.due <= today || s.mistake || s.partial))
+    .map((s) => s.due)
+    .sort()
+    .at(0)
+}
+
 // Review dates come from the planner. This only picks which stored exercises
 // to use: missed ones first, then new ones, then those not seen for longest.
 export function dueObjectives(course: Course, today: string) {

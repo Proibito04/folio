@@ -4,6 +4,8 @@ import { message, request } from '../lib/client'
 import { answerText, autoGrade, isReasoned, shuffled, verdict, type Lang } from '../lib/path'
 import type { Exercise, GradeOutput } from '../lib/path-schema'
 import type { Attempt, Response } from '../lib/types'
+import { Clarify } from './Clarify'
+import { EnglishFeedback } from './English'
 import { Rich } from './Lesson'
 import styles from './Path.module.css'
 
@@ -38,17 +40,13 @@ export const verdicts: Record<Attempt['result'], string> = {
   incorrect: 'Non corretta',
   ungraded: 'Non valutata',
 }
-const clarity = {
-  clear: 'Chiaro ed efficace',
-  understandable: 'Si capisce, ma si può migliorare',
-  unclear: 'In alcuni punti non si capisce',
-}
 
 export function ExerciseCard({
   exercise: e,
   book,
   attempt,
   online,
+  consent,
   lang,
   setLang,
   draft,
@@ -61,6 +59,7 @@ export function ExerciseCard({
   /** The latest answer given in this session, if any. */
   attempt?: Attempt
   online: boolean
+  consent: boolean
   lang: Lang
   setLang: (lang: Lang) => void
   draft: string
@@ -440,24 +439,6 @@ export function ExerciseCard({
               </ul>
             )}
           </div>
-          {attempt.review?.english && (
-            <div className={styles.english}>
-              <strong>Il tuo inglese · {clarity[attempt.review.english.clarity]}</strong>
-              <small>Non influisce sul giudizio dei contenuti.</small>
-              {attempt.review.english.corrections.map((c, i) => (
-                <div key={i} className={styles.correction}>
-                  <span lang="en">
-                    <s>{c.original}</s> → <strong>{c.better}</strong>
-                  </span>
-                  <small>{c.why}</small>
-                </div>
-              ))}
-              <details>
-                <summary>La tua risposta in un inglese da esame</summary>
-                <p lang="en">{attempt.review.english.improved}</p>
-              </details>
-            </div>
-          )}
           {solution && reasoned && (
             <div className="inset stack">
               <strong>Una risposta completa</strong>
@@ -475,6 +456,10 @@ export function ExerciseCard({
               ))}
             </ol>
           )}
+          {online && consent && (
+            <Clarify key={attempt.id} book={book} exercise={e} attempt={attempt} revealed={revealed} />
+          )}
+          {attempt.review?.english && <EnglishFeedback english={attempt.review.english} />}
           <div className="row wrap">
             {attempt.result !== 'correct' && (
               <button className="secondary" onClick={again}>

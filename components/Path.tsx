@@ -22,6 +22,7 @@ import {
   openGaps,
   partMinutes,
   partProgress,
+  partReviewDay,
   reviewExercises,
   type Contents,
   type Job,
@@ -33,6 +34,7 @@ import { drawPages } from '../lib/pdf'
 import { statusFor } from '../lib/planner'
 import type { Place, Ref } from '../lib/types'
 import { Modal, References } from './Common'
+import { EnglishMistakes } from './English'
 import { move } from './Exercise'
 import { dayName, Finished, Player } from './Player'
 import styles from './Path.module.css'
@@ -245,6 +247,7 @@ export function PathToday(actions: Actions) {
             <button className="link" onClick={actions.history}>
               Storico delle risposte
             </button>
+            <EnglishMistakes course={course} />
           </div>
         </section>
       </div>
@@ -381,12 +384,15 @@ export function PathPage(actions: Actions) {
           </p>
         )}
       </div>
-      {path.consent && (
-        <button className="secondary" onClick={() => setSettings(true)}>
-          <Settings2 size={17} />
-          Impostazioni IA
-        </button>
-      )}
+      <div className="row wrap">
+        <EnglishMistakes course={course} />
+        {path.consent && (
+          <button className="secondary" onClick={() => setSettings(true)}>
+            <Settings2 size={17} />
+            Impostazioni IA
+          </button>
+        )}
+      </div>
     </div>
   )
   const status = (
@@ -439,8 +445,8 @@ export function PathPage(actions: Actions) {
               <h2>Autorizza questo corso</h2>
               <p>
                 Folio invierà a OpenAI, con il tuo piano ChatGPT, il testo e le immagini delle slide di «
-                {course.name}» e le risposte che scrivi, senza chiedertelo ogni volta. Gli esami messi da
-                parte non vengono mai inviati. Puoi revocare l’autorizzazione quando vuoi.
+                {course.name}», le tue risposte e le richieste di chiarimento, senza chiedertelo ogni volta.
+                Gli esami messi da parte non vengono mai inviati. Puoi revocare l’autorizzazione quando vuoi.
               </p>
               <button className="primary" onClick={() => void act({ action: 'consent', value: true })}>
                 <Check size={17} />
@@ -614,18 +620,22 @@ export function PathPage(actions: Actions) {
                 <div className={styles.parts}>
                   {m.parts.map((p) => {
                     const progress = partProgress(p.id, contents, course)
+                    const reviewDay = partReviewDay(p, course, today)
+                    const state = reviewDay ? 'review' : progress.complete ? 'complete' : undefined
                     return (
-                      <div key={p.id} className={styles.part}>
+                      <div key={p.id} className={styles.part} data-state={state}>
                         <span>
                           <strong>{p.title}</strong>
                           <small>{p.objectives.map((o) => o.title).join(' · ')}</small>
                           {contents[p.id] && (
-                            <small className={progress.complete ? styles.done : ''}>
+                            <small className={styles.progress}>
+                              {reviewDay ? <RefreshCw size={14} /> : progress.complete && <Check size={15} />}
                               {progress.complete
                                 ? 'Completata'
                                 : progress.done
                                   ? progress.done + ' di ' + progress.total + ' esercizi'
                                   : 'Pronta · ' + progress.total + ' esercizi'}
+                              {reviewDay && ' · Da ripassare ' + dayName(reviewDay, today)}
                             </small>
                           )}
                         </span>
@@ -706,7 +716,7 @@ export function PathPage(actions: Actions) {
 }
 
 const roles: Record<Role, string> = {
-  teach: 'Moduli e lezioni',
+  teach: 'Moduli, lezioni e chiarimenti',
   exercises: 'Domande ed esercizi',
   grade: 'Correzione delle risposte',
 }

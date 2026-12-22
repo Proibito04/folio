@@ -219,6 +219,25 @@ export const gradeOutput = z.object({
 })
 export type GradeOutput = z.infer<typeof gradeOutput>
 
+export const clarification = z.object({ reply: text(1800) })
+const question = text(600)
+export const followUp = z.object({
+  question,
+  history: z.array(clarification.extend({ question })).max(4),
+  studentAnswer: text(10000),
+  result: z.enum(['correct', 'partial', 'incorrect', 'ungraded']),
+  feedback: text(4000).optional(),
+  review: z
+    .object({
+      lang: z.enum(['it', 'en']),
+      criteria: z.array(z.object({ note: z.string().max(600) })).max(5),
+      english: gradeOutput.shape.english,
+    })
+    .optional(),
+  revealed: z.boolean(),
+})
+export type FollowUp = z.infer<typeof followUp>
+
 export interface Slot {
   id: string
   objectiveId: string

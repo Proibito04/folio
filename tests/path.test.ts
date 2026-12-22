@@ -259,6 +259,43 @@ test('an English answer gets separate language feedback and the English question
   assert.equal(verdict(exercise as ReasonedExercise, italian), 'correct')
 })
 
+test('clarifications respect consent, the current exercise and the choice to reveal the solution', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const exercise = generate.readContents('b')[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+  const input = {
+    question: 'Puoi spiegarmi cosa manca?',
+    studentAnswer: 'You must to give read-only access',
+    result: 'partial',
+    feedback: 'Buon inizio, ma manca un aspetto.',
+    review: { lang: 'en', criteria: [{ note: 'Per quanto tempo servono?' }] },
+    history: [],
+    revealed: false,
+  }
+  const request = { action: 'clarify', book: 'b', exercise: exercise.id, input }
+  seen.length = 0
+  assert.equal((await post({ ...request, exercise: 'missing' })).status, 404)
+  assert.equal((await post({ ...request, input: { ...input, question: '  ' } })).status, 400)
+  assert.equal(seen.length, 0)
+  const { reply } = await (await post(request)).json()
+  assert.match(reply, /chiave/)
+  const first = seen[0].input
+  assert.equal(first.exercise.question, exercise.questionEn)
+  assert.equal(first.exercise.context, exercise.contextEn)
+  assert.equal(first.studentAnswer, input.studentAnswer)
+  assert.equal(first.feedback, input.feedback)
+  assert.deepEqual(first.pages, ['Least privilege gives the minimum permissions.'])
+  assert.doesNotMatch(JSON.stringify(first), /SET ASIDE|Limita la durata|end of the day/)
+  const history = [{ question: input.question, reply }]
+  await post({ ...request, input: { ...input, history, revealed: true, question: 'E in questo caso?' } })
+  assert.deepEqual(seen[1].input.history, history)
+  assert.match(JSON.stringify(seen[1].input), /end of the day/)
+  generate.editPath('b', (p) => ({ ...p, consent: undefined }))
+  assert.equal((await post(request)).status, 403)
+  assert.equal(seen.length, 2)
+})
+
 const base = {
   id: 'e',
   objectiveId: 'o',

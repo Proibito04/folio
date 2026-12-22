@@ -106,6 +106,13 @@ const outputs = {
         ...bodies[s.type],
       })),
   }),
+  clarify: (input) => ({
+    reply: input.exercise.example
+      ? 'Only that report is needed for the task.'
+      : input.history.length
+        ? 'Quando finisce il compito, togli il permesso.'
+        : 'Pensa a una chiave che apre solo la porta necessaria.',
+  }),
   grade: (input) => {
     const good = /minimum|minimo|sola lettura|read-only/i.test(input.studentAnswer)
     const time = /time|tempo|giornata|day/i.test(input.studentAnswer)
@@ -186,7 +193,9 @@ export function reply(body) {
       ? 'lesson'
       : body.instructions.includes('Write one exercise')
         ? 'exercises'
-        : 'grade'
+        : body.instructions.includes('Clarify the feedback')
+          ? 'clarify'
+          : 'grade'
   const repair = text.includes('Your previous reply was rejected')
   const input = JSON.parse(text.split('\n\nYour previous reply')[0])
   seen.push({ kind, model: body.model, images, input, repair })

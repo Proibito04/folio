@@ -18,6 +18,7 @@ import { lessonFor, gradeAnswer } from '../lib/tutor'
 import { planSession, statusFor } from '../lib/planner'
 import type { Session, Lesson, Feedback, Attempt } from '../lib/types'
 import { References, Send } from './Common'
+import { Clarify } from './Clarify'
 
 export function Study(actions: Actions) {
   const { book, today, update, go } = actions
@@ -359,6 +360,16 @@ export function Study(actions: Actions) {
                           formatDate(status.due)}
                 </small>
               </div>
+              {lesson.keyPoints.length > 0 && (
+                <details>
+                  <summary>Review the explanation and example</summary>
+                  <div className="stack">
+                    <p className="prose">{lesson.explanation}</p>
+                    <p className="inset prose">{lesson.example}</p>
+                  </div>
+                </details>
+              )}
+              {actions.ai && evidence && <Clarify key={attempt.id} attempt={attempt} lesson={lesson} />}
               <div className="spread wrap">
                 <button className="link" onClick={() => repeat()}>
                   <RotateCcw size={16} />

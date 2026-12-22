@@ -78,7 +78,7 @@ export function Send<T>({
   apply,
 }: {
   title: string
-  task: 'objectives' | 'lesson' | 'feedback'
+  task: 'objectives' | 'lesson' | 'feedback' | 'clarify'
   data: unknown
   close: () => void
   apply: (value: T) => void
