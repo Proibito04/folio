@@ -1198,6 +1198,19 @@ iframe {
   }
 }
 @media (max-width: 480px) {
+  nav {
+    gap: 2px;
+  }
+  nav button {
+    flex: 1 1 auto;
+    padding: 9px 6px;
+    gap: 5px;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+  nav svg {
+    flex-shrink: 0;
+  }
   .heroContent {
     padding: 24px 20px 155px;
   }
@@ -1272,6 +1285,11 @@ iframe {
   }
   .studyPanel .primary {
     flex: 1 1 auto;
+  }
+}
+@media (max-width: 350px) {
+  nav svg {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
