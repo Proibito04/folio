@@ -20,13 +20,25 @@ function history(course: Course, today: string) {
   return course.attempts.filter((a) => a.day <= today).sort((a, b) => a.day.localeCompare(b.day))
 }
 
+// Several exercises can cover one objective on the same day. Each keeps its
+// final result, and the weakest one counts, so a later success on a different
+// exercise does not hide a gap.
+function settle(attempts: Attempt[]) {
+  if (!attempts.every((a) => a.exerciseId)) return attempts
+  const finals = new Map<string, Attempt>()
+  for (const a of attempts) if (a.result !== 'ungraded') finals.set(a.day + a.exerciseId, a)
+  const weakness = (a: Attempt) =>
+    a.result === 'incorrect' ? (a.confidence === 3 ? 4 : 3) : a.result === 'partial' ? 2 : a.assisted ? 1 : 0
+  return [...finals.values()].sort((a, b) => a.day.localeCompare(b.day) || weakness(a) - weakness(b))
+}
+
 // A day is counted once even if a student submits several variations. Hints
 // and mistakes break the unaided streak. Ungraded work has no effect on it.
 function assess(attempts: Attempt[], bothSkills = false) {
   const skill: Partial<Record<Skill, Attempt>> = {}
   const goodDays = new Set<string>()
   let last: Attempt | undefined
-  for (const a of attempts) {
+  for (const a of settle(attempts)) {
     if (a.result === 'ungraded') continue
     last = skill[a.skill] = a
     if (a.result === 'correct' && !a.assisted) goodDays.add(a.day)
@@ -35,9 +47,14 @@ function assess(attempts: Attempt[], bothSkills = false) {
   const demonstrated = (a?: Attempt) => a?.result === 'correct' && !a.assisted
   const explain = demonstrated(skill.explain)
   const apply = demonstrated(skill.apply)
+  const weakest = (result: Attempt['result']) => Object.values(skill).find((a) => a.result === result)
   const mistake = Object.values(skill).some((a) => a.result === 'incorrect')
+  const partial = Object.values(skill).some((a) => a.result === 'partial')
+  // Being sure of a wrong answer is the hardest kind of mistake to notice alone.
+  const sure = Object.values(skill).some((a) => a.result === 'incorrect' && a.confidence === 3)
   const assisted = Object.values(skill).some((a) => a.assisted)
-  const confirmed = goodDays.size >= 2 && !mistake && !assisted && (!bothSkills || (explain && apply))
+  const confirmed =
+    goodDays.size >= 2 && !mistake && !partial && !assisted && (!bothSkills || (explain && apply))
   const interval = confirmed ? [3, 7, 14][Math.min(2, goodDays.size - 2)] : 1
   const baseDay = last?.day ?? attempts.at(-1)?.day
 
@@ -51,12 +68,23 @@ function assess(attempts: Attempt[], bothSkills = false) {
     revisited: attempts.length > 1 && attempts[0].day !== attempts.at(-1)?.day,
     confirmed,
     mistake,
+    partial,
+    sure,
+    /** The answer that still needs work. */
+    weakest: weakest('incorrect') ?? weakest('partial'),
     explain,
     apply,
     assisted,
     nextSkill,
     due: baseDay ? shift(baseDay, interval) : '',
   }
+}
+
+/** Lower comes first. */
+export function reviewPriority(status: ReturnType<typeof assess>) {
+  if (status.mistake) return status.sure ? -1 : 0
+  if (status.partial || status.assisted) return 1
+  return status.confirmed ? 3 : 2
 }
 
 export function statusFor(course: Course, id: string, today: string) {
@@ -225,15 +253,17 @@ export function planSession(course: Course, today: string, minutes: number, shor
     if (!available.get(objectiveId)) continue
     const due = status.due
     const minutes = Math.min(5, duration)
-    if (status.mistake || status.assisted || due <= today) {
-      const priority = status.mistake ? 0 : status.assisted ? 1 : status.confirmed ? 3 : 2
+    if (status.mistake || status.partial || status.assisted || due <= today) {
+      const priority = reviewPriority(status)
       const reason = status.mistake
         ? 'Revisit a mistake from your last attempt'
-        : status.assisted
-          ? 'Try again without a hint'
-          : due < today
-            ? 'Catch up on an overdue review'
-            : 'Due for spaced review today'
+        : status.partial
+          ? 'Complete a partially correct answer'
+          : status.assisted
+            ? 'Try again without a hint'
+            : due < today
+              ? 'Catch up on an overdue review'
+              : 'Due for spaced review today'
       const stats = examStats(course, objectiveId)
       // Prior achievement takes precedence. Only choose a higher-value
       // format once the student has demonstrated both skills independently.

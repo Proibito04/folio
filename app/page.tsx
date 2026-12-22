@@ -6,6 +6,7 @@ import {
   ChevronDown,
   GraduationCap,
   Plus,
+  Route,
   Settings2,
   Settings as Cog,
   Sun,
@@ -19,9 +20,10 @@ import { Today } from '../components/Today'
 import { CoursePage, CourseForm, History } from '../components/Course'
 import { AddMaterial, ViewSource } from '../components/Materials'
 import { Study } from '../components/Study'
+import { PathPage, PathToday } from '../components/Path'
 import { MockExam } from '../components/Mock'
 
-const nav = { Today: Sun, Course: BookOpen, Study: GraduationCap }
+const nav = { Today: Sun, Course: BookOpen, Percorso: Route, Study: GraduationCap }
 type Dialog = 'settings' | 'create' | 'edit' | 'history' | 'add'
 export default function Home() {
   const [workspace, setWorkspace] = useState<Workspace>()
@@ -99,7 +101,13 @@ export default function Home() {
           ? {
               index,
               id: book.id,
-              progress: { session: book.session, mock: book.mock, time: book.time, studied: book.studied },
+              progress: {
+                session: book.session,
+                place: book.place,
+                mock: book.mock,
+                time: book.time,
+                studied: book.studied,
+              },
             }
           : { workspace: next }
         const data = await request('state', { ...payload, rev: revision.current })
@@ -234,19 +242,21 @@ export default function Home() {
             </div>
           </div>
           <nav aria-label="Main">
-            {(Object.keys(nav) as Screen[]).map((label) => {
-              const Icon = nav[label]
-              return (
-                <button
-                  key={label}
-                  aria-current={screen === label ? 'page' : undefined}
-                  onClick={() => go(label)}
-                >
-                  <Icon size={19} />
-                  {label}
-                </button>
-              )
-            })}
+            {(Object.keys(nav) as Screen[])
+              .filter((label) => label !== 'Study' || !book.course.guided)
+              .map((label) => {
+                const Icon = nav[label]
+                return (
+                  <button
+                    key={label}
+                    aria-current={screen === label ? 'page' : undefined}
+                    onClick={() => go(label)}
+                  >
+                    <Icon size={19} />
+                    {label}
+                  </button>
+                )
+              })}
           </nav>
           <div className="row rightHeader">
             <button className="icon" onClick={actions.settings} aria-label="Settings">
@@ -284,9 +294,15 @@ export default function Home() {
             }}
           />
         ) : screen === 'Today' ? (
-          <Today {...actions} />
+          book.course.guided ? (
+            <PathToday {...actions} />
+          ) : (
+            <Today {...actions} />
+          )
         ) : screen === 'Course' ? (
           <CoursePage {...actions} showMock={() => setShowMock(true)} />
+        ) : screen === 'Percorso' ? (
+          <PathPage {...actions} />
         ) : (
           <Study {...actions} />
         )}

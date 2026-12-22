@@ -1,0 +1,241 @@
+import { z } from 'zod'
+import type { Ref } from './types'
+
+// The contract between the models and the app. A model only ever returns this
+// JSON. Layout, ids, scores and review dates are decided by application code.
+const text = (max: number) => z.string().trim().min(1).max(max)
+/** A page as the model cites it, e.g. "S1:12" for page 12 of the first source. */
+const pages = z.array(z.string().trim().max(20)).max(40)
+const beyond = z.boolean().optional()
+
+export const exerciseTypes = [
+  'choice',
+  'cloze',
+  'match',
+  'order',
+  'truefalse',
+  'open',
+  'error',
+  'case',
+] as const
+export type ExerciseType = (typeof exerciseTypes)[number]
+
+export const skeletonOutput = z.object({
+  exam: z.string().trim().max(1200).optional(),
+  modules: z
+    .array(
+      z.object({
+        title: text(140),
+        goal: text(500),
+        parts: z
+          .array(
+            z.object({
+              title: text(140),
+              objectives: z
+                .array(
+                  z.object({
+                    title: text(160),
+                    description: text(500),
+                    apply: z.boolean(),
+                    pages: pages.min(1),
+                  }),
+                )
+                .min(1)
+                .max(6),
+            }),
+          )
+          .min(1)
+          .max(2),
+      }),
+    )
+    .min(1)
+    .max(40),
+  skipped: z.array(z.object({ pages, reason: text(300) })).max(100),
+})
+
+const slotOutput = z.object({
+  objective: z.string().trim().max(10),
+  skill: z.enum(['explain', 'apply']),
+  difficulty: z.number().int().min(1).max(3),
+  type: z.enum(exerciseTypes),
+  focus: text(400),
+  pages,
+})
+const contentBlocks = [
+  z.object({
+    type: z.literal('text'),
+    title: z.string().trim().max(160).optional(),
+    text: text(4000),
+    beyond,
+  }),
+  z.object({ type: z.literal('definition'), term: text(120), text: text(1200), beyond }),
+  z.object({ type: z.literal('example'), title: text(160), text: text(3000), beyond }),
+  z.object({ type: z.literal('pitfall'), text: text(1200), beyond }),
+  z.object({
+    type: z.literal('table'),
+    title: text(160),
+    columns: z.array(text(80)).min(2).max(5),
+    rows: z
+      .array(z.array(z.string().trim().max(400)))
+      .min(1)
+      .max(12),
+    beyond,
+  }),
+  z.object({ type: z.literal('code'), title: text(160), code: text(3000), beyond }),
+  z.object({
+    type: z.literal('flow'),
+    title: text(160),
+    nodes: z
+      .array(z.object({ id: text(30), label: text(90) }))
+      .min(2)
+      .max(10),
+    edges: z
+      .array(z.object({ from: text(30), to: text(30), label: z.string().trim().max(60).optional() }))
+      .min(1)
+      .max(16),
+    beyond,
+  }),
+  z.object({
+    type: z.literal('sequence'),
+    title: text(160),
+    actors: z
+      .array(z.object({ id: text(30), label: text(50) }))
+      .min(2)
+      .max(5),
+    messages: z
+      .array(z.object({ from: text(30), to: text(30), text: text(120) }))
+      .min(1)
+      .max(14),
+    beyond,
+  }),
+] as const
+
+// A diagram pointing at a node that does not exist cannot be drawn.
+function connected(block: { type: string } & Record<string, unknown>, ctx: z.RefinementCtx) {
+  const ids = new Set(((block.nodes ?? block.actors ?? []) as { id: string }[]).map((n) => n.id))
+  for (const link of (block.edges ?? block.messages ?? []) as { from: string; to: string }[]) {
+    if (!ids.has(link.from) || !ids.has(link.to))
+      ctx.addIssue({ code: 'custom', message: `Unknown diagram id in ${link.from} -> ${link.to}` })
+  }
+}
+
+export const lessonOutput = z.object({
+  blocks: z
+    .array(
+      z
+        .discriminatedUnion('type', [
+          ...contentBlocks,
+          z.object({ type: z.literal('check'), slot: slotOutput }),
+        ])
+        .superRefine(connected),
+    )
+    .min(4)
+    .max(40),
+  summary: z.array(text(400)).min(2).max(7),
+  practice: z.array(slotOutput).min(3).max(10),
+})
+
+const shared = {
+  question: text(1500),
+  context: z.string().trim().max(3000).optional(),
+  hint: text(500),
+  explanation: text(1500),
+}
+// Open work is written so the student can also face it in English, as in the exam.
+const reasoned = {
+  ...shared,
+  questionEn: text(1500),
+  contextEn: z.string().trim().max(3000).optional(),
+  criteria: z.array(text(400)).min(1).max(5),
+  model: text(2500),
+  modelEn: text(2500),
+}
+const unique = (items: string[]) => new Set(items.map((s) => s.toLowerCase())).size === items.length
+export const exerciseBody = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('choice'),
+    ...shared,
+    options: z
+      .array(z.object({ text: text(500), correct: z.boolean(), why: text(600) }))
+      .min(3)
+      .max(6)
+      .refine((o) => o.some((x) => x.correct) && o.some((x) => !x.correct), 'Mix right and wrong options')
+      .refine((o) => unique(o.map((x) => x.text)), 'Options must differ'),
+  }),
+  z
+    .object({
+      type: z.literal('cloze'),
+      ...shared,
+      text: text(1500),
+      gaps: z
+        .array(z.object({ answer: text(80), accept: z.array(text(80)).max(8).default([]) }))
+        .min(1)
+        .max(5),
+    })
+    .refine((c) => (c.text.match(/_{3,}/g)?.length ?? 0) === c.gaps.length, 'One ___ for each gap'),
+  z.object({
+    type: z.literal('match'),
+    ...shared,
+    pairs: z
+      .array(z.object({ left: text(200), right: text(300) }))
+      .min(3)
+      .max(6)
+      .refine(
+        (p) => unique(p.map((x) => x.left)) && unique(p.map((x) => x.right)),
+        'Each side must be unique',
+      ),
+  }),
+  z.object({
+    type: z.literal('order'),
+    ...shared,
+    steps: z.array(text(300)).min(3).max(7).refine(unique, 'Steps must differ'),
+  }),
+  z.object({ type: z.literal('truefalse'), ...reasoned, answer: z.boolean() }),
+  z.object({ type: z.literal('open'), ...reasoned }),
+  z.object({ type: z.literal('error'), ...reasoned }),
+  z.object({ type: z.literal('case'), ...reasoned }),
+])
+
+export const gradeOutput = z.object({
+  gradable: z.boolean(),
+  criteria: z
+    .array(
+      z.object({
+        id: z.string().trim().max(10),
+        met: z.enum(['yes', 'partial', 'no']),
+        note: z.string().trim().max(600),
+      }),
+    )
+    .max(8),
+  feedback: text(1500),
+  gap: z.string().trim().max(300).optional(),
+  english: z
+    .object({
+      clarity: z.enum(['clear', 'understandable', 'unclear']),
+      corrections: z.array(z.object({ original: text(400), better: text(400), why: text(400) })).max(6),
+      improved: text(2500),
+    })
+    .optional(),
+})
+export type GradeOutput = z.infer<typeof gradeOutput>
+
+export interface Slot {
+  id: string
+  objectiveId: string
+  skill: 'explain' | 'apply'
+  difficulty: number
+  type: ExerciseType
+  focus: string
+  refs: Ref[]
+}
+type ContentBlock = z.infer<(typeof contentBlocks)[number]>
+export type Block = ContentBlock | { type: 'check'; slot: Slot }
+export interface LessonContent {
+  blocks: Block[]
+  summary: string[]
+  practice: Slot[]
+}
+export type ExerciseBody = z.infer<typeof exerciseBody>
+/** An exercise keeps the id of the placeholder it fills. */
+export type Exercise = Omit<Slot, 'type'> & ExerciseBody & { quick?: boolean }
+export type ReasonedExercise = Extract<Exercise, { criteria: string[] }>

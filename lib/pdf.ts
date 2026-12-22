@@ -79,3 +79,31 @@ export async function extractPDF(
   }
   return pages
 }
+
+/** Draw pages of a stored PDF as JPEG, so a model can also see the diagrams. */
+export async function drawPages(
+  sourceId: string,
+  numbers: number[],
+  save: (page: number, image: Blob) => Promise<void>,
+) {
+  const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist')
+  GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'
+  const loading = getDocument({ url: '/api/file?id=' + encodeURIComponent(sourceId), useSystemFonts: true })
+  try {
+    const pdf = await loading.promise
+    for (const number of numbers) {
+      const page = await pdf.getPage(number)
+      const scale = 1100 / page.getViewport({ scale: 1 }).width
+      const viewport = page.getViewport({ scale })
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(viewport.width)
+      canvas.height = Math.round(viewport.height)
+      await page.render({ canvas, viewport, background: '#fff' }).promise
+      const image = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.75))
+      page.cleanup()
+      if (image) await save(number, image)
+    }
+  } finally {
+    await loading.destroy()
+  }
+}

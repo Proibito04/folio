@@ -12,7 +12,10 @@ export function database() {
     db.exec(`PRAGMA journal_mode=WAL;
       PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, data BLOB NOT NULL);`)
+      CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, data BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS paths (book TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS contents (part TEXT PRIMARY KEY, book TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS images (source TEXT, page INTEGER, data BLOB NOT NULL, PRIMARY KEY (source, page));`)
     globalDb.folioDb = db
   }
   return globalDb.folioDb

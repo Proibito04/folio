@@ -44,6 +44,8 @@ export interface Objective {
   sample?: boolean
   outOfScope?: boolean
   include?: boolean
+  /** Comes from an approved study path, whose lessons can also read page images. */
+  guided?: boolean
 }
 export type Skill = 'explain' | 'apply'
 export interface Attempt {
@@ -55,12 +57,34 @@ export interface Attempt {
   question: string
   answer: string
   feedback: string
-  result: 'correct' | 'incorrect' | 'ungraded'
+  result: 'correct' | 'partial' | 'incorrect' | 'ungraded'
   assisted: boolean
   seconds: number
   refs?: Ref[]
   variation?: boolean
   ai?: boolean
+  exerciseId?: string
+  /** How sure the student felt before seeing the correction. */
+  confidence?: 1 | 2 | 3
+  /** What was missing, in a few words. */
+  gap?: string
+  review?: Review
+  response?: Response
+}
+/** Selected option indexes, gap texts, matched right sides, or ordered steps. */
+export interface Response {
+  selected?: number[]
+  texts?: string[]
+  truth?: boolean
+}
+export interface Review {
+  lang: 'it' | 'en'
+  criteria: { text: string; met: 'yes' | 'partial' | 'no'; note: string }[]
+  english?: {
+    clarity: 'clear' | 'understandable' | 'unclear'
+    corrections: { original: string; better: string; why: string }[]
+    improved: string
+  }
 }
 export interface Course {
   name: string
@@ -70,6 +94,8 @@ export interface Course {
   objectives: Objective[]
   sources: Source[]
   attempts: Attempt[]
+  /** Objectives come from an approved study path instead of one per slide. */
+  guided?: boolean
 }
 export interface Activity {
   objectiveId: string
@@ -117,10 +143,21 @@ export interface Mock {
   answers: string[]
   finished?: number
 }
+/** Where the student is in a study path. Answers live in course.attempts. */
+export interface Place {
+  id: string
+  kind: 'study' | 'review'
+  parts: string[]
+  exercises: string[]
+  step: number
+  seconds: number
+  draft?: string
+}
 export interface Notebook {
   id: string
   course: Course
   session?: Session
+  place?: Place
   mock?: Mock
   sample?: boolean
   time?: { day: string; minutes: number }

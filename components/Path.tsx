@@ -1,0 +1,791 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  CalendarDays,
+  Check,
+  Clock3,
+  Pencil,
+  RefreshCw,
+  Route,
+  Settings2,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react'
+import { message, request, type Actions } from '../lib/client'
+import {
+  approve,
+  dueObjectives,
+  needsApproval,
+  openGaps,
+  partMinutes,
+  partProgress,
+  reviewExercises,
+  type Contents,
+  type Job,
+  type PathModule,
+  type Role,
+  type StudyPath,
+} from '../lib/path'
+import { drawPages } from '../lib/pdf'
+import { statusFor } from '../lib/planner'
+import type { Place, Ref } from '../lib/types'
+import { Modal, References } from './Common'
+import { move } from './Exercise'
+import { dayName, Finished, Player } from './Player'
+import styles from './Path.module.css'
+
+interface Snapshot {
+  path: StudyPath
+  contents: Contents
+  images: string[]
+  ready: string[]
+  job?: Job
+  jobError?: string
+}
+
+function usePath(book: string) {
+  const [data, setData] = useState<Snapshot>()
+  const [error, setError] = useState('')
+  const url = 'path?book=' + encodeURIComponent(book)
+  const refresh = useCallback(async () => {
+    try {
+      setData(await request(url))
+      setError('')
+    } catch (e) {
+      setError(message(e))
+    }
+  }, [url])
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+  const known = useRef(0)
+  known.current = data?.ready.length ?? 0
+  const running = !!data?.job
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(async () => {
+      try {
+        const next: Snapshot = await request(url + '&light=1')
+        // Lessons are large. Download them again only when one is added.
+        if (!next.job || next.ready.length !== known.current) await refresh()
+        else setData((old) => old && { ...old, job: next.job })
+      } catch {}
+    }, 2500)
+    return () => clearInterval(timer)
+  }, [running, url, refresh])
+  const act = useCallback(
+    async (body: Record<string, unknown>) => {
+      try {
+        setError('')
+        const next: Snapshot = await request('path', { ...body, book })
+        setData(next)
+        return next
+      } catch (e) {
+        setError(message(e))
+      }
+    },
+    [book],
+  )
+  return { data, setData, error, act }
+}
+
+const newPlace = (kind: Place['kind'], parts: string[], exercises: string[] = []): Place => ({
+  id: crypto.randomUUID(),
+  kind,
+  parts,
+  exercises,
+  step: 0,
+  seconds: 0,
+})
+
+/** What to do now: resume, review, then the next half hour. */
+function useNext(actions: Actions, data?: Snapshot) {
+  const { book, today, update, go } = actions
+  const contents = data?.contents ?? {}
+  const start = (place: Place) => {
+    update({ place })
+    go('Percorso')
+  }
+  const parts = data?.path.modules.flatMap((m) => m.parts.map((p) => ({ module: m, part: p }))) ?? []
+  const missing = parts.filter(({ part }) => !partProgress(part.id, contents, book.course).complete)
+  const next = missing[0]
+  const review = reviewExercises(book.course, contents, today)
+  return {
+    contents,
+    start,
+    parts,
+    missing,
+    next,
+    review,
+    due: dueObjectives(book.course, today),
+    startReview: () =>
+      start(
+        newPlace(
+          'review',
+          [],
+          review.map((e) => e.id),
+        ),
+      ),
+  }
+}
+
+export function PathToday(actions: Actions) {
+  const { book, today, go } = actions
+  const { data, error } = usePath(book.id)
+  const { contents, start, parts, missing, next, review, due, startReview } = useNext(actions, data)
+  const { course, place } = book
+  const days = course.examDate
+    ? Math.round((Date.parse(course.examDate) - Date.parse(today)) / 86400000)
+    : undefined
+  const rate = days && days > 0 ? Math.ceil(missing.length / days) : 0
+  const ready = next && contents[next.part.id]
+  const upcoming = course.objectives
+    .filter((o) => o.guided)
+    .map((o) => ({ o, status: dueDate(actions, o.id) }))
+    .filter((x) => x.status && x.status > today)
+    .sort((a, b) => a.status!.localeCompare(b.status!))
+  return (
+    <div lang="it">
+      <section className="hero">
+        <div className="heroArt" aria-hidden />
+        <div className="heroContent">
+          <div className="date">
+            <CalendarDays size={18} />
+            {new Date(today + 'T12:00:00').toLocaleDateString('it-IT', {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+            })}
+          </div>
+          <h1>{place ? 'Riprendi da qui' : review.length ? 'Prima il ripasso' : 'La prossima mezz’ora'}</h1>
+          <p>
+            {place
+              ? 'Hai una sessione in corso.'
+              : review.length
+                ? due.length + (due.length === 1 ? ' argomento' : ' argomenti') + ' da ripassare oggi'
+                : next
+                  ? next.part.title
+                  : data
+                    ? 'Hai completato tutte le parti del percorso.'
+                    : error || 'Carico il percorso…'}
+          </p>
+          <div className="heroControls">
+            {place ? (
+              <button className="primary start" onClick={() => go('Percorso')}>
+                Continua <ArrowRight size={19} />
+              </button>
+            ) : (
+              <>
+                {review.length > 0 && (
+                  <button className="primary start" onClick={startReview}>
+                    Ripassa · {review.length} esercizi <RefreshCw size={18} />
+                  </button>
+                )}
+                {next && (
+                  <button
+                    className={review.length ? 'secondary' : 'primary start'}
+                    onClick={() => (ready ? start(newPlace('study', [next.part.id])) : go('Percorso'))}
+                  >
+                    {ready ? 'Studia · ' + partMinutes + ' min' : 'Genera il prossimo modulo'}
+                    <ArrowRight size={18} />
+                  </button>
+                )}
+                {!next && !review.length && (
+                  <button className="secondary" onClick={() => go('Percorso')}>
+                    Apri il percorso
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </section>
+      <div className="dashboard">
+        <section className="panel stack">
+          <h2>Ripassi e lacune</h2>
+          <Gaps actions={actions} />
+          {upcoming.length > 0 && (
+            <p className="small">
+              Prossimo ripasso {dayName(upcoming[0].status!, today)} · {upcoming[0].o.title}
+            </p>
+          )}
+        </section>
+        <section className="panel stack">
+          <h2>Verso l’esame</h2>
+          <div>
+            <div className="spread small">
+              <span>Parti completate</span>
+              <span className="counts">
+                <strong>{parts.length - missing.length}</strong> / {parts.length}
+              </span>
+            </div>
+            <div className="meter">
+              <div style={{ width: (parts.length ? (1 - missing.length / parts.length) * 100 : 0) + '%' }} />
+            </div>
+          </div>
+          {days !== undefined && days >= 0 && (
+            <p className="small">
+              {days === 0
+                ? 'L’esame è oggi.'
+                : days === 1
+                  ? 'Manca un giorno.'
+                  : 'Mancano ' + days + ' giorni.'}
+              {rate > 0 &&
+                ' Per finire in tempo ' +
+                  (missing.length < days
+                    ? 'basta meno di una mezz’ora al giorno, più i ripassi.'
+                    : (rate === 1 ? 'serve una mezz’ora' : 'servono ' + rate + ' mezz’ore') +
+                      ' al giorno, più i ripassi.')}
+            </p>
+          )}
+          <div className="row wrap">
+            <button className="link" onClick={actions.history}>
+              Storico delle risposte
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}
+function dueDate({ book, today }: Actions, id: string) {
+  const status = statusFor(book.course, id, today)
+  return status.attempted ? status.due : undefined
+}
+
+function Gaps({ actions }: { actions: Actions }) {
+  const gaps = openGaps(actions.book.course, actions.today)
+  if (!gaps.length)
+    return <p>Nessuna lacuna aperta. Qui troverai i punti sbagliati o incompleti, con la data del ripasso.</p>
+  return (
+    <ul className={styles.gaps}>
+      {gaps.map(({ objective, status, gap }) => (
+        <li key={objective.id}>
+          <div className="spread">
+            <strong>{objective.title}</strong>
+            <span className="tag practice">{dayName(status.due, actions.today)}</span>
+          </div>
+          <small>
+            {gap}
+            {status.sure ? ' · Eri molto sicuro' : ''}
+          </small>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function PathPage(actions: Actions) {
+  const { book, today, update } = actions
+  const { course } = book
+  const { data, setData, error, act } = usePath(book.id)
+  const { contents, start, review, due, startReview } = useNext(actions, data)
+  const [ended, setEnded] = useState<Place>()
+  const [editing, setEditing] = useState<{ id: string; title: string }[]>()
+  const [settings, setSettings] = useState(false)
+  const [preparing, setPreparing] = useState('')
+  if (!data) return <div className="loading">{error || 'Apro il percorso…'}</div>
+  const { path, job, jobError } = data
+  if (ended) return <Finished actions={actions} place={ended} close={() => setEnded(undefined)} />
+  if (book.place)
+    return (
+      <Player
+        key={book.place.id}
+        actions={actions}
+        path={path}
+        contents={contents}
+        setPath={(change) => setData((d) => d && { ...d, path: { ...d.path, ...change } })}
+        finished={setEnded}
+      />
+    )
+
+  const teaching = course.sources.filter(
+    (s) => !s.heldOut && ['notes', 'solution', 'syllabus'].includes(s.kind),
+  )
+  const fresh = teaching.filter((s) => !path.covered.includes(s.id))
+  const draft = needsApproval(path, course)
+  const busy = !!job || !!preparing
+
+  // Diagrams are drawn here because the browser already has PDF.js. A page
+  // that cannot be drawn is not a reason to stop: its text is still used.
+  async function prepare(refs: Ref[]) {
+    const have = new Set(data!.images)
+    for (const source of course.sources) {
+      const pages = [
+        ...new Set(
+          refs
+            .filter((r) => r.sourceId === source.id && !have.has(source.id + ':' + r.page))
+            .map((r) => r.page),
+        ),
+      ]
+      if (!source.pdf || !pages.length) continue
+      let done = 0
+      try {
+        await drawPages(source.id, pages, async (page, image) => {
+          setPreparing('Preparo le immagini di ' + source.name + ' · ' + ++done + ' di ' + pages.length)
+          await fetch(
+            '/api/path/image?' +
+              new URLSearchParams({ book: book.id, source: source.id, page: String(page) }),
+            { method: 'POST', body: image },
+          )
+        })
+      } catch {}
+    }
+  }
+  async function skeleton(extend: boolean) {
+    setPreparing('Preparo le pagine…')
+    try {
+      await prepare(
+        (extend ? fresh : teaching).flatMap((s) =>
+          s.pages
+            .filter((p) => p.needsAttention && !p.details)
+            .map((p) => ({ sourceId: s.id, page: p.number })),
+        ),
+      )
+      await act({ action: 'skeleton', extend })
+    } finally {
+      setPreparing('')
+    }
+  }
+  async function generate(module: PathModule) {
+    setPreparing('Preparo le pagine…')
+    try {
+      await prepare(module.parts.flatMap((p) => p.objectives.flatMap((o) => o.refs)))
+      await act({ action: 'generate', module: module.id })
+    } finally {
+      setPreparing('')
+    }
+  }
+  function confirmPath(next: StudyPath) {
+    update({ course: approve(course, next), session: undefined })
+  }
+  async function saveEdit() {
+    const next = await act({ action: 'edit', modules: editing })
+    if (!next) return
+    setEditing(undefined)
+    if (course.guided && !draft) confirmPath(next.path)
+  }
+
+  const title = (
+    <div className="pageTitle spread wrap">
+      <div>
+        <div className="eyebrow">Percorso di studio</div>
+        <h1>{course.name}</h1>
+        {path.modules.length > 0 && (
+          <p>
+            {path.modules.length} {path.modules.length === 1 ? 'modulo' : 'moduli'} ·{' '}
+            {path.modules.flatMap((m) => m.parts).length} mezz’ore di studio
+          </p>
+        )}
+      </div>
+      {path.consent && (
+        <button className="secondary" onClick={() => setSettings(true)}>
+          <Settings2 size={17} />
+          Impostazioni IA
+        </button>
+      )}
+    </div>
+  )
+  const status = (
+    <>
+      {(error || (jobError && !job)) && (
+        <div role="alert" className={styles.notice}>
+          {error || jobError}
+        </div>
+      )}
+      {busy && (
+        <div className={'inset ' + styles.notice} role="status">
+          <span className={styles.spinner} aria-hidden />
+          <span>
+            <strong>{preparing || job!.label + '…'}</strong>
+            {job && <small>Può richiedere qualche minuto. Puoi lasciare questa pagina e tornare dopo.</small>}
+          </span>
+        </div>
+      )}
+    </>
+  )
+
+  if (!path.modules.length)
+    return (
+      <div lang="it">
+        {title}
+        {status}
+        <section className="panel empty">
+          <Route size={30} />
+          {!teaching.length ? (
+            <>
+              <h2>Parti dalle slide</h2>
+              <p>
+                Carica slide, appunti o note del professore. Poi l’IA li trasforma in un percorso a moduli.
+              </p>
+              <button className="primary" onClick={actions.add}>
+                <Upload size={17} />
+                Aggiungi materiale
+              </button>
+            </>
+          ) : !actions.ai ? (
+            <>
+              <h2>Collega ChatGPT</h2>
+              <p>Serve per scrivere le lezioni, preparare gli esercizi e correggere le risposte.</p>
+              <button className="primary" onClick={actions.settings}>
+                Apri le impostazioni
+              </button>
+            </>
+          ) : !path.consent ? (
+            <>
+              <h2>Autorizza questo corso</h2>
+              <p>
+                Folio invierà a OpenAI, con il tuo piano ChatGPT, il testo e le immagini delle slide di «
+                {course.name}» e le risposte che scrivi, senza chiedertelo ogni volta. Gli esami messi da
+                parte non vengono mai inviati. Puoi revocare l’autorizzazione quando vuoi.
+              </p>
+              <button className="primary" onClick={() => void act({ action: 'consent', value: true })}>
+                <Check size={17} />
+                Autorizza
+              </button>
+            </>
+          ) : (
+            <>
+              <h2>Crea il percorso</h2>
+              <p>
+                L’IA legge {teaching.length === 1 ? 'il materiale' : 'i ' + teaching.length + ' materiali'},
+                scarta le pagine senza contenuti e propone i moduli. Potrai modificarli prima di confermare.
+              </p>
+              <button className="primary" disabled={busy} onClick={() => void skeleton(false)}>
+                <Sparkles size={17} />
+                Proponi i moduli
+              </button>
+            </>
+          )}
+        </section>
+        {settings && <PathSettings {...{ actions, path, act, close: () => setSettings(false) }} />}
+      </div>
+    )
+
+  return (
+    <div lang="it">
+      {title}
+      {status}
+      {!path.consent && (
+        <div className={'warning ' + styles.notice}>
+          <span>L’invio a OpenAI è sospeso: puoi studiare, ma non generare moduli o farti correggere.</span>
+          <button className="link" onClick={() => void act({ action: 'consent', value: true })}>
+            Autorizza di nuovo
+          </button>
+        </div>
+      )}
+      {draft && !editing && (
+        <div className={'inset ' + styles.notice}>
+          <span>
+            <strong>Controlla la proposta</strong>
+            <small>
+              Rinomina, sposta o elimina i moduli.{' '}
+              {course.guided
+                ? 'Confermando aggiungi i nuovi argomenti al corso.'
+                : 'Confermando sostituisci gli obiettivi attuali del corso. Le risposte già date restano nello storico' +
+                  (book.session ? ' e la sessione in corso viene chiusa.' : '.')}
+            </small>
+          </span>
+          <button className="primary" disabled={busy} onClick={() => confirmPath(path)}>
+            <Check size={17} />
+            Conferma il percorso
+          </button>
+        </div>
+      )}
+      {!draft && fresh.length > 0 && (
+        <div className={'inset ' + styles.notice}>
+          <span>
+            <strong>Nuovo materiale</strong>
+            <small>{fresh.map((s) => s.name).join(', ')}</small>
+          </span>
+          <button
+            className="secondary"
+            disabled={busy || !path.consent || !actions.ai}
+            onClick={() => void skeleton(true)}
+          >
+            Aggiungi al percorso
+          </button>
+        </div>
+      )}
+      {!draft && review.length > 0 && (
+        <div className={'inset ' + styles.notice}>
+          <span>
+            <strong>
+              {due.length} {due.length === 1 ? 'argomento' : 'argomenti'} da ripassare oggi
+            </strong>
+            <small>
+              {due
+                .slice(0, 4)
+                .map((d) => d.objective.title)
+                .join(', ')}
+            </small>
+          </span>
+          <button className="primary" onClick={startReview}>
+            <RefreshCw size={17} />
+            Ripassa
+          </button>
+        </div>
+      )}
+
+      <div className="spread wrap">
+        <h2>Moduli</h2>
+        {editing ? (
+          <div className="row">
+            <button className="link" onClick={() => setEditing(undefined)}>
+              Annulla
+            </button>
+            <button
+              className="primary"
+              disabled={!editing.length || editing.some((m) => !m.title.trim())}
+              onClick={() => void saveEdit()}
+            >
+              Salva
+            </button>
+          </div>
+        ) : (
+          <button
+            className="link"
+            disabled={busy}
+            onClick={() => setEditing(path.modules.map(({ id, title }) => ({ id, title })))}
+          >
+            <Pencil size={16} />
+            Modifica
+          </button>
+        )}
+      </div>
+      {editing ? (
+        <div className={styles.modules}>
+          {editing.map((m, i) => (
+            <div key={m.id} className={'panel ' + styles.editRow}>
+              <input
+                aria-label={'Titolo del modulo ' + (i + 1)}
+                maxLength={140}
+                value={m.title}
+                onChange={(e) =>
+                  setEditing(editing.map((o) => (o === m ? { ...m, title: e.target.value } : o)))
+                }
+              />
+              <button
+                className="icon"
+                aria-label={'Sposta su ' + m.title}
+                disabled={!i}
+                onClick={() => setEditing(move(editing, i, -1))}
+              >
+                <ArrowUp size={18} />
+              </button>
+              <button
+                className="icon"
+                aria-label={'Sposta giù ' + m.title}
+                disabled={i === editing.length - 1}
+                onClick={() => setEditing(move(editing, i, 1))}
+              >
+                <ArrowDown size={18} />
+              </button>
+              <button
+                className="icon dangerText"
+                aria-label={'Elimina ' + m.title}
+                disabled={editing.length === 1}
+                onClick={() => {
+                  const generated = path.modules.find((o) => o.id === m.id)?.parts.some((p) => contents[p.id])
+                  if (!generated || confirm('Eliminare anche la lezione e gli esercizi di questo modulo?'))
+                    setEditing(editing.filter((o) => o !== m))
+                }}
+              >
+                <Trash2 size={18} />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className={styles.modules}>
+          {path.modules.map((m, i) => {
+            const ready = m.parts.filter((p) => contents[p.id])
+            const working = job?.module === m.id
+            return (
+              <section key={m.id} className={'panel ' + styles.module} aria-label={m.title}>
+                <div>
+                  <div className="eyebrow">Modulo {i + 1}</div>
+                  <h3>{m.title}</h3>
+                  <p className="small">{m.goal}</p>
+                </div>
+                <div className={styles.parts}>
+                  {m.parts.map((p) => {
+                    const progress = partProgress(p.id, contents, course)
+                    return (
+                      <div key={p.id} className={styles.part}>
+                        <span>
+                          <strong>{p.title}</strong>
+                          <small>{p.objectives.map((o) => o.title).join(' · ')}</small>
+                          {contents[p.id] && (
+                            <small className={progress.complete ? styles.done : ''}>
+                              {progress.complete
+                                ? 'Completata'
+                                : progress.done
+                                  ? progress.done + ' di ' + progress.total + ' esercizi'
+                                  : 'Pronta · ' + progress.total + ' esercizi'}
+                            </small>
+                          )}
+                        </span>
+                        {contents[p.id] && !draft && (
+                          <button
+                            className="secondary"
+                            aria-label={(progress.complete ? 'Rifai ' : 'Studia ') + p.title}
+                            onClick={() => start(newPlace('study', [p.id]))}
+                          >
+                            {progress.complete ? 'Rifai' : partMinutes + ' min'}
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+                {!draft && (
+                  <div className="row wrap">
+                    {ready.length < m.parts.length && (
+                      <button
+                        className="primary"
+                        disabled={busy || !path.consent || !actions.ai}
+                        onClick={() => void generate(m)}
+                      >
+                        <Sparkles size={17} />
+                        {working
+                          ? 'In preparazione…'
+                          : ready.length
+                            ? 'Completa il modulo'
+                            : 'Genera il modulo'}
+                      </button>
+                    )}
+                    {ready.length === 2 && (
+                      <button
+                        className="link"
+                        onClick={() =>
+                          start(
+                            newPlace(
+                              'study',
+                              m.parts.map((p) => p.id),
+                            ),
+                          )
+                        }
+                      >
+                        <Clock3 size={16} />
+                        Un’ora intera: prima le due letture, poi gli esercizi
+                      </button>
+                    )}
+                  </div>
+                )}
+              </section>
+            )
+          })}
+        </div>
+      )}
+
+      {path.skipped.length > 0 && (
+        <details className={styles.skipped}>
+          <summary>Pagine lasciate fuori · {path.skipped.reduce((sum, s) => sum + s.refs.length, 0)}</summary>
+          <div className="stack">
+            {path.skipped.map((s, i) => (
+              <div key={i}>
+                <p className="small">{s.reason}</p>
+                <References actions={actions} refs={s.refs} />
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      {settings && (
+        <PathSettings
+          {...{ actions, path, act, close: () => setSettings(false) }}
+          restart={busy ? undefined : () => void skeleton(false)}
+        />
+      )}
+    </div>
+  )
+}
+
+const roles: Record<Role, string> = {
+  teach: 'Moduli e lezioni',
+  exercises: 'Domande ed esercizi',
+  grade: 'Correzione delle risposte',
+}
+function PathSettings({
+  actions,
+  path,
+  act,
+  close,
+  restart,
+}: {
+  actions: Actions
+  path: StudyPath
+  act: (body: Record<string, unknown>) => Promise<unknown>
+  close: () => void
+  restart?: () => void
+}) {
+  const [models, setModels] = useState<{ slug: string; name: string }[]>()
+  const [problem, setProblem] = useState('')
+  useEffect(() => {
+    if (actions.ai)
+      request('path', { action: 'models' })
+        .then(setModels)
+        .catch((e) => setProblem(message(e)))
+  }, [actions.ai])
+  return (
+    <Modal title="Impostazioni IA" close={close}>
+      <div className="stack" lang="it">
+        {(Object.keys(roles) as Role[]).map((role) => (
+          <label key={role}>
+            {roles[role]}
+            <select
+              disabled={!models}
+              value={models?.some((m) => m.slug === path.models[role]) ? path.models[role] : ''}
+              onChange={(e) =>
+                void act({
+                  action: 'settings',
+                  models: { ...path.models, [role]: e.target.value || undefined },
+                })
+              }
+            >
+              <option value="">Predefinito{models?.[0] ? ' · ' + models[0].name : ''}</option>
+              {models?.map((m) => (
+                <option key={m.slug} value={m.slug}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        {problem && <p role="alert">{problem}</p>}
+        <hr />
+        {path.consent && (
+          <div className="spread wrap">
+            <span className="small">
+              Invio a OpenAI autorizzato il {new Date(path.consent).toLocaleDateString('it-IT')}
+            </span>
+            <button className="link dangerText" onClick={() => void act({ action: 'consent', value: false })}>
+              Revoca
+            </button>
+          </div>
+        )}
+        {restart && path.consent && (
+          <button
+            className="link dangerText"
+            onClick={() => {
+              if (
+                confirm(
+                  'Rifare il percorso da capo? Le lezioni e gli esercizi già generati verranno eliminati. Le tue risposte restano nello storico.',
+                )
+              ) {
+                close()
+                restart()
+              }
+            }}
+          >
+            Rifai il percorso da capo
+          </button>
+        )}
+      </div>
+    </Modal>
+  )
+}

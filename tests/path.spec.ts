@@ -1,0 +1,126 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test, type Page } from '@playwright/test'
+import { PDFDocument } from 'pdf-lib'
+import type { Workspace } from '../lib/types'
+
+test.use({ baseURL: 'http://127.0.0.1:3179' })
+
+async function open(page: Page) {
+  const name = 'Security ' + randomUUID().slice(0, 8)
+  await page.goto('/')
+  await page.locator('header').getByRole('button', { expanded: false }).click()
+  await page.getByRole('button', { name: 'New course' }).click()
+  const form = page.getByRole('dialog', { name: 'New course' })
+  await form.getByLabel('Course name').fill(name)
+  await form.getByRole('button', { name: 'Create course' }).click()
+  await page.getByRole('button', { name: 'Add source' }).click()
+  const pdf = await PDFDocument.create()
+  for (const line of [
+    'Copyright notice for this set of slides',
+    'Least privilege is the minimum set of permissions',
+    'Defense in depth is the use of several layers',
+  ])
+    pdf.addPage([400, 300]).drawText(line, { x: 20, y: 200, size: 12 })
+  const add = page.getByRole('dialog', { name: 'Add material' })
+  await add
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'slides.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) })
+  await add.getByRole('button', { name: /^Add/ }).click()
+  await expect(add).toBeHidden()
+  await page.getByRole('navigation').getByRole('button', { name: 'Percorso' }).click()
+  return name
+}
+async function course(page: Page) {
+  const { workspace }: { workspace: Workspace } = await (await page.request.get('/api/state')).json()
+  return workspace.books.find((b) => b.id === workspace.current)!
+}
+
+test('from slides to an approved path, a lesson, corrected exercises and a review', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: 'Autorizza' }).click()
+  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
+  await expect(page.getByText('Controlla la proposta')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Genera il modulo' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Modifica' }).click()
+  await page.getByLabel('Titolo del modulo 1').fill('Security principles')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await page.getByRole('button', { name: 'Conferma il percorso' }).click()
+  await page.getByRole('button', { name: 'Genera il modulo' }).click()
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Limitare i privilegi' })).toBeVisible()
+  await expect(page.getByText('Oltre le slide')).toBeVisible()
+  await expect(page.getByRole('img', { name: /Dal compito al permesso/ })).toBeVisible()
+  await page.getByRole('button', { name: /Accesso amministratore/ }).click()
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await expect(page.getByText('Non corretta')).toBeVisible()
+  await expect(page.getByText('Concedi più di quanto serve.')).toBeVisible()
+  await expect(page.getByText('È il minimo necessario.')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Riprova' }).click()
+  await page.getByRole('button', { name: /Sola lettura sul report/ }).click()
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await expect(page.getByText('Corretta', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  await page.getByLabel('Spazio 1').fill('privilege')
+  await page.getByRole('button', { name: 'Molto' }).click()
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await expect(page.getByText('Corretta', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Avanti' }).click()
+  for (const [left, right] of [
+    ['Least privilege', 'Permessi minimi'],
+    ['Defense in depth', 'Più strati'],
+    ['Fail secure', 'Blocco in caso di guasto'],
+  ])
+    await page.getByLabel(left).selectOption(right)
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await page.getByRole('button', { name: 'Avanti' }).click()
+  await page.getByRole('button', { name: 'Salta' }).click()
+
+  // The open answer can be written in English, and survives a reload.
+  await page.getByRole('button', { name: 'English' }).click()
+  await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
+  await page.getByLabel('La tua risposta').fill('You must to give read-only access')
+  await expect.poll(async () => (await course(page)).place?.draft).toContain('read-only')
+  await page.reload()
+  await page.getByRole('button', { name: 'Continua' }).click()
+  await expect(page.getByLabel('La tua risposta')).toHaveValue('You must to give read-only access')
+  await expect(page.getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await expect(page.getByText('Parzialmente corretta')).toBeVisible()
+  await expect(page.getByText('Per quanto tempo servono?')).toBeVisible()
+  await expect(page.getByText('Dopo must non si usa to.')).toBeVisible()
+  await expect(page.getByText('Limita la durata')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Termina' }).click()
+  await expect(page.getByRole('heading', { name: 'Sessione completata' })).toBeVisible()
+  await expect(page.getByText('Durata limitata dei permessi')).toBeVisible()
+  await page.getByRole('button', { name: 'Torna al percorso' }).click()
+  await expect(page.getByText('3 di 4 esercizi')).toBeVisible()
+
+  const saved = await course(page)
+  assertAttempts(saved.course.attempts.map((a) => a.result))
+  expect(saved.place).toBeUndefined()
+
+  // The next day the missed point comes back.
+  await page.clock.setFixedTime(new Date(Date.now() + 86400000))
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Prima il ripasso' })).toBeVisible()
+  await page.getByRole('button', { name: /^Ripassa/ }).click()
+  await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
+})
+const assertAttempts = (results: string[]) =>
+  expect(results).toEqual(['incorrect', 'correct', 'correct', 'correct', 'partial'])
+
+test('withdrawing permission stops generation but not studying', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: 'Autorizza' }).click()
+  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
+  await page.getByRole('button', { name: 'Conferma il percorso' }).click()
+  await page.getByRole('button', { name: 'Impostazioni IA' }).click()
+  await page.getByLabel('Domande ed esercizi').selectOption('Small')
+  await page.getByRole('button', { name: 'Revoca' }).click()
+  await page.getByRole('button', { name: 'Close dialog' }).click()
+  await expect(page.getByRole('button', { name: 'Genera il modulo' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Autorizza di nuovo' }).click()
+  await expect(page.getByRole('button', { name: 'Genera il modulo' })).toBeEnabled()
+})

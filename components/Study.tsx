@@ -339,9 +339,11 @@ export function Study(actions: Actions) {
                 <strong>
                   {attempt.result === 'correct'
                     ? 'Correct'
-                    : attempt.result === 'incorrect'
-                      ? 'Not quite'
-                      : 'Ungraded'}
+                    : attempt.result === 'partial'
+                      ? 'Partially correct'
+                      : attempt.result === 'incorrect'
+                        ? 'Not quite'
+                        : 'Ungraded'}
                   {attempt.ai ? ' · AI-generated feedback' : ''}
                 </strong>
                 <p>{attempt.feedback}</p>

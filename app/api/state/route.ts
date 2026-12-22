@@ -22,7 +22,7 @@ export function GET(req: Request) {
 interface Save {
   rev: number
   workspace?: Workspace
-  progress?: Pick<Notebook, 'session' | 'mock' | 'time' | 'studied'>
+  progress?: Pick<Notebook, 'session' | 'place' | 'mock' | 'time' | 'studied'>
   id?: string
   index?: number
 }
@@ -37,13 +37,14 @@ export async function POST(req: Request) {
     // Patch just this notebook, including removals when a session finishes.
     const delta = JSON.stringify({
       session: progress.session ?? null,
+      place: progress.place ?? null,
       mock: progress.mock ?? null,
       time: progress.time ?? null,
       studied: progress.studied ?? null,
     })
     changed = db
       .prepare(
-        `UPDATE state SET data=json_set(data,?,json_patch(json_remove(json_extract(data,?),'$.session','$.mock','$.time'),?)), rev=rev+1
+        `UPDATE state SET data=json_set(data,?,json_patch(json_remove(json_extract(data,?),'$.session','$.place','$.mock','$.time'),?)), rev=rev+1
       WHERE id=1 AND rev=? AND json_extract(data,?)=?`,
       )
       .run(path, path, delta, rev, path + '.id', id)

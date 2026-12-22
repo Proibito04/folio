@@ -1,0 +1,450 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { infer, InferError } from './auth'
+import { database } from './local'
+import { exercisesPrompt, gradePrompt, lessonPrompt, skeletonPrompt } from './prompts'
+import {
+  exerciseBody,
+  gradeOutput,
+  lessonOutput,
+  skeletonOutput,
+  type Exercise,
+  type LessonContent,
+  type ReasonedExercise,
+  type Slot,
+} from './path-schema'
+import type { Contents, Job, Lang, PartContent, PathModule, PathPart, Role, StudyPath } from './path'
+import type { Course, Page, Ref, Source, Workspace } from './types'
+
+const emptyPath: StudyPath = { models: {}, lang: 'it', exam: '', covered: [], skipped: [], modules: [] }
+
+export function courseOf(book: string): Course {
+  const row = database().prepare('SELECT data FROM state WHERE id=1').get()
+  const workspace: Workspace | undefined = row && JSON.parse(row.data as string)
+  const found = workspace?.books.find((b) => b.id === book)
+  if (!found) throw Error('Corso non trovato. Ricarica la pagina.')
+  return found.course
+}
+export function readPath(book: string): StudyPath {
+  const row = database().prepare('SELECT data FROM paths WHERE book=?').get(book)
+  return row ? { ...emptyPath, ...JSON.parse(row.data as string) } : emptyPath
+}
+// Synchronous read and write, so an edit made while a lesson is being
+// generated is never overwritten by the job.
+export function editPath(book: string, change: (path: StudyPath) => StudyPath) {
+  const next = change(readPath(book))
+  database()
+    .prepare('INSERT INTO paths VALUES(?,?) ON CONFLICT(book) DO UPDATE SET data=excluded.data')
+    .run(book, JSON.stringify(next))
+  return next
+}
+export function readContents(book: string): Contents {
+  const rows = database().prepare('SELECT part,data FROM contents WHERE book=?').all(book)
+  return Object.fromEntries(rows.map((r) => [r.part, JSON.parse(r.data as string) as PartContent]))
+}
+export function dropContents(parts: string[]) {
+  const remove = database().prepare('DELETE FROM contents WHERE part=?')
+  for (const part of parts) remove.run(part)
+}
+export function savedImages(course: Course) {
+  const ids = new Set(course.sources.map((s) => s.id))
+  return database()
+    .prepare('SELECT source,page FROM images')
+    .all()
+    .filter((r) => ids.has(r.source as string))
+    .map((r) => r.source + ':' + r.page)
+}
+export function saveImage(source: string, page: number, data: Uint8Array) {
+  database().prepare('INSERT OR REPLACE INTO images VALUES(?,?,?)').run(source, page, data)
+}
+
+// A set-aside exam must never reach the model, or it would stop being unseen.
+const teaches = (s: Source) => !s.heldOut && ['notes', 'solution', 'syllabus'].includes(s.kind)
+const pageText = (p: Page) => [p.text, p.details].filter(Boolean).join('\n').trim()
+
+/** Short page ids keep long identifiers out of the prompt and out of the answers. */
+function citations(course: Course) {
+  const sources = course.sources.filter(teaches)
+  const label = (ref: Ref) => 'S' + (sources.findIndex((s) => s.id === ref.sourceId) + 1) + ':' + ref.page
+  const byLabel = new Map(
+    sources.flatMap((s) =>
+      s.pages.map((p) => {
+        const ref = { sourceId: s.id, page: p.number }
+        return [label(ref), ref] as const
+      }),
+    ),
+  )
+  const refs = (labels: string[]) => [...new Set(labels)].flatMap((l) => byLabel.get(l) ?? [])
+  return { sources, label, refs }
+}
+
+let imagesUnsupported = false
+function imagesFor(refs: Ref[], label: (ref: Ref) => string, limit: number) {
+  if (imagesUnsupported) return []
+  const select = database().prepare('SELECT data FROM images WHERE source=? AND page=?')
+  const images: { label: string; url: string }[] = []
+  for (const ref of refs) {
+    const row = images.length < limit && select.get(ref.sourceId, ref.page)
+    if (row)
+      images.push({
+        label: 'Image of page ' + label(ref),
+        url: 'data:image/jpeg;base64,' + Buffer.from(row.data as Uint8Array).toString('base64'),
+      })
+  }
+  return images
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+async function call(role: Role, path: StudyPath, instructions: string, input: string, images: Image[]) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const options = { model: path.models[role], images, timeout: 420000 }
+      return (await infer(instructions, input, options)).text
+    } catch (error) {
+      if (!(error instanceof InferError)) throw error
+      const unsupported = error.code === 'subscription_sharing_unsupported_capability'
+      if (images.length && (unsupported || error.status === 400)) {
+        // Images are not documented for plan access. Continue with the text,
+        // emptying the caller's list so it knows that no image was read.
+        if (unsupported) imagesUnsupported = true
+        images.length = 0
+      } else if (error.status === 503 && attempt < 2) await wait(4000 * (attempt + 1))
+      else throw error
+    }
+  }
+}
+type Image = { label: string; url: string }
+
+function parse<T>(schema: z.ZodType<T>, text: string) {
+  const start = text.indexOf('{')
+  try {
+    return schema.safeParse(JSON.parse(text.slice(start, text.lastIndexOf('}') + 1)))
+  } catch {
+    return schema.safeParse(undefined)
+  }
+}
+/** Ask for JSON, check it, and give the model one chance to repair it. */
+async function ask<T>(
+  schema: z.ZodType<T>,
+  role: Role,
+  path: StudyPath,
+  instructions: string,
+  data: unknown,
+  images: Image[] = [],
+): Promise<T> {
+  const input = JSON.stringify(data)
+  const text = await call(role, path, instructions, input, images)
+  const first = parse(schema, text)
+  if (first.success) return first.data
+  const problems = first.error.issues
+    .slice(0, 12)
+    .map((i) => i.path.join('.') + ': ' + i.message)
+    .join('\n')
+  const repair =
+    input +
+    '\n\nYour previous reply was rejected by the validator.\nPrevious reply:\n' +
+    text.slice(0, 60000) +
+    '\nProblems:\n' +
+    problems +
+    '\nReturn the complete corrected JSON.'
+  const second = parse(schema, await call(role, path, instructions, repair, images))
+  if (second.success) return second.data
+  throw Error('Il modello ha restituito un contenuto non valido per due volte. Riprova.')
+}
+
+export async function makeSkeleton(book: string, extend: boolean) {
+  const course = courseOf(book)
+  const path = readPath(book)
+  const { sources, label, refs } = citations(course)
+  const wanted = sources.filter((s) => !extend || !path.covered.includes(s.id))
+  if (!wanted.length) throw Error('Non ci sono nuovi materiali da aggiungere al percorso.')
+  const all = wanted.flatMap((s) => s.pages.map((page) => ({ source: s, page })))
+  // Planning needs the gist of each page. Lessons receive the whole text later.
+  const room = Math.max(200, Math.min(2500, Math.floor(260000 / all.length)))
+  const flagged = all
+    .filter(({ page }) => page.needsAttention && !page.details?.trim())
+    .map(({ source, page }) => ({ sourceId: source.id, page: page.number }))
+  const output = await ask(
+    skeletonOutput,
+    'teach',
+    path,
+    skeletonPrompt,
+    {
+      course: course.name,
+      examFormat: course.format,
+      existing: extend ? path.modules.map((m) => m.title) : [],
+      sources: wanted.map((s) => ({
+        name: s.name,
+        kind: s.kind,
+        pages: s.pages.map((p) => ({
+          id: label({ sourceId: s.id, page: p.number }),
+          text: pageText(p).slice(0, room),
+        })),
+      })),
+    },
+    imagesFor(flagged, label, 24),
+  )
+  const modules = output.modules.flatMap((m): PathModule[] => {
+    const parts = m.parts.flatMap((p): PathPart[] => {
+      // An objective without a real page has nothing to be checked against.
+      const objectives = p.objectives
+        .map((o) => ({
+          id: randomUUID(),
+          title: o.title,
+          description: o.description,
+          apply: o.apply,
+          refs: refs(o.pages),
+        }))
+        .filter((o) => o.refs.length)
+      return objectives.length ? [{ id: randomUUID(), title: p.title, objectives }] : []
+    })
+    return parts.length ? [{ id: randomUUID(), title: m.title, goal: m.goal, parts }] : []
+  })
+  if (!modules.length) throw Error('Il modello non ha collegato i moduli alle pagine. Riprova.')
+  const used = new Set(
+    modules.flatMap((m) => m.parts.flatMap((p) => p.objectives.flatMap((o) => o.refs.map(label)))),
+  )
+  const skipped = output.skipped
+    .map((s) => ({ reason: s.reason, refs: refs(s.pages).filter((r) => !used.has(label(r))) }))
+    .filter((s) => s.refs.length)
+  // Pages the model neither used nor explained stay visible to the student.
+  const explained = new Set(skipped.flatMap((s) => s.refs.map(label)))
+  const forgotten = all
+    .map(({ source, page }) => ({ sourceId: source.id, page: page.number }))
+    .filter((r) => !used.has(label(r)) && !explained.has(label(r)))
+  if (forgotten.length) skipped.push({ reason: 'Non assegnate dal modello, da controllare', refs: forgotten })
+
+  if (!extend) dropContents(path.modules.flatMap((m) => m.parts.map((p) => p.id)))
+  editPath(book, (current) => ({
+    ...current,
+    exam: output.exam || (extend ? current.exam : ''),
+    covered: [...(extend ? current.covered : []), ...wanted.map((s) => s.id)],
+    skipped: [...(extend ? current.skipped : []), ...skipped],
+    modules: [...(extend ? current.modules : []), ...modules],
+  }))
+}
+
+type SlotOutput = z.infer<typeof lessonOutput>['practice'][number]
+async function makeLesson(
+  book: string,
+  module: PathModule,
+  part: PathPart,
+): Promise<Pick<PartContent, 'lesson' | 'images'>> {
+  const course = courseOf(book)
+  const path = readPath(book)
+  const { label, refs } = citations(course)
+  const pages = partPages(course, part)
+  const images = imagesFor(
+    pages.map((p) => p.ref),
+    label,
+    14,
+  )
+  const output = await ask(
+    lessonOutput,
+    'teach',
+    path,
+    lessonPrompt,
+    {
+      course: course.name,
+      exam: path.exam || course.format,
+      module: { title: module.title, goal: module.goal },
+      part: part.title,
+      otherParts: path.modules.flatMap((m) => m.parts.filter((p) => p.id !== part.id).map((p) => p.title)),
+      objectives: part.objectives.map((o, i) => ({
+        id: 'O' + (i + 1),
+        title: o.title,
+        description: o.description,
+        apply: o.apply,
+        pages: o.refs.map(label),
+      })),
+      pages: pages.map(({ ref, page }) => ({ id: label(ref), text: pageText(page).slice(0, 6000) })),
+    },
+    images,
+  )
+  const slot = (s: SlotOutput): Slot => {
+    const objective = part.objectives[Number(s.objective.replace(/\D/g, '')) - 1] ?? part.objectives[0]
+    const cited = refs(s.pages)
+    return {
+      id: randomUUID(),
+      objectiveId: objective.id,
+      skill: s.skill,
+      difficulty: s.difficulty,
+      type: s.type,
+      focus: s.focus,
+      refs: cited.length ? cited : objective.refs,
+    }
+  }
+  return {
+    images: images.length,
+    lesson: {
+      summary: output.summary,
+      blocks: output.blocks.map((b) => (b.type === 'check' ? { type: 'check', slot: slot(b.slot) } : b)),
+      practice: output.practice.map(slot).sort((a, b) => a.difficulty - b.difficulty),
+    },
+  }
+}
+
+function partPages(course: Course, part: PathPart) {
+  const seen = new Set<string>()
+  return part.objectives
+    .flatMap((o) => o.refs)
+    .flatMap((ref) => {
+      const source = course.sources.find((s) => s.id === ref.sourceId)
+      const page = source && teaches(source) && source.pages.find((p) => p.number === ref.page)
+      const key = ref.sourceId + ':' + ref.page
+      if (!page || seen.has(key)) return []
+      seen.add(key)
+      return [{ ref, page }]
+    })
+}
+
+async function makeExercises(book: string, part: PathPart, lesson: LessonContent): Promise<Exercise[]> {
+  const course = courseOf(book)
+  const path = readPath(book)
+  const { label } = citations(course)
+  const checks = lesson.blocks.flatMap((b) => (b.type === 'check' ? [b.slot] : []))
+  const slots = [...checks, ...lesson.practice]
+  const quick = new Set(checks.map((s) => s.id))
+  const past = course.sources
+    .filter((s) => !s.heldOut && ['exam', 'practice', 'recalled'].includes(s.kind))
+    .flatMap((s) => s.questions.map((q) => q.text.slice(0, 800)))
+    .slice(0, 8)
+  const made = new Map<string, Exercise>()
+  // Check each exercise on its own: one bad item should not discard the rest.
+  // A second request covers only the placeholders that are still empty.
+  for (let round = 0; round < 2 && made.size < slots.length; round++) {
+    const open = slots.filter((s) => !made.has(s.id))
+    const request = ask(
+      z.object({ exercises: z.array(z.record(z.string(), z.unknown())) }),
+      'exercises',
+      path,
+      exercisesPrompt,
+      {
+        course: course.name,
+        exam: path.exam || course.format,
+        pastQuestions: past,
+        lesson: lesson.blocks.filter((b) => b.type !== 'check'),
+        pages: partPages(course, part).map(({ ref, page }) => ({
+          id: label(ref),
+          text: pageText(page).slice(0, 3000),
+        })),
+        slots: open.map((s) => ({
+          slot: 'K' + (slots.indexOf(s) + 1),
+          type: s.type,
+          skill: s.skill,
+          difficulty: s.difficulty,
+          objective: part.objectives.find((o) => o.id === s.objectiveId)?.title,
+          focus: s.focus,
+          pages: s.refs.map(label),
+        })),
+      },
+    )
+    // Exercises that are already valid are worth keeping if the retry fails.
+    const { exercises } = round ? await request.catch(() => ({ exercises: [] })) : await request
+    for (const item of exercises) {
+      const slot = slots[Number(String(item.slot).replace(/\D/g, '')) - 1]
+      const body = exerciseBody.safeParse(item)
+      if (!slot || made.has(slot.id) || !body.success) continue
+      made.set(slot.id, { ...slot, ...body.data, ...(quick.has(slot.id) ? { quick: true } : {}) })
+    }
+  }
+  const practice = lesson.practice.filter((s) => made.has(s.id)).length
+  if (practice < Math.ceil(lesson.practice.length / 2))
+    throw Error('Il modello non ha completato gli esercizi. Riprova.')
+  return slots.flatMap((s) => made.get(s.id) ?? [])
+}
+
+const drafts = new Map<string, Pick<PartContent, 'lesson' | 'images'>>()
+export async function makeModule(book: string, id: string, progress: (label: string) => void) {
+  const module = readPath(book).modules.find((m) => m.id === id)
+  if (!module) throw Error('Modulo non trovato. Ricarica la pagina.')
+  for (const [index, part] of module.parts.entries()) {
+    if (readContents(book)[part.id]) continue
+    const name = module.parts.length > 1 ? ' della parte ' + (index + 1) : ''
+    progress('Scrivo la lezione' + name)
+    // Keep a finished lesson if its exercises fail, so a retry does not pay for it twice.
+    const written = drafts.get(part.id) ?? (await makeLesson(book, module, part))
+    drafts.set(part.id, written)
+    const { lesson, images } = written
+    progress('Preparo gli esercizi' + name)
+    const exercises = await makeExercises(book, part, lesson)
+    // The student may have removed this module in the meantime.
+    if (!readPath(book).modules.some((m) => m.parts.some((p) => p.id === part.id))) return
+    const filled = new Set(exercises.map((e) => e.id))
+    const content: PartContent = {
+      lesson: { ...lesson, blocks: lesson.blocks.filter((b) => b.type !== 'check' || filled.has(b.slot.id)) },
+      exercises,
+      images,
+    }
+    database()
+      .prepare('INSERT OR REPLACE INTO contents VALUES(?,?,?)')
+      .run(part.id, book, JSON.stringify(content))
+    drafts.delete(part.id)
+  }
+}
+
+export async function gradeReasoned(
+  book: string,
+  exercise: ReasonedExercise,
+  answer: string,
+  lang: Lang,
+  truth?: boolean,
+) {
+  const course = courseOf(book)
+  const english = lang === 'en'
+  const grade = await ask(gradeOutput, 'grade', readPath(book), gradePrompt, {
+    answerLanguage: lang,
+    question: english ? exercise.questionEn : exercise.question,
+    context: english ? exercise.contextEn : exercise.context,
+    ...(exercise.type === 'truefalse' ? { correctJudgement: exercise.answer, studentJudgement: truth } : {}),
+    criteria: exercise.criteria.map((text, i) => ({ id: 'C' + (i + 1), text })),
+    modelAnswer: english ? exercise.modelEn : exercise.model,
+    pages: exercise.refs.flatMap((ref) => {
+      const source = course.sources.find((s) => s.id === ref.sourceId)
+      const page = source && teaches(source) && source.pages.find((p) => p.number === ref.page)
+      return page ? [pageText(page).slice(0, 3000)] : []
+    }),
+    studentAnswer: answer,
+  })
+  return english ? grade : { ...grade, english: undefined }
+}
+
+// Jobs live in this process. If it restarts, finished parts are already saved
+// and the student can ask again for the missing ones.
+const globalJobs = globalThis as typeof globalThis & {
+  folioJobs?: Map<string, Job>
+  folioErrors?: Map<string, string>
+}
+const jobs = (globalJobs.folioJobs ??= new Map())
+const errors = (globalJobs.folioErrors ??= new Map())
+export const jobOf = (book: string) => ({ job: jobs.get(book), jobError: errors.get(book) })
+
+export function explain(error: unknown) {
+  if (error instanceof InferError) {
+    if (error.code === 'subscription_sharing_usage_limit_exceeded')
+      return 'Hai raggiunto il limite di utilizzo del piano ChatGPT. Controlla ChatGPT → Impostazioni → Utilizzo e riprova più tardi.'
+    return (
+      'ChatGPT non ha completato la richiesta' +
+      (error.status ? ' (' + error.status + ')' : '') +
+      '. Riprova.'
+    )
+  }
+  if (error instanceof Error && error.name === 'TimeoutError')
+    return 'ChatGPT ha impiegato troppo tempo. Riprova.'
+  return error instanceof Error ? error.message : 'Qualcosa è andato storto. Riprova.'
+}
+export function startJob(
+  book: string,
+  job: Omit<Job, 'started'>,
+  work: (progress: (label: string) => void) => Promise<void>,
+) {
+  if (jobs.has(book)) throw Error('Una generazione è già in corso per questo corso.')
+  const state: Job = { ...job, started: Date.now() }
+  jobs.set(book, state)
+  errors.delete(book)
+  return work((label) => (state.label = label))
+    .catch((error) => {
+      errors.set(book, explain(error))
+    })
+    .finally(() => jobs.delete(book))
+}

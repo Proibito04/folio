@@ -329,7 +329,7 @@ export function reconcile(course: Course): Course {
       ...obj,
       refs,
       prerequisites: obj.prerequisites.filter((id) => id !== obj.id && ids.has(id)),
-      missing: !supported,
+      missing: !supported && !obj.guided,
       outOfScope: hasScope && !scoped && !obj.include,
       bothSkills: obj.bothSkills ?? (applied.has(obj.id) || undefined),
     }
@@ -352,7 +352,7 @@ export function correctPage(course: Course, sourceId: string, pageNumber: number
     obj.refs.some((ref) => ref.sourceId === sourceId && ref.page === pageNumber),
   )
   const objectives =
-    !linked && !page.details && page.needsAttention && !isQuestionSource(source)
+    !course.guided && !linked && !page.details && page.needsAttention && !isQuestionSource(source)
       ? addObjectives(course, { ...source, pages: [{ ...corrected, text: '' }] }, [])
       : course.objectives
   return reconcile({
@@ -393,6 +393,8 @@ export async function importSource(
     questions: [],
     pages: input.pages.map((page) => (page.needsAttention ? page : inspectPage(page))),
   }
-  const objectives = isQuestionSource(source) ? course.objectives : addObjectives(course, source, suggestions)
+  // A study path decides its own objectives when it is extended with new material.
+  const objectives =
+    isQuestionSource(source) || course.guided ? course.objectives : addObjectives(course, source, suggestions)
   return reconcile({ ...course, sources: [...course.sources, source], objectives })
 }

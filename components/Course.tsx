@@ -145,7 +145,8 @@ export function History({ actions, close }: { actions: Actions; close: () => voi
             return (
               <details key={a.id}>
                 <summary>
-                  <strong>{obj?.title || 'Removed objective'}</strong> · {a.result}
+                  <strong>{obj?.title || 'Removed objective'}</strong> ·{' '}
+                  {a.result === 'partial' ? 'partially correct' : a.result}
                   <small>
                     {a.id.startsWith('demo-') ? 'Sample · ' : ''}
                     {formatDate(a.day)} · {a.skill} · {a.assisted ? 'with help' : 'unaided'} ·{' '}
@@ -470,7 +471,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
                       ? 'Missing material'
                       : status.confirmed
                         ? 'Confirmed on review'
-                        : status.mistake
+                        : status.mistake || status.partial
                           ? 'Try again'
                           : status.attempted
                             ? 'Attempted'
@@ -529,7 +530,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
                               <Pencil size={15} />
                               Edit objective
                             </button>
-                            {!o.missing && !book.session && (
+                            {!o.missing && !book.session && !course.guided && (
                               <button
                                 className="link"
                                 onClick={() =>

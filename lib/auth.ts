@@ -218,9 +218,33 @@ async function access() {
   return { Authorization: 'Bearer ' + selected.token!.access_token }
 }
 
+export class InferError extends Error {
+  constructor(
+    message: string,
+    public code?: string,
+    public status?: number,
+  ) {
+    super(message)
+  }
+}
+const usageLimit = 'subscription_sharing_usage_limit_exceeded'
+const usageMessage = 'ChatGPT plan usage limit reached. Check ChatGPT settings → Usage before trying again.'
+async function requestError(response: Response) {
+  let code: string | undefined
+  try {
+    code = JSON.parse(await response.text()).error?.code
+  } catch {}
+  return new InferError(
+    code === usageLimit
+      ? usageMessage
+      : 'ChatGPT request failed (' + response.status + '). Check your plan and permissions.',
+    code,
+    response.status,
+  )
+}
+
 export async function completedText(response: Response) {
-  if (!response.ok || !response.body)
-    throw Error('ChatGPT request failed (' + response.status + '). Check your plan and permissions.')
+  if (!response.ok || !response.body) throw await requestError(response)
   let text = '',
     buffer = ''
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -237,8 +261,15 @@ export async function completedText(response: Response) {
         const event = JSON.parse(part)
         if (event.type === 'response.output_text.delta') text += event.delta
         if (event.type === 'response.completed' && text.trim()) return text.trim()
-        if (['error', 'response.failed', 'response.incomplete'].includes(event.type))
-          throw Error('ChatGPT could not complete this request. Check your plan usage or retry later.')
+        if (['error', 'response.failed', 'response.incomplete'].includes(event.type)) {
+          const code = event.response?.error?.code ?? event.code
+          throw new InferError(
+            code === usageLimit
+              ? usageMessage
+              : 'ChatGPT could not complete this request. Check your plan usage or retry later.',
+            code,
+          )
+        }
       }
       if (done) break
     }
@@ -247,28 +278,54 @@ export async function completedText(response: Response) {
     await reader.cancel().catch(() => {})
   }
 }
-export async function infer(instructions: string, input: string) {
-  const headers = await access()
+async function catalog(headers: Record<string, string>) {
   const response = await fetch(resource + '/models', {
     headers,
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),
   })
   if (!response.ok) throw Error('Could not access models. Reconnect or check workspace permissions.')
-  const catalog = await response.json()
-  const model = catalog.models?.find((m: { visibility: string }) => m.visibility === 'list')?.slug
+  const { models = [] }: { models?: { visibility: string; slug: string; display_name?: string }[] } =
+    await response.json()
+  // Keep the server's order. The first listed model is the default.
+  return models.filter((m) => m.visibility === 'list')
+}
+export async function listModels() {
+  return (await catalog(await access())).map((m) => ({ slug: m.slug, name: m.display_name || m.slug }))
+}
+
+interface InferOptions {
+  /** Used only while the connected account still offers it. */
+  model?: string
+  /** JPEG pages as data URLs. */
+  images?: { label: string; url: string }[]
+  timeout?: number
+}
+export async function infer(instructions: string, input: string, options: InferOptions = {}) {
+  const headers = await access()
+  const models = await catalog(headers)
+  const model = (models.find((m) => m.slug === options.model) ?? models[0])?.slug
   if (!model) throw Error('No models are available in this workspace.')
+  const content = options.images?.length
+    ? [
+        { type: 'input_text', text: input },
+        ...options.images.flatMap((image) => [
+          { type: 'input_text', text: image.label },
+          { type: 'input_image', image_url: image.url },
+        ]),
+      ]
+    : input
   const stream = await fetch(resource + '/responses', {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model,
       instructions,
-      input: [{ role: 'user', content: input }],
+      input: [{ role: 'user', content }],
       store: false,
       stream: true,
     }),
-    signal: AbortSignal.timeout(90000),
+    signal: AbortSignal.timeout(options.timeout ?? 90000),
   })
   return { model, text: await completedText(stream) }
 }
