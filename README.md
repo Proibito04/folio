@@ -59,7 +59,7 @@ Each day before the exam is a potential session. Folio reserves a share of the e
 
 The planner uses your actual first-attempt times to adjust estimates unless you override them. Mistakes and assisted answers get priority. Correct answers are due again after one day, then after 3, 7 and 14 days of successful unaided practice. For two-skill topics, both explaining and applying must be demonstrated. Two unaided successes on different days are required for confirmation. Ungraded work has no effect on a correct streak. The intervals and minute estimates are pilot assumptions.
 
-The study timer counts visible, unpaused time. When it runs out you can finish the current activity. Unfinished topics remain in the next plan. The timed mock uses elapsed wall time instead.
+The study timer counts visible, unpaused time. It advances in the browser and saves every 30 seconds, when the page is hidden or closed, and at every step, so it needs no request per second. After a reload or a failed save it continues from the last second studied. If another device saved first, the later time of the same lesson is kept. Conflicting answers still ask you to reload. The logic is in [lib/lesson-clock.ts](lib/lesson-clock.ts). When it runs out you can finish the current activity. Unfinished topics remain in the next plan. The timed mock uses elapsed wall time instead.
 
 ## Optional ChatGPT access
 

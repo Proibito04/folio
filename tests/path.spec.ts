@@ -35,6 +35,38 @@ async function course(page: Page) {
   return workspace.books.find((b) => b.id === workspace.current)!
 }
 
+test('guided lesson clock saves the last seconds on exit, step changes and completion', async ({ page }) => {
+  await page.clock.install()
+  await open(page)
+  await page.getByRole('button', { name: 'Autorizza' }).click()
+  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
+  await page.getByRole('button', { name: 'Conferma il percorso' }).click()
+  await page.getByRole('button', { name: 'Genera il modulo' }).click()
+  const start = page.getByRole('button', { name: 'Studia Limitare i privilegi' })
+  await expect(start).toBeVisible()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000)
+  await start.click()
+  const timer = page.getByRole('timer')
+  await expect(timer).toContainText('00:00')
+  await page.clock.runFor(3000)
+  await expect(timer).toContainText('00:03')
+  await page.getByRole('button', { name: 'Salva ed esci' }).click()
+  await expect.poll(async () => (await course(page)).place?.seconds).toBe(3)
+  await page.clock.fastForward(120000)
+  await page.getByRole('button', { name: 'Continua' }).click()
+  await expect(timer).toContainText('00:03')
+  await page.clock.fastForward(4000)
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  await expect.poll(async () => (await course(page)).place?.seconds).toBe(7)
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  await page.clock.fastForward(2000)
+  await page.getByRole('button', { name: 'Salta e termina' }).click()
+  await expect(page.getByText('00:09 di studio')).toBeVisible()
+  await page.clock.fastForward(60000)
+  await expect.poll(async () => (await course(page)).studied).toBe(9)
+  expect((await course(page)).place).toBeUndefined()
+})
+
 test('from slides to an approved path, a lesson, corrected exercises and a review', async ({ page }) => {
   await open(page)
   await page.getByRole('button', { name: 'Autorizza' }).click()

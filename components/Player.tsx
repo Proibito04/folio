@@ -9,6 +9,7 @@ import type { Attempt, Place, Ref } from '../lib/types'
 import { References } from './Common'
 import { ExerciseCard, verdicts, type Answered } from './Exercise'
 import { LessonView } from './Lesson'
+import { useLessonClock } from './useLessonClock'
 import styles from './Path.module.css'
 
 export const dayName = (day: string, today: string) =>
@@ -47,19 +48,13 @@ export function Player({
   const index = Math.min(place.step, steps.length - 1)
   const step = steps[index]
   const last = index === steps.length - 1
+  const timer = useLessonClock(actions, 'place', !!step)
 
   const patch = (change: Partial<Place>) => {
-    const current = latest.current.place
-    if (current) update({ place: { ...current, ...change } })
+    update(({ place: current }) =>
+      current?.id === place.id ? { place: { ...current, seconds: timer.read(), ...change } } : undefined,
+    )
   }
-  useEffect(() => {
-    // Count only the time this page is visible.
-    const timer = setInterval(() => {
-      const current = latest.current.place
-      if (!document.hidden && current) update({ place: { ...current, seconds: current.seconds + 10 } })
-    }, 10000)
-    return () => clearInterval(timer)
-  }, [place.id, update])
   useEffect(() => {
     window.scrollTo({ top: 0 })
     setConsulted(false)
@@ -95,10 +90,12 @@ export function Player({
         course.attempts.some((a) => a.objectiveId === e.objectiveId) &&
         !course.attempts.some((a) => a.exerciseId === e.id),
     }
-    update({
+    update(({ course, place: current }) => ({
       course: { ...course, attempts: [...course.attempts, attempt] },
-      ...(place && !e.quick ? { place: { ...place, draft: undefined } } : {}),
-    })
+      ...(current && current.id === place?.id && current.step === index && !e.quick
+        ? { place: { ...current, draft: undefined, seconds: Math.max(current.seconds, timer.read()) } }
+        : {}),
+    }))
   }
   const card = (e: Exercise) => (
     <ExerciseCard
@@ -133,9 +130,9 @@ export function Player({
   )
   function advance() {
     if (last) {
-      const { place, studied } = latest.current
-      update({ place: undefined, studied: (studied || 0) + (place?.seconds ?? 0) })
-      finished(place!)
+      const seconds = timer.read()
+      update({ place: undefined, studied: (book.studied || 0) + seconds })
+      finished({ ...place, seconds })
     } else patch({ step: index + 1, draft: undefined })
   }
 
@@ -153,9 +150,9 @@ export function Player({
           <ArrowLeft size={17} />
           Salva ed esci
         </button>
-        <span className="row muted small">
+        <span className="row muted small" role="timer">
           <Clock3 size={16} />
-          {clock(place.seconds)}
+          {clock(timer.seconds)}
           {minutes > 0 && ' di circa ' + minutes + ' min'}
         </span>
       </div>

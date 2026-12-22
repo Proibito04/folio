@@ -72,6 +72,167 @@ async function saved(page: Page, course: string, matches: (book: Notebook) => bo
     .toBe(true)
 }
 
+async function startTimedLesson(page: Page) {
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  const name = await createCourse(page)
+  await paste(page, 'Plant notes', first)
+  await today(page)
+  await page.clock.pauseAt(now + 60000)
+  await page.getByRole('button', { name: '5 min', exact: true }).click()
+  await page.getByRole('button', { name: 'Start session' }).click()
+  await saved(page, name, (b) => b.session?.elapsed === 0)
+  const timer = page.getByRole('timer')
+  await expect(timer).toHaveText('05:00')
+  return { name, timer }
+}
+
+test('lesson clock ticks locally, catches up after delays and excludes hidden and paused time', async ({
+  page,
+}) => {
+  const { name, timer } = await startTimedLesson(page)
+  const requests: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/state')) requests.push(r.method())
+  })
+  await page.clock.runFor(9500)
+  await expect(timer).toHaveText('04:51')
+  await page.clock.fastForward(20000) // Only one callback gets to run.
+  await expect(timer).toHaveText('04:31')
+  expect(requests).toEqual([])
+  await page.clock.runFor(500)
+  await saved(page, name, (b) => b.session?.elapsed === 30)
+  expect(requests).toEqual(['POST'])
+
+  const hide = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+  await page.clock.fastForward(4500)
+  await hide(true)
+  await saved(page, name, (b) => b.session?.elapsed === 34)
+  await page.clock.fastForward(120000)
+  await hide(false)
+  await page.clock.runFor(500)
+  await expect(timer).toHaveText('04:25')
+  expect(requests).toEqual(['POST', 'POST'])
+
+  await page.getByRole('button', { name: 'Pause' }).click()
+  await saved(page, name, (b) => !!b.session?.paused && b.session.elapsed === 35)
+  await page.reload()
+  await expect(page.getByText('Session paused')).toBeVisible()
+  await page.clock.fastForward(120000)
+  await expect(timer).toHaveText('04:25')
+  await page.getByRole('button', { name: 'Resume' }).last().click()
+  await page.clock.fastForward(3000)
+  await today(page)
+  await saved(page, name, (b) => b.session?.elapsed === 38)
+  await page.clock.fastForward(60000)
+  await page.getByRole('button', { name: 'Resume session' }).click()
+  await expect(timer).toHaveText('04:22')
+  await page.clock.fastForward(270000)
+  await expect(timer).toHaveText('00:00')
+  await expect(page.getByText(/Time’s up/)).toBeVisible()
+  await page.getByRole('button', { name: 'Try a question' }).click()
+  await page.getByLabel('Your answer').fill('pigment')
+  await page.getByRole('button', { name: 'Check answer' }).click()
+  await page.getByRole('button', { name: 'Finish session' }).click()
+  await expect(page.getByText(/05:08 studied/)).toBeVisible()
+  await saved(page, name, (b) => !b.session && b.studied === 308 && b.course.attempts[0]?.seconds === 308)
+})
+
+test('a lost clock acknowledgement does not roll back an edit made during the save', async ({ page }) => {
+  const { name, timer } = await startTimedLesson(page)
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(
+    '**/api/state',
+    async (route) => {
+      await route.fetch()
+      await held
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await page.clock.fastForward(30000)
+  await saved(page, name, (b) => b.session?.elapsed === 30)
+  await page.clock.fastForward(5000)
+  await page.getByRole('button', { name: 'Try a question' }).click()
+  await page.getByLabel('Your answer').fill('my draft')
+  release()
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await saved(page, name, (b) => b.session?.elapsed === 35 && b.session.answer === 'my draft')
+  await expect(timer).toHaveText('04:25')
+})
+
+test('lesson clock recovers through a failed reload save and reconciles a newer server revision', async ({
+  page,
+}) => {
+  const { name, timer } = await startTimedLesson(page)
+  let failing = true
+  const alert = page.getByRole('main').getByRole('alert')
+  await page.route('**/api/state', (route) =>
+    failing && route.request().method() === 'POST'
+      ? route.fulfill({ status: 503, json: { error: 'Save unavailable' } })
+      : route.continue(),
+  )
+  await page.clock.fastForward(30000)
+  await expect(alert).toContainText('Save unavailable')
+  await page.clock.fastForward(7000)
+  await expect(timer).toHaveText('04:23')
+  // Dispatch before navigation so the route can also intercept the last keepalive request.
+  const failed = page.waitForResponse((r) => r.url().endsWith('/api/state') && r.status() === 503)
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+  await failed
+  await saved(page, name, (b) => b.session?.elapsed === 0)
+  await page.reload()
+  await expect(timer).toHaveText('04:23')
+  await expect(alert).toContainText('Save unavailable')
+  failing = false
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await saved(page, name, (b) => b.session?.elapsed === 37)
+  await expect(alert).toHaveCount(0)
+
+  // Another device advanced this lesson, paused it and eventually ended it.
+  async function change(edit: (book: Notebook) => void) {
+    const { workspace, rev }: { workspace: Workspace; rev: number } = await (
+      await page.request.get('/api/state')
+    ).json()
+    edit(workspace.books.find((b) => b.id === workspace.current)!)
+    const response = await page.request.post('/api/state', {
+      data: { workspace, rev },
+      headers: { origin: new URL(page.url()).origin },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  await change((b) => {
+    b.session!.elapsed = 88
+    b.session!.stage = 'question'
+    b.session!.answer = 'remote draft'
+  })
+  await page.clock.fastForward(30000)
+  await expect(timer).toHaveText('03:32')
+  await expect(page.getByLabel('Your answer')).toHaveValue('remote draft')
+  await change((b) => {
+    b.session!.paused = true
+    b.session!.elapsed = 90
+  })
+  await page.clock.fastForward(30000)
+  await expect(page.getByText('Session paused')).toBeVisible()
+  await page.clock.fastForward(60000)
+  await expect(timer).toHaveText('03:30')
+  await page.getByRole('button', { name: 'Resume' }).last().click()
+  await saved(page, name, (b) => !b.session?.paused && b.session?.elapsed === 90)
+  await change((b) => {
+    delete b.session
+  })
+  await page.clock.fastForward(30000)
+  await expect(timer).toHaveCount(0)
+  await page.clock.fastForward(60000)
+  await saved(page, name, (b) => !b.session)
+})
+
 test('pasted material becomes a complete session and the answer survives a reload', async ({ page }) => {
   const name = await createCourse(page)
   await paste(page, 'Plant notes', first)
