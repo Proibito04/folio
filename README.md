@@ -23,11 +23,11 @@ For a production build on the same computer, stop the development server and run
 
 ## Try a session
 
-1. Open **Today**. The first course is a sample with 12 objectives, five labeled sample attempts and an exam 24 days after first launch. Choose 5, 15, 30 or a custom number of minutes. Expand a plan row to check its sources.
+1. Open **Today**. The first course is a sample with 12 topics, five labeled sample attempts and an exam 24 days after first launch. Choose 5, 15, 30 or a custom number of minutes. Expand a plan row to check its sources.
 2. Select **Start session**. The 15-minute sample opens with a review question about reading one report. Try “Read-only access to that report until the end of the day.” The next two activities cover independent safeguards and limiting access to the intended service.
 3. **Save and exit** returns to Today. **Resume session** restores your step and draft. Use **Study history** to inspect answers and feedback. A sample attempt is labeled in the history and excluded from personal study time and the delayed variation statistic.
 4. Select **Create your own** or use the course selector to start with a clean history. Set the date, usual daily minutes and exam format. You can switch courses at any time.
-5. In **Course settings**, **Start course over** keeps the settings and materials and clears objectives, lessons, sessions and answers. **Delete course** also removes its PDFs. Neither can be undone.
+5. In **Course settings**, **Start course over** keeps the settings and materials and clears topics, lessons, sessions and answers. **Delete course** also removes its PDFs. Neither can be undone.
 
 The sample explanations and examples were written for the MVP. Page 27 and 32 are illustrative references from the supplied plan. The original course slides and exercise PDF were unavailable.
 
@@ -35,7 +35,7 @@ The sample explanations and examples were written for the MVP. Page 27 and 32 ar
 
 - In **Course → Add material**, choose a material type, then select or drop one or more PDFs (up to 64 MB each). You can rename or remove individual files before saving. Each PDF becomes a separate source. If an upload fails, you can retry it independently. You can also paste text separated by blank lines.
 - Text is extracted in the browser one page at a time. Open a source to inspect a paragraph, read the original page or add a transcription or diagram description. Image and layout detection are heuristic. There is no OCR.
-- Notes and instructor solutions support grading. An optional syllabus sets scope. Check objectives marked **Missing material** and **Outside syllabus**. Expand and edit an objective to change its chapter, outcome, references, prerequisites, time or skill coverage. Use **Merge into** to combine duplicates.
+- Notes and instructor solutions support grading. An optional syllabus sets scope. **Topics to study** lists what you should be able to explain or apply at the exam. Sessions, reviews and progress follow it. From PDFs it starts as a rough draft with about one topic per slide, which **Percorso** replaces with modules. Check topics marked **Missing material** and **Outside syllabus**. Expand and edit a topic to change its chapter, outcome, references, prerequisites, time or skill coverage. Use **Merge into** to combine duplicates.
 - Complete past exams need a unique identifier such as the date and time slot. Matching text or a repeated identifier is counted once. Standalone exercises and recalled questions influence practice format separately. Counts describe uploaded exams only. Automatic topic and question matching may need corrections, especially with multi-column documents.
 - Set one paper or unseen exercise aside **during import**. Its contents stay out of scheduling, matching, exam frequencies and generated lessons. Click that material to begin a timed mock. Its deadline survives closing the app. Review your submitted answers manually against the instructor’s solutions. A new mock replaces the previous mock response set for that course.
 
@@ -44,16 +44,16 @@ The sample explanations and examples were written for the MVP. Page 27 and 32 ar
 **Percorso** turns slides and notes into a course of one-hour modules. Its screens and content are in Italian, with technical terms in English. It needs a connected ChatGPT plan.
 
 1. **Authorise the course once.** Folio then sends its slides (text and page images) and your answers without asking each time. Papers that are set aside are never sent. Withdraw permission in **Impostazioni IA**.
-2. **Review the outline.** The model groups pages into modules and lists the ones it left out, with a reason. Rename, move or delete modules, then confirm. Confirming replaces the per-slide objectives and closes an open session. Past answers stay in history.
+2. **Review the outline.** The model groups pages into modules and lists the ones it left out, with a reason. Rename, move or delete modules, then confirm. Confirming replaces the per-slide topics and closes an open session. Past answers stay in history.
 3. **Generate one module at a time.** Each part is half an hour, with about 15 minutes of reading and 15 of exercises. For a full hour, read both parts first and then practise. Blocks marked **Oltre le slide** come from the model, not from your material.
 4. **Answer.** The app grades multiple choice, gaps, matching and ordering. The model checks written answers against criteria fixed in advance, and the app derives the verdict from them. Written answers can be given in English. Language feedback is separate and never changes the verdict.
-5. **Review.** The dates follow the rules below. The weakest exercise of the day counts for its objective, and mistakes you were sure about come back first.
+5. **Review.** The dates follow the rules below. The weakest exercise of the day counts for its topic, and mistakes you were sure about come back first.
 
 Models only return JSON, defined in [lib/path-schema.ts](lib/path-schema.ts). The lesson model leaves placeholders that say what to verify, and the exercise model fills them. Choose a model for lessons, exercises and grading in **Impostazioni IA**. Prompts are in [lib/prompts.ts](lib/prompts.ts). Generation runs inside the server process: after a restart, finished parts are kept and the others can be requested again.
 
 ## How scheduling works
 
-Each day before the exam is a potential session. Folio reserves a share of the estimated time needed for first attempts and brings prerequisites forward. When the schedule is too tight, Today shows the minutes missing and the objectives at risk. Try shorter activities or change the usual daily time.
+Each day before the exam is a potential session. Folio reserves a share of the estimated time needed for first attempts and brings prerequisites forward. When the schedule is too tight, Today shows the minutes missing and the first topics at risk. Try shorter activities or change the usual daily time.
 
 The planner uses your actual first-attempt times to adjust estimates unless you override them. Mistakes and assisted answers get priority. Correct answers are due again after one day, then after 3, 7 and 14 days of successful unaided practice. For two-skill topics, both explaining and applying must be demonstrated. Two unaided successes on different days are required for confirmation. Ungraded work has no effect on a correct streak. The intervals and minute estimates are pilot assumptions.
 
@@ -63,7 +63,7 @@ The study timer counts visible, unpaused time. When it runs out you can finish t
 
 1. Open **Settings → Continue with ChatGPT**. Select your account and workspace and review the separate permission to use your plan.
 2. Check for **ChatGPT plan usage enabled** and choose **Test connection**. This sends a short confirmation request with no study data. A successful response displays its model and text.
-3. **Suggest with ChatGPT**, **Generate with ChatGPT** and **Check with ChatGPT** show the exact course payload for approval. Generation is on demand. The objective preview includes up to 30 readable pages with 2,000 characters each. Remaining pages use local extraction. Lessons use up to five supporting excerpts and two question examples. An interrupted or invalid response cannot count as success.
+3. **Suggest with ChatGPT**, **Generate with ChatGPT** and **Check with ChatGPT** show the exact course payload for approval. Generation is on demand. The topic preview includes up to 30 readable pages with 2,000 characters each. Remaining pages use local extraction. Lessons use up to five supporting excerpts and two question examples. An interrupted or invalid response cannot count as success.
 
 Folio uses [OpenAI’s loopback sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) and the [streaming Responses API](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference). Review [workspace permissions and plan usage](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites) for account requirements. There is no separate API billing fallback. The offline tutor uses curated questions for the sample and source-based recall, multiple choice and true/false variations for imported text. It may leave unfamiliar paraphrases ungraded. Use optional model feedback for nuanced open-ended answers and check its reasoning against the source.
 

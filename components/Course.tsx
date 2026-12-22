@@ -16,7 +16,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
-import { message, type Actions } from '../lib/client'
+import { lookup, message, type Actions } from '../lib/client'
 import type { Course, Objective, Source, Ref } from '../lib/types'
 import { formatDate, shift, clock } from '../lib/dates'
 import { reconcile } from '../lib/materials'
@@ -135,7 +135,7 @@ export function CourseForm({
                   'reset',
                   'Start “' +
                     current.name +
-                    '” over? Its objectives, lessons, exercises, sessions and all your answers will be deleted. Your materials stay. This cannot be undone.',
+                    '” over? Its topics, lessons, exercises, sessions and all your answers will be deleted. Your materials stay. This cannot be undone.',
                 )
               }
             >
@@ -196,7 +196,7 @@ export function History({ actions, close }: { actions: Actions; close: () => voi
               course.objectives.filter((o) => inScope(o) && !statusFor(course, o.id, actions.today).attempted)
                 .length
             }{' '}
-            objectives still uncovered
+            topics still uncovered
           </p>
           <p>
             {later.filter((a) => a.result === 'correct').length} of {later.length} unaided variations correct
@@ -212,7 +212,7 @@ export function History({ actions, close }: { actions: Actions; close: () => voi
             return (
               <details key={a.id}>
                 <summary>
-                  <strong>{obj?.title || 'Removed objective'}</strong> ·{' '}
+                  <strong>{obj?.title || 'Removed topic'}</strong> ·{' '}
                   {a.result === 'partial' ? 'partially correct' : a.result}
                   <small>
                     {a.id.startsWith('demo-') ? 'Sample · ' : ''}
@@ -306,7 +306,7 @@ function EditObjective({
     return a.sourceId === b.sourceId && a.page === b.page
   }
   return (
-    <Modal title={existing ? 'Edit objective' : 'New objective'} close={close}>
+    <Modal title={existing ? 'Edit topic' : 'New topic'} close={close}>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -315,7 +315,7 @@ function EditObjective({
         }}
       >
         <label>
-          Objective
+          Topic
           <input
             required
             pattern=".*\S.*"
@@ -333,7 +333,7 @@ function EditObjective({
           />
         </label>
         <label>
-          Learning outcome
+          What you should be able to do
           <textarea
             rows={2}
             value={obj.description || ''}
@@ -386,7 +386,7 @@ function EditObjective({
                 {label}
               </label>
             ))}
-            {!choices.length && 'Add notes or slides to support this objective.'}
+            {!choices.length && 'Add notes or slides to support this topic.'}
           </div>
         </details>
         {others.length > 0 && (
@@ -425,7 +425,7 @@ function EditObjective({
             </select>
           </label>
         )}
-        {locked && <p>Finish your session before removing or merging this objective.</p>}
+        {locked && <p>Finish your session before removing or merging this topic.</p>}
         {error && <p role="alert">{error}</p>}
         <div className="spread">
           {existing && !locked && (
@@ -433,14 +433,14 @@ function EditObjective({
               type="button"
               className="link dangerText"
               onClick={() => {
-                if (confirm('Remove this objective? Previous answers stay in history.')) submit(true)
+                if (confirm('Remove this topic? Previous answers stay in history.')) submit(true)
               }}
             >
               Remove
             </button>
           )}
           <button className="primary">
-            {merge ? 'Merge objectives' : existing ? 'Save changes' : 'Add objective'}
+            {merge ? 'Merge topics' : existing ? 'Save changes' : 'Add topic'}
           </button>
         </div>
       </form>
@@ -454,7 +454,14 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
   const [selected, setSelected] = useState<Objective>()
   const [expanded, expand] = useState('')
   const [mock, setMock] = useState<Source>()
+  const [onlyMissing, setOnlyMissing] = useState(false)
   const chapters = [...new Set(course.objectives.map((o) => o.chapter))]
+  const scope = course.objectives.filter(inScope)
+  const missing = scope.filter((o) => o.missing)
+  const filtered = onlyMissing && missing.length > 0
+  // Long courses start folded, so the list can be read at a glance.
+  const folded = course.objectives.length > 30 && !filtered
+  const draft = !course.guided && !book.sample && scope.length > 0 && course.sources.some((s) => s.pdf)
   const examCount = course.sources.filter((s) => s.kind === 'exam' && !s.heldOut).length
   const syllabus = course.sources.some((s) => s.kind === 'syllabus')
   return (
@@ -490,7 +497,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
       <div className="dashboard course">
         <section className="panel stack">
           <div className="spread">
-            <h2>Learning objectives</h2>
+            <h2>Topics to study</h2>
             <button
               className="link"
               onClick={() =>
@@ -506,17 +513,48 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
               }
             >
               <Plus size={16} />
-              Add objective
+              Add topic
             </button>
           </div>
           <p>
-            {course.objectives.filter(inScope).length} in scope · Based on{' '}
+            What you should be able to explain or apply at the exam. Folio uses this list to plan your
+            sessions and reviews, and to show what you haven’t tried yet.
+          </p>
+          <p className="muted">
+            {scope.length} {scope.length === 1 ? 'topic' : 'topics'} · Based on{' '}
             {syllabus ? 'the syllabus' : 'course material'}
           </p>
+          {draft && (
+            <div className="inset stack">
+              <span>
+                <strong>This list is a first draft.</strong> It has about one topic per slide, named after the
+                slide title. Percorso replaces it with modules made of related topics, each with a lesson and
+                exercises.
+              </span>
+              <button className="link" onClick={() => actions.go('Percorso')}>
+                Open Percorso <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
+          {missing.length > 0 && (
+            <div className="warning stack">
+              <span>
+                <strong>
+                  {missing.length} {missing.length === 1 ? 'topic needs' : 'topics need'} material.
+                </strong>{' '}
+                Folio has no readable text for {missing.length === 1 ? 'it' : 'them'}, so{' '}
+                {missing.length === 1 ? 'it stays' : 'they stay'} out of your plan. Open a topic to see what
+                to add.
+              </span>
+              <button className="link" aria-pressed={filtered} onClick={() => setOnlyMissing(!filtered)}>
+                {filtered ? 'Show all topics' : 'Show only these'}
+              </button>
+            </div>
+          )}
           {!chapters.length && course.sources.length > 0 && (
             <div className="empty">
               <BookOpen size={29} />
-              <h3>No objectives yet</h3>
+              <h3>No topics yet</h3>
               <p>Your materials are ready. Build a study path from them.</p>
               <button className="primary" onClick={() => actions.go('Percorso')}>
                 Open Percorso
@@ -527,21 +565,32 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
             <div className="empty">
               <BookOpen size={29} />
               <h3>Start with your notes</h3>
-              <p>Paste text or upload PDFs to get suggested objectives.</p>
+              <p>Paste text or upload PDFs to get a first list of topics.</p>
               <button className="primary" onClick={add}>
                 Add material
               </button>
             </div>
           )}
-          {chapters.map((chapter) => (
-            <div key={chapter}>
-              <h3 className="chapter">{chapter}</h3>
-              {course.objectives
-                .filter((o) => o.chapter === chapter)
-                .map((o) => {
+          {chapters.map((chapter) => {
+            const topics = (filtered ? missing : course.objectives).filter((o) => o.chapter === chapter)
+            if (!topics.length) return
+            const tried = topics.filter((o) => statusFor(course, o.id, today).attempted).length
+            return (
+              <details key={chapter + folded} className="chapterGroup" open={!folded}>
+                <summary className="chapter">
+                  <h3>{chapter}</h3>
+                  <small>
+                    {tried} of {topics.length} tried
+                  </small>
+                </summary>
+                {topics.map((o) => {
                   const status = statusFor(course, o.id, today)
                   const exam = examStats(course, o.id)
                   const open = o.id === expanded
+                  const unread = o.refs.find((r) => {
+                    const { source, page } = lookup(course, r)
+                    return source?.kind !== 'syllabus' && page?.needsAttention && !page.details
+                  })
                   const label = !inScope(o)
                     ? 'Outside syllabus'
                     : o.missing
@@ -571,6 +620,21 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
                       {open && (
                         <div className="stack detail">
                           {o.description && <p>{o.description}</p>}
+                          {o.missing && inScope(o) && (
+                            <p className="dangerText">
+                              {unread
+                                ? 'Folio couldn’t read enough on this page. Open it and describe what it shows.'
+                                : 'Your notes don’t cover this yet. Add material about it, or edit the topic to link a page you already have.'}
+                            </p>
+                          )}
+                          {o.missing && inScope(o) && (
+                            <button
+                              className="secondary"
+                              onClick={() => (unread ? actions.source(unread) : add())}
+                            >
+                              {unread ? 'Open the page' : 'Add material'}
+                            </button>
+                          )}
                           <div className="row wrap">
                             <span className="sourceLink">
                               {status.explain && <Check size={15} />}I can explain it
@@ -605,7 +669,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
                           <div className="spread wrap">
                             <button className="link" onClick={() => setSelected(o)}>
                               <Pencil size={15} />
-                              Edit objective
+                              Edit topic
                             </button>
                             {!o.missing && !book.session && !course.guided && (
                               <button
@@ -635,8 +699,9 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
                     </div>
                   )
                 })}
-            </div>
-          ))}
+              </details>
+            )
+          })}
         </section>
         <aside className="panel stack">
           <div className="spread">

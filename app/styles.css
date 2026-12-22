@@ -927,6 +927,26 @@ iframe {
   font-size: 15px;
   color: #396247;
 }
+.chapterGroup {
+  border: 0;
+}
+summary.chapter small {
+  font-weight: 450;
+  font-size: 12px;
+}
+summary.chapter h3 {
+  display: inline;
+  font: inherit;
+  letter-spacing: inherit;
+  margin-right: 8px;
+}
+.chapterGroup[open] .detail {
+  padding: 0 3px 18px;
+}
+.course .inset .link,
+.course .warning .link {
+  align-self: flex-start;
+}
 .detail {
   padding: 0 3px 18px;
   gap: 11px;

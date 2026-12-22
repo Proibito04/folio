@@ -16,6 +16,17 @@ export const kinds: Record<SourceKind, string> = {
   solution: 'Instructor solution',
 }
 
+// What each type changes in the course, shown before anything is added.
+const effects: Record<SourceKind, string> = {
+  notes: 'Adds topics to study: a first draft with about one topic per slide or paragraph.',
+  syllabus: 'Sets which topics count. Topics that are not in the syllabus are left out of your plan.',
+  exam: 'Shows which of your topics came up. Adds no new topics.',
+  practice: 'Shows which of your topics to practise by applying them. Adds no new topics.',
+  recalled: 'Shows which of your topics to practise. Adds no new topics.',
+  solution: 'Adds topics, and is used to check your answers.',
+}
+const guidedEffect = 'Saved with your materials. Then add it to your modules from Percorso.'
+
 type Draft = {
   id: string
   file?: File
@@ -218,7 +229,7 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
         {suggestions && (
           <p>
             {suggestions.length} AI {suggestions.length === 1 ? 'suggestion' : 'suggestions'} received. You
-            can edit the objectives after saving.
+            can edit the topics after saving.
           </p>
         )}
         {ai && !isExam && pages.some((p) => !p.needsAttention) && (
@@ -248,7 +259,11 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
         <fieldset className="stack materialForm" disabled={!!busy}>
           <label>
             Material type
-            <select value={kind} onChange={(e) => changeKind(e.target.value as SourceKind)}>
+            <select
+              aria-describedby="kindEffect"
+              value={kind}
+              onChange={(e) => changeKind(e.target.value as SourceKind)}
+            >
               {Object.entries(kinds).map(([v, label]) => (
                 <option key={v} value={v}>
                   {label}
@@ -256,6 +271,9 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
               ))}
             </select>
           </label>
+          <p id="kindEffect" className="small">
+            {course.guided && !isExam ? guidedEffect : effects[kind]}
+          </p>
           <input
             hidden
             ref={picker}
@@ -322,7 +340,7 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
       </form>
       {preview && (
         <Send<Suggestion[]>
-          title="Suggest objectives"
+          title="Suggest topics"
           task="objectives"
           data={{
             kind,

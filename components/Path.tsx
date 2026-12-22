@@ -485,7 +485,7 @@ export function PathPage(actions: Actions) {
               Rinomina, sposta o elimina i moduli.{' '}
               {course.guided
                 ? 'Confermando aggiungi i nuovi argomenti al corso.'
-                : 'Confermando sostituisci gli obiettivi attuali del corso. Le risposte già date restano nello storico' +
+                : 'Confermando sostituisci gli argomenti attuali del corso. Le risposte già date restano nello storico' +
                   (book.session ? ' e la sessione in corso viene chiusa.' : '.')}
             </small>
           </span>

@@ -98,7 +98,7 @@ test('pasted material becomes a complete session and the answer survives a reloa
   await today(page)
   await page.getByRole('button', { name: 'Study history' }).click()
   const history = page.getByRole('dialog', { name: 'Study history' })
-  await expect(history.getByText(/0 objectives still uncovered/)).toBeVisible()
+  await expect(history.getByText(/0 topics still uncovered/)).toBeVisible()
   await history.locator('summary').filter({ hasText: 'Explain Chlorophyll' }).click()
   await expect(history.getByText('pigment', { exact: true })).toBeVisible()
   await expect(history.getByText('Local feedback')).toBeVisible()
@@ -447,24 +447,90 @@ test('the next activity restores its own example after a review and reload', asy
   await saved(page, 'Network Security', (b) => !b.session && b.course.attempts.length === 8)
 })
 
-test('personal course objective editing, syllabus coverage, manual reference and merge', async ({ page }) => {
+test('personal course topic editing, syllabus coverage, manual reference and merge', async ({ page }) => {
   const name = await createCourse(page)
   await paste(page, 'Scope', 'Chapter 1 Plants\nChlorophyll\nRoots', 'syllabus')
   await paste(page, 'Lecture', [first, third].join('\n\n'))
   await expect(page.getByRole('button', { name: /^Explain Roots/ })).toContainText('Missing material')
   await expect(page.getByRole('button', { name: /^Explain Stems/ })).toContainText('Outside syllabus')
-  await page.getByRole('button', { name: 'Add objective' }).click()
+  await page.getByRole('button', { name: 'Add topic' }).click()
   const modal = page.getByRole('dialog')
-  await modal.getByLabel('Objective', { exact: true }).fill('Another plant pigment')
+  await modal.getByLabel('Topic', { exact: true }).fill('Another plant pigment')
   await modal.getByText('Source references', { exact: false }).click()
   await modal.getByLabel(/Lecture.*Chlorophyll/).check()
-  await modal.getByRole('button', { name: 'Add objective' }).click()
+  await modal.getByRole('button', { name: 'Add topic' }).click()
   await page.getByRole('button', { name: /^Another plant/ }).click()
-  await page.getByRole('button', { name: 'Edit objective' }).click()
+  await page.getByRole('button', { name: 'Edit topic' }).click()
   await modal.getByLabel('Merge into').selectOption({ label: 'Explain Chlorophyll' })
-  await modal.getByRole('button', { name: 'Merge objectives' }).click()
+  await modal.getByRole('button', { name: 'Merge topics' }).click()
   await saved(page, name, (b) => b.course.objectives.length === 3 && b.course.objectives[0].refs.length === 2)
   await today(page)
-  await expect(page.getByText(/At risk.*Roots/)).toBeVisible()
+  await expect(page.getByText('1 topic is not in your plan yet')).toBeVisible()
+  await expect(page.getByText(/no readable text.*Explain Roots/)).toBeVisible()
   await expect(page.getByText(/Syllabus coverage · 2 unattempted/)).toBeVisible()
+})
+
+test('a long list of topics starts folded, stays short on Today and explains what is missing', async ({
+  page,
+}) => {
+  const name = await createCourse(page, true)
+  const plants = Array.from({ length: 40 }, (_, i) => `Plant${i + 1} is a species.`)
+  await paste(page, 'Flora', plants.join('\n\n'))
+  await paste(page, 'Scope', 'Chapter 1 Extras\nLichens\nPlant1', 'syllabus')
+  await saved(page, name, (b) => b.course.objectives.length === 41)
+  const lichens = page.getByRole('button', { name: /^Explain Lichens/ })
+  await expect(page.getByText('0 of 2 tried')).toBeVisible()
+  await expect(lichens).toBeHidden()
+
+  await expect(page.getByText('1 topic needs material.')).toBeVisible()
+  await page.getByRole('button', { name: 'Show only these' }).click()
+  await expect(page.getByText('0 of 1 tried')).toBeVisible()
+  await lichens.click()
+  await expect(page.getByText(/Your notes don’t cover this yet/)).toBeVisible()
+  await page.getByRole('button', { name: 'Show all topics' }).click()
+  await expect(page.getByText('0 of 2 tried')).toBeVisible()
+
+  // Without the syllabus every plant is in scope and most of them are at risk.
+  await saved(page, name, (b) => b.course.sources.length === 2)
+  const { rev, workspace }: { rev: number; workspace: Workspace } = await (
+    await page.request.get('/api/state')
+  ).json()
+  const { course } = workspace.books.find((b) => b.id === workspace.current)!
+  for (const topic of course.objectives) topic.include = true
+  await page.request.post('/api/state', {
+    data: { rev, workspace },
+    headers: { origin: new URL(page.url()).origin },
+  })
+  await page.reload()
+  await today(page)
+  await expect(page.getByText(/At risk ·.* and \d+ more$/)).toBeVisible()
+})
+
+test('a course saved with undecoded bullets is readable again without importing it twice', async ({
+  page,
+}) => {
+  const name = await createCourse(page)
+  await paste(page, 'Slides', 'Firewall\nA firewall filters the traffic between two networks.')
+  await saved(page, name, (b) => b.course.sources.length === 1)
+  const { rev, workspace }: { rev: number; workspace: Workspace } = await (
+    await page.request.get('/api/state')
+  ).json()
+  const { course } = workspace.books.find((b) => b.id === workspace.current)!
+  Object.assign(course.sources[0].pages[0], {
+    text: 'Firewall\n\uf06e\nfilters the traffic between two networks',
+    needsAttention: true,
+    reason: 'Some text could not be decoded. Check the original and supply the missing text.',
+  })
+  course.objectives[0].missing = true
+  await page.request.post('/api/state', {
+    data: { rev, workspace },
+    headers: { origin: new URL(page.url()).origin },
+  })
+  await page.reload()
+  await page.getByRole('navigation').getByRole('button', { name: 'Course' }).click()
+  const topic = page.getByRole('button', { name: /^Explain Firewall/ })
+  await expect(topic).toContainText('Not attempted')
+  await topic.click()
+  await page.getByRole('button', { name: /Slides.*¶ 1/ }).click()
+  await expect(page.getByText('• filters the traffic between two networks')).toBeVisible()
 })

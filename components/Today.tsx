@@ -45,8 +45,11 @@ export function Today(actions: Actions) {
   const confirmed = stats.filter((s) => s.confirmed).length
   const hasScope = course.sources.some((s) => s.kind === 'syllabus')
   const noPlan = !activities.length
-  // Materials without objectives, as after starting a course over.
+  // Materials without topics, as after starting a course over.
   const unplanned = !course.objectives.length && course.sources.length > 0
+  const atRisk = course.objectives.filter((o) => plan.atRisk.includes(o.id))
+  // One topic per slide is a rough list. Modules are a better way to save time.
+  const draft = !book.sample && course.sources.some((s) => s.pdf)
   const nextReview = stats
     .map((s) => s.due)
     .filter((d) => d > today)
@@ -138,14 +141,17 @@ export function Today(actions: Actions) {
           <strong>
             {plan.shortage
               ? plan.shortage + ' more minutes needed before the exam'
-              : 'Some objectives need material'}
+              : atRisk.length + (atRisk.length === 1 ? ' topic is' : ' topics are') + ' not in your plan yet'}
           </strong>
           <p>
-            At risk ·{' '}
-            {course.objectives
-              .filter((o) => plan.atRisk.includes(o.id))
+            {plan.shortage
+              ? 'At risk · '
+              : 'Folio found no readable text to teach or check them, or they depend on one it can’t teach · '}
+            {atRisk
+              .slice(0, 3)
               .map((o) => o.title)
               .join(', ')}
+            {atRisk.length > 3 && ' and ' + (atRisk.length - 3) + ' more'}
           </p>
           <div className="row wrap">
             {!!plan.shortage && (
@@ -159,8 +165,13 @@ export function Today(actions: Actions) {
               </>
             )}
             <button className="link" onClick={() => go('Course')}>
-              Review objectives <ArrowRight size={15} />
+              Review topics <ArrowRight size={15} />
             </button>
+            {!!plan.shortage && draft && (
+              <button className="link" onClick={() => go('Percorso')}>
+                Group topics into modules <ArrowRight size={15} />
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -186,8 +197,7 @@ export function Today(actions: Actions) {
               <Check size={28} />
               <h3>No more reviews due today</h3>
               <p>
-                Choose an objective from your course for extra practice, or return on {formatDate(nextReview)}
-                .
+                Choose a topic from your course for extra practice, or return on {formatDate(nextReview)}.
               </p>
             </div>
           )}
@@ -258,7 +268,7 @@ export function Today(actions: Actions) {
           </div>
           {(
             [
-              ['Objectives attempted', attempted],
+              ['Topics attempted', attempted],
               ['Revisited on a later day', revisited],
             ] as const
           ).map(([label, count], index) => (
@@ -352,7 +362,7 @@ export function Today(actions: Actions) {
           <div className="stack">
             <p>
               Folio uses {hasScope ? 'the official syllabus' : 'your course material'} to track coverage. You
-              have {scope.length - attempted} objectives left to try, estimated at {plan.remainingMinutes}{' '}
+              have {scope.length - attempted} topics left to try, estimated at {plan.remainingMinutes}{' '}
               minutes.
             </p>
             <div className="inset stack">
@@ -378,7 +388,7 @@ export function Today(actions: Actions) {
                 go('Course')
               }}
             >
-              View all objectives <ArrowRight size={16} />
+              View all topics <ArrowRight size={16} />
             </button>
           </div>
         </Modal>
