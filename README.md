@@ -8,7 +8,7 @@ The `folio.service` systemd unit starts the production build on boot. Caddy serv
 
 All devices use the same SQLite library. Reload when switching devices to pick up saved changes. Manage ChatGPT connections on the host at `http://127.0.0.1:3177` because the authorization callback uses loopback. Reload the private site to use the connected account.
 
-Run `systemctl status folio` to check the service. After code changes, run `npm run build` and then `sudo systemctl restart folio`. The installed unit matches [deploy/folio.service](deploy/folio.service) and uses the Node executable installed on this host. It enables the private origin with `FOLIO_ORIGIN=https://folio.edo`. Without that setting the API only accepts loopback hosts.
+Run `systemctl status folio` to check the service. After code changes, run `sudo systemctl restart folio`. It builds the new version first, and starts the previous one if the build fails. `journalctl -u folio` shows the build output. The installed unit matches [deploy/folio.service](deploy/folio.service) and uses the Node executable installed on this host. It enables the private origin with `FOLIO_ORIGIN=https://folio.edo`. Without that setting the API only accepts loopback hosts.
 
 ## Start a standalone copy
 

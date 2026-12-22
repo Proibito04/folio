@@ -10,7 +10,9 @@ WorkingDirectory=/home/edoardo/projects/forStudy
 Environment=NODE_ENV=production
 Environment=FOLIO_ORIGIN=https://folio.edo
 Environment=NEXT_TELEMETRY_DISABLED=1
+ExecStartPre=/bin/sh deploy/build.sh /home/edoardo/.nvm/versions/node/v22.23.2/bin/node
 ExecStart=/home/edoardo/.nvm/versions/node/v22.23.2/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3177
+TimeoutStartSec=10min
 Restart=always
 RestartSec=4
 UMask=0077
