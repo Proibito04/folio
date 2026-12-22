@@ -334,6 +334,30 @@ nav button {
   padding: 11px 12px;
   border-radius: 8px;
 }
+.menuPhoto,
+.loginPhoto {
+  width: 100%;
+  object-fit: cover;
+  flex: none;
+  border-radius: 9px;
+}
+.menuPhoto {
+  height: min(90px, 16dvh);
+  margin-bottom: 4px;
+}
+.loginPhoto {
+  height: clamp(76px, 16dvh, 132px);
+  border-radius: 13px;
+}
+@media (max-height: 625px) {
+  .stack:has(> .loginPhoto) {
+    gap: 10px;
+  }
+  .loginPhoto {
+    height: 68px;
+    object-position: center 36%;
+  }
+}
 nav {
   gap: 6px;
 }
@@ -374,13 +398,34 @@ main.site {
   overflow: hidden;
   box-shadow: 0 1px 2px #312c1510;
 }
+.hero:has([data-period='afternoon']) {
+  background: #eef4e6;
+}
+.hero:has([data-period='evening']) {
+  background: #fcebdd;
+}
+.hero:has([data-period='night']) {
+  background: #0e293d;
+}
+.hero:has([data-period='night']) :is(h1, .date, p) {
+  color: #fbf8ed;
+}
+.hero:has([data-period='night']) .primary {
+  color: #153c2c;
+  background: #b6e2c6;
+}
+.hero:has([data-period='night']) .primary:hover {
+  background: #d3f0db;
+}
 .heroArt {
   position: absolute;
   inset: 0 0 0 auto;
   width: 73%;
+  height: 100%;
   z-index: -1;
-  background: url('/hills.png') center right/cover no-repeat;
-  mask-image: linear-gradient(90deg, transparent 0%, black 36%);
+  object-fit: cover;
+  object-position: 76% center;
+  mask-image: linear-gradient(90deg, transparent 12%, #0001 21%, black 50%);
 }
 .hero:after {
   content: '';
@@ -401,6 +446,8 @@ main.site {
 }
 .hero h1 {
   font-size: clamp(49px, 5vw, 62px);
+  max-width: 51%;
+  text-wrap: balance;
   letter-spacing: -0.048em;
   font-weight: 480;
   margin: 19px 0 12px;
@@ -411,6 +458,7 @@ main.site {
   font-size: 16px;
   color: #45574c;
   letter-spacing: -0.01em;
+  max-width: 46%;
 }
 .heroControls {
   display: flex;
@@ -1065,7 +1113,7 @@ summary.chapter h3 {
   }
   .heroArt {
     width: 70%;
-    mask-image: linear-gradient(90deg, transparent 0%, black 42%);
+    mask-image: linear-gradient(90deg, transparent 16%, black 51%);
   }
   .activityBtn {
     gap: 12px;
@@ -1089,8 +1137,7 @@ summary.chapter h3 {
   }
   .heroArt {
     width: 68%;
-    mask-image: linear-gradient(90deg, transparent 0%, black 52%);
-    background-position: 76% center;
+    mask-image: linear-gradient(90deg, transparent 22%, black 57%);
   }
   .heroContent {
     padding: 32px;
@@ -1168,15 +1215,15 @@ summary.chapter h3 {
     inset: auto 0 0;
     width: 100%;
     height: 185px;
-    background-size: cover;
-    background-position: 75% 55%;
-    mask-image: linear-gradient(transparent, black 42%);
+    object-position: 75% 15%;
+    mask-image: linear-gradient(transparent, black 32%);
   }
   .heroContent {
-    padding: 25px 22px 138px;
+    padding: 25px 22px 157px;
   }
   .hero h1 {
     font-size: 44px;
+    max-width: none;
     margin: 17px 0 6px;
   }
   .date {
@@ -1184,6 +1231,7 @@ summary.chapter h3 {
   }
   .hero p {
     font-size: 15px;
+    max-width: none;
   }
   .heroControls {
     flex-wrap: wrap;
@@ -1300,7 +1348,6 @@ summary.chapter h3 {
   }
   .heroArt {
     height: 160px;
-    background-position: 77% center;
     mask-image: linear-gradient(transparent, black 23%);
   }
   .heroControls {

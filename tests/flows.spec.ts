@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { PDFDocument } from 'pdf-lib'
 import type { Notebook, SourceKind, Workspace } from '../lib/types'
 
@@ -57,6 +57,41 @@ async function paste(
 async function today(page: Page) {
   await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
 }
+
+test.describe('Time-of-day photos', () => {
+  // A fractional offset catches both UTC selection and timers aligned to UTC hours.
+  test.use({ timezoneId: 'Asia/Kathmandu' })
+
+  test('Today, sign-in and the course menu follow the local clock without reloading', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-22T05:59:00+05:45') })
+    await page.clock.pauseAt(new Date('2026-12-22T05:59:59+05:45'))
+    await page.goto('/')
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    async function checkPhoto(photo: Locator, period: string) {
+      await expect(photo).toHaveAttribute('src', `/hills/${period}.webp`)
+      await expect(photo).toBeVisible()
+      await photo.evaluate((img: HTMLImageElement) => img.decode())
+    }
+
+    for (const [advance, period] of [
+      ['', 'night'],
+      ['00:00:01', 'morning'],
+      ['06:00:00', 'afternoon'],
+      ['06:00:00', 'evening'],
+      ['04:00:00', 'night'],
+    ]) {
+      await page.getByRole('button', { name: 'Account settings' }).click()
+      await expect(settings.getByRole('button', { name: 'Continue with ChatGPT' })).toBeVisible()
+      if (advance) await page.clock.fastForward(advance)
+      await checkPhoto(settings.locator('img'), period)
+      await settings.getByRole('button', { name: 'Close dialog' }).click()
+      await checkPhoto(page.locator('.hero img'), period)
+      await page.locator('header').getByRole('button', { expanded: false }).click()
+      await checkPhoto(page.locator('.menu > img:first-child'), period)
+      await page.keyboard.press('Escape')
+    }
+  })
+})
 
 // Confirm the async save has reached SQLite before immediately reloading.
 // A timeout alone would flake on slower machines.

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CheckCircle2, ExternalLink, HardDrive, UserRound } from 'lucide-react'
 import { Modal } from './Common'
+import { TimeOfDayPhoto } from './TimeOfDayPhoto'
 import { message, request } from '../lib/client'
 export interface Accounts {
   active: number
@@ -58,7 +59,7 @@ export function Settings({
             ? 'Your courses, PDFs, answers and progress are saved on the Folio server. Stay connected to Tailscale while studying.'
             : 'Courses, PDFs, answers and progress are stored on this computer. You can study offline.'}
         </p>
-        <hr />
+        {!info.remote && !active?.connected ? <TimeOfDayPhoto className="loginPhoto" /> : <hr />}
         <h3 className="row">
           <UserRound size={19} />
           ChatGPT connection

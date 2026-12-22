@@ -85,4 +85,4 @@ npm run test:e2e
 
 Browser tests launch two local production servers on ports 3178 and 3179 with temporary SQLite storage. The second one uses a stand-in for ChatGPT ([tests/fake-openai.mjs](tests/fake-openai.mjs)), so tests never use a real plan. They use system Chromium at `/usr/bin/chromium` if present. Otherwise install the Playwright browser with `npx playwright install chromium`. PDF tests generate their own slide deck. Authentication tests use synthetic tokens and simulated network responses. Use the in-app connection test to verify an authorized live workspace.
 
-The [illustration prompt](ARTWORK.md) describes the artwork in `public/hills.png`.
+The photos on Today, in the course menu and above ChatGPT sign-in change at 06:00, 12:00, 18:00 and 22:00 in the browser’s local time. See [Artwork](ARTWORK.md) for the four photos and the original illustration.
