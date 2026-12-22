@@ -111,9 +111,10 @@ export function Today(actions: Actions) {
             )}
             <button
               className="primary start"
+              disabled={session?.paused && actions.saveStatus !== 'saved'}
               onClick={() =>
                 session
-                  ? go('Study')
+                  ? actions.resume()
                   : caughtUp
                     ? go('Course')
                     : unplanned

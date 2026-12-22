@@ -7,7 +7,6 @@ import {
   Clock3,
   Lightbulb,
   Pause,
-  Play,
   RotateCcw,
   Sparkles,
   Timer,
@@ -17,7 +16,7 @@ import { excerpt, type Actions } from '../lib/client'
 import { lessonFor, gradeAnswer } from '../lib/tutor'
 import { planSession, statusFor } from '../lib/planner'
 import type { Session, Lesson, Feedback, Attempt } from '../lib/types'
-import { References, Send } from './Common'
+import { Paused, References, Send } from './Common'
 import { Clarify } from './Clarify'
 
 export function Study(actions: Actions) {
@@ -138,6 +137,9 @@ export function Study(actions: Actions) {
   function patch(changes: Partial<Session>) {
     update({ session: { ...session, lesson, elapsed: seconds, ...changes } })
   }
+  function pause() {
+    if (!session.paused) patch({ paused: true })
+  }
   function grade(value: Feedback, ai = false) {
     const result: Attempt = {
       ...value,
@@ -205,7 +207,7 @@ export function Study(actions: Actions) {
         <button
           className="link"
           onClick={() => {
-            patch({ paused: false })
+            pause()
             go('Today')
           }}
         >
@@ -213,7 +215,7 @@ export function Study(actions: Actions) {
           Save and exit
         </button>
         <div className="row">
-          {!last && (
+          {!last && !s.paused && (
             <button
               className="link"
               onClick={() =>
@@ -231,13 +233,12 @@ export function Study(actions: Actions) {
             <Clock3 size={17} />
             {clock(remaining)}
           </span>
-          <button
-            className="icon"
-            aria-label={s.paused ? 'Resume' : 'Pause'}
-            onClick={() => patch({ paused: !session.paused })}
-          >
-            {s.paused ? <Play size={18} /> : <Pause size={18} />}
-          </button>
+          {!s.paused && (
+            <button className="link" onClick={pause}>
+              <Pause size={18} />
+              Pause
+            </button>
+          )}
         </div>
       </div>
       <div className="steps">
@@ -251,12 +252,7 @@ export function Study(actions: Actions) {
         </p>
       )}
       {s.paused ? (
-        <div className="panel empty">
-          <h2>Session paused</h2>
-          <button className="primary" onClick={() => patch({ paused: false })}>
-            Resume
-          </button>
-        </div>
+        <Paused actions={actions} />
       ) : (
         <section className="panel stack studyPanel">
           <div className="eyebrow">
@@ -369,7 +365,9 @@ export function Study(actions: Actions) {
                   </div>
                 </details>
               )}
-              {actions.ai && evidence && <Clarify key={attempt.id} attempt={attempt} lesson={lesson} />}
+              {actions.ai && evidence && (
+                <Clarify key={attempt.id} attempt={attempt} lesson={lesson} pause={pause} />
+              )}
               <div className="spread wrap">
                 <button className="link" onClick={() => repeat()}>
                   <RotateCcw size={16} />
@@ -429,6 +427,7 @@ export function Study(actions: Actions) {
         <Send<Lesson>
           title="Generate a lesson"
           task="lesson"
+          pause={pause}
           data={{
             objective: obj.title,
             skill: activity.skill,
@@ -457,6 +456,7 @@ export function Study(actions: Actions) {
         <Send<Feedback>
           title="Check with ChatGPT"
           task="feedback"
+          pause={pause}
           data={{
             question: lesson.question,
             keyPoints: lesson.keyPoints,

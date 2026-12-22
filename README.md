@@ -25,7 +25,7 @@ For a production build on the same computer, stop the development server and run
 
 1. Open **Today**. The first course is a sample with 12 topics, five labeled sample attempts and an exam 24 days after first launch. Choose 5, 15, 30 or a custom number of minutes. Expand a plan row to check its sources.
 2. Select **Start session**. The 15-minute sample opens with a review question about reading one report. Try “Read-only access to that report until the end of the day.” The next two activities cover independent safeguards and limiting access to the intended service.
-3. **Save and exit** returns to Today. **Resume session** restores your step and draft. Use **Study history** to inspect answers and feedback. A sample attempt is labeled in the history and excluded from personal study time and the delayed variation statistic.
+3. **Pause** interrupts the session, and **Save and exit** also returns to Today. **Resume session** restores your step, draft and studied time. Use **Study history** to inspect answers and feedback. A sample attempt is labeled in the history and excluded from personal study time and the delayed variation statistic.
 4. Select **Create your own** or use the course selector to start with a clean history. Set the date, usual daily minutes and exam format. You can switch courses at any time.
 5. In **Course settings**, **Start course over** keeps the settings and materials and clears topics, lessons, sessions and answers. **Delete course** also removes its PDFs. Neither can be undone.
 
@@ -47,9 +47,10 @@ The sample explanations and examples were written for the MVP. Page 27 and 32 ar
 2. **Review the outline.** The model groups pages into modules and lists the ones it left out, with a reason. Rename, move or delete modules, then confirm. Confirming replaces the per-slide topics and closes an open session. Past answers stay in history.
 3. **Generate one module at a time.** Each part is half an hour, with about 15 minutes of reading and 15 of exercises. For a full hour, read both parts first and then practise. Blocks marked **Oltre le slide** come from the model, not from your material.
 4. **Answer.** The app grades multiple choice, gaps, matching and ordering. The model checks written answers against criteria fixed in advance, and the app derives the verdict from them. Written answers can be given in English. Language feedback is separate and never changes the verdict.
-5. **Ask about an answer.** Tap **Più semplice** or **Fammi un esempio**, or type a question under the feedback. The teaching model gets the exercise, your answer, the relevant course excerpts and up to four previous exchanges. Before you reveal the solution, Folio asks for a hint. Follow-ups stay on the current answer screen and do not change your grade.
-6. **Revisit English mistakes.** When a correction is available, **Errori di inglese** on Today and Percorso lists the original phrase, the correction and the reason. Expand an entry to compare the full answer with the rewritten version. Corrections stay with the course’s answer history, including earlier tries.
-7. **Review.** A completed lesson turns green. Amber takes priority when a review is due or a mistake is still open. The row shows when to review it. The weakest exercise of the day counts for its topic, and mistakes you were sure about come back first.
+5. **Interrupt when you need to.** **Interrompi lezione** (or **Interrompi ripasso**) stops the clock and cancels an answer being corrected or a question being sent. **Salva ed esci** does the same and returns to Today. Your step, draft, selected options, hints and studied time are saved. **Riprendi lezione** or **Continua** on Today picks up from there.
+6. **Ask about an answer.** Tap **Più semplice** or **Fammi un esempio**, or type a question under the feedback. The teaching model gets the exercise, your answer, the relevant course excerpts and up to four previous exchanges. Before you reveal the solution, Folio asks for a hint. Follow-ups stay on the current answer screen and do not change your grade.
+7. **Revisit English mistakes.** When a correction is available, **Errori di inglese** on Today and Percorso lists the original phrase, the correction and the reason. Expand an entry to compare the full answer with the rewritten version. Corrections stay with the course’s answer history, including earlier tries.
+8. **Review.** A completed lesson turns green. Amber takes priority when a review is due or a mistake is still open. The row shows when to review it. The weakest exercise of the day counts for its topic, and mistakes you were sure about come back first.
 
 Models only return JSON, defined in [lib/path-schema.ts](lib/path-schema.ts). The lesson model leaves placeholders that say what to verify, and the exercise model fills them. Choose a model for lessons, exercises and grading in **Impostazioni IA**. Prompts are in [lib/prompts.ts](lib/prompts.ts). Generation runs inside the server process: after a restart, finished parts are kept and the others can be requested again.
 
@@ -60,6 +61,19 @@ Each day before the exam is a potential session. Folio reserves a share of the e
 The planner uses your actual first-attempt times to adjust estimates unless you override them. Mistakes and assisted answers get priority. Correct answers are due again after one day, then after 3, 7 and 14 days of successful unaided practice. For two-skill topics, both explaining and applying must be demonstrated. Two unaided successes on different days are required for confirmation. Ungraded work has no effect on a correct streak. The intervals and minute estimates are pilot assumptions.
 
 The study timer counts visible, unpaused time. When it runs out you can finish the current activity. Unfinished topics remain in the next plan. The timed mock uses elapsed wall time instead.
+
+### Lesson states
+
+A guided lesson or review is saved as `place`, a standalone session as `session`. Both use the same states, stored in SQLite with the course:
+
+| State | Saved as | Leaves it |
+| --- | --- | --- |
+| Not started | no `place` or `session` | Start creates one with a new `id` |
+| Active | `paused` missing or `false` | Interrupting sets `paused: true`, finishing removes it |
+| Interrupted | `paused: true` | Resuming sets `paused: false` |
+| Finished | removed, its time added to `studied` | |
+
+Interrupting saves the exact elapsed time (`place.seconds` or `session.elapsed`) in the same write as `paused`. Nothing adds time while `paused` is true. `stepStarted` is on that same clock, so the time of one answer also excludes interruptions. Resuming stays disabled until the interruption is saved. If saving fails, **Retry** sends it again. The server rejects negative times and malformed flags, and a save from an older revision cannot undo an interruption.
 
 ## Optional ChatGPT access
 

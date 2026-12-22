@@ -35,6 +35,121 @@ async function course(page: Page) {
   return workspace.books.find((b) => b.id === workspace.current)!
 }
 
+async function prepareLesson(page: Page) {
+  const name = await open(page)
+  await page.getByRole('button', { name: 'Autorizza' }).click()
+  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
+  await page.getByRole('button', { name: 'Conferma il percorso' }).click()
+  await page.getByRole('button', { name: 'Genera il modulo' }).click()
+  await expect(page.getByRole('button', { name: 'Studia Limitare i privilegi' })).toBeVisible()
+  return name
+}
+
+test('interrupting a lesson keeps the current step, help and active time through reload and completion', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await prepareLesson(page)
+  await page.clock.pauseAt(now + 60000)
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  const interrupt = page.getByRole('button', { name: 'Interrompi lezione' })
+  const resume = page.getByRole('button', { name: 'Riprendi lezione' })
+  const submit = page.getByRole('button', { name: 'Correggi' })
+  const option = page.getByRole('button', { name: /Sola lettura sul report/ })
+  await option.click()
+  await page.clock.runFor(13000)
+  await interrupt.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Lezione interrotta' })).toBeFocused()
+  await expect(submit).toHaveCount(0)
+  await expect(resume).toBeEnabled()
+  const paused = await course(page)
+  expect(paused.place).toMatchObject({ kind: 'study', paused: true, step: 0, seconds: 13 })
+  expect(paused.course.attempts).toHaveLength(0)
+  expect(paused.studied).toBeUndefined()
+  await page.reload()
+  await expect(resume).toBeVisible()
+  await page.clock.runFor(35000)
+  expect(await course(page)).toEqual(paused)
+  await resume.press('Space')
+  await expect(option).toHaveAttribute('aria-pressed', 'true')
+  await submit.click()
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  await page.getByLabel('Spazio 1').fill('privilege')
+  await page.getByRole('button', { name: 'Molto' }).click()
+  await page.getByRole('button', { name: 'Suggerimento' }).click()
+  await page.clock.runFor(4000)
+  await page.getByRole('button', { name: 'Salva ed esci' }).click()
+  const continueButton = page.getByRole('button', { name: 'Continua' })
+  await expect(continueButton).toBeEnabled()
+  const saved = await course(page)
+  expect(saved.place).toMatchObject({ id: paused.place!.id, paused: true, step: 1, seconds: 17 })
+  expect(saved.course.attempts).toHaveLength(1)
+  await page.reload()
+  await page.clock.runFor(30000)
+  await continueButton.click()
+  await expect(page.getByLabel('Spazio 1')).toHaveValue('privilege')
+  await expect(page.getByRole('button', { name: 'Molto' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Suggerimento' })).toBeDisabled()
+  await page.clock.runFor(3000)
+  await submit.click()
+  await page.getByRole('button', { name: 'Avanti' }).click()
+  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  await page.getByRole('button', { name: 'Salta e termina' }).click()
+  await expect.poll(async () => (await course(page)).place).toBeUndefined()
+  const finished = await course(page)
+  expect(finished.studied).toBe(20)
+  expect(finished.course.attempts).toHaveLength(2)
+  expect(finished.course.attempts[1]).toMatchObject({
+    sessionId: paused.place!.id,
+    assisted: true,
+    confidence: 3,
+    seconds: 7,
+  })
+})
+
+test('interrupt cancels grading and a failed checkpoint can be retried without losing the draft', async ({
+  page,
+}) => {
+  await prepareLesson(page)
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  const draft = 'Accesso in sola lettura'
+  await page.getByLabel('La tua risposta').fill(draft)
+  await expect.poll(async () => (await course(page)).place?.draft).toBe(draft)
+  const before = await course(page)
+  // Hold the first grade until the player itself cancels the request.
+  await page.route('**/api/path', () => {}, { times: 1 })
+  const grading = page.waitForRequest('**/api/path')
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  const pending = await grading
+  const cancelled = page.waitForEvent('requestfailed', { predicate: (req) => req === pending })
+  await page.route(
+    '**/api/state',
+    (route) => route.fulfill({ status: 503, json: { error: 'Save unavailable' } }),
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: 'Interrompi lezione' }).click()
+  await cancelled
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Save unavailable')
+  const resume = page.getByRole('button', { name: 'Riprendi lezione' })
+  await expect(resume).toBeDisabled()
+  expect(await course(page)).toEqual(before)
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(resume).toBeEnabled()
+  const saved = await course(page)
+  expect(saved.place).toMatchObject({ id: before.place!.id, paused: true, draft, step: 4 })
+  expect(saved.course.attempts).toHaveLength(0)
+  await page.reload()
+  await resume.click()
+  await expect(page.getByLabel('La tua risposta')).toHaveValue(draft)
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await expect(page.getByText('Parzialmente corretta')).toBeVisible()
+  await expect.poll(async () => (await course(page)).course.attempts.length).toBe(1)
+})
+
 test('from slides to an approved path, a lesson, corrected exercises and a review', async ({ page }) => {
   await open(page)
   await page.getByRole('button', { name: 'Autorizza' }).click()
@@ -131,17 +246,21 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await expect(page.getByRole('heading', { name: 'Prima il ripasso' })).toBeVisible()
   await page.getByRole('button', { name: /^Ripassa/ }).click()
   await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
+  await page.getByRole('button', { name: 'Interrompi ripasso' }).click()
+  await expect(page.getByRole('button', { name: 'Riprendi ripasso' })).toBeEnabled()
+  const review = (await course(page)).place!
+  expect(review).toMatchObject({ kind: 'review', paused: true, step: 0 })
+  await page.getByRole('button', { name: 'Torna a Oggi' }).click()
+  await page.getByRole('button', { name: 'Continua' }).click()
+  await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
+  await expect.poll(async () => (await course(page)).place).toEqual({ ...review, paused: false })
 })
 const assertAttempts = (results: string[]) =>
   expect(results).toEqual(['incorrect', 'correct', 'correct', 'correct', 'partial'])
 
 test('completing a lesson keeps earlier English errors and a due review takes priority', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
-  await open(page)
-  await page.getByRole('button', { name: 'Autorizza' }).click()
-  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
-  await page.getByRole('button', { name: 'Conferma il percorso' }).click()
-  await page.getByRole('button', { name: 'Genera il modulo' }).click()
+  await prepareLesson(page)
   await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
   await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
   const submit = page.getByRole('button', { name: 'Correggi' })
@@ -219,16 +338,25 @@ test('standalone study previews a follow-up before sending it', async ({ page })
   await preview.getByRole('button', { name: 'Send to ChatGPT' }).click()
   await expect(page.getByRole('log')).toContainText('Only that report is needed')
   await expect(page.getByLabel('Question about the explanation')).toBeEmpty()
+
+  // The modal blocks the regular pause control while a reply is in flight.
+  await page.getByRole('button', { name: 'Give an example' }).click()
+  await page.route('**/api/ai', () => {}, { times: 1 })
+  const cancelled = page.waitForEvent('requestfailed', { predicate: (req) => req.url().endsWith('/api/ai') })
+  await preview.getByRole('button', { name: 'Send to ChatGPT' }).click()
+  await preview.getByRole('button', { name: 'Pause session' }).click()
+  await cancelled
+  await expect(preview).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeEnabled()
+  expect((await course(page)).session).toMatchObject({ paused: true, stage: 'feedback' })
+  await page.getByRole('button', { name: 'Resume' }).click()
+  await expect(page.getByText('Correct', { exact: true })).toBeVisible()
 })
 
 test('a course can start over from its materials, and a late correction does not undo it', async ({
   page,
 }) => {
-  const name = await open(page)
-  await page.getByRole('button', { name: 'Autorizza' }).click()
-  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
-  await page.getByRole('button', { name: 'Conferma il percorso' }).click()
-  await page.getByRole('button', { name: 'Genera il modulo' }).click()
+  const name = await prepareLesson(page)
   await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
   await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()

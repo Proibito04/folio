@@ -70,12 +70,13 @@ const course: Course = {
     },
   ],
 }
-const post = (body: unknown) =>
+const post = (body: unknown, signal?: AbortSignal) =>
   route.POST(
     new Request(origin + '/api/path', {
       method: 'POST',
       headers: { host: '127.0.0.1:3177', origin, 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal,
     }),
   )
 function reset() {
@@ -257,6 +258,28 @@ test('an English answer gets separate language feedback and the English question
   const italian = await send('Sola lettura fino a fine giornata', 'it')
   assert.equal(italian.english, undefined)
   assert.equal(verdict(exercise as ReasonedExercise, italian), 'correct')
+})
+
+test('interrupting a grade aborts the upstream request without retrying it', async (t) => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const exercise = generate.readContents('b')[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+  const controller = new AbortController()
+  const fake = globalThis.fetch
+  const fetch = t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/responses')) return fake(input, init)
+    controller.abort()
+    init?.signal?.throwIfAborted()
+    throw Error('Upstream request was not cancelled')
+  })
+  const response = await post(
+    { action: 'grade', book: 'b', exercise: exercise.id, answer: 'draft', lang: 'it' },
+    controller.signal,
+  )
+  assert.equal(response.ok, false)
+  assert.match((await response.json()).error, /aborted/i)
+  assert.equal(fetch.mock.callCount(), 2) // One model lookup and one grade.
 })
 
 test('clarifications respect consent, the current exercise and the choice to reveal the solution', async () => {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUpRight, FileText, X, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, FileText, Pause, Play, X, Sparkles } from 'lucide-react'
 import { lookup, message, request } from '../lib/client'
 import type { Actions } from '../lib/client'
+import { clock } from '../lib/dates'
 import type { Ref } from '../lib/types'
 
 export function Modal({
@@ -70,26 +71,73 @@ export function References({ actions, refs }: { actions: Actions; refs: Ref[] })
   )
 }
 
+export function Paused({ actions }: { actions: Actions }) {
+  const { book, saveStatus, resume, go } = actions
+  const { place, session } = book
+  const review = place?.kind === 'review'
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus(), [])
+  return (
+    <section className="panel studyBox center stack" lang={place ? 'it' : 'en'}>
+      <h2 ref={heading} tabIndex={-1}>
+        {place ? (review ? 'Ripasso interrotto' : 'Lezione interrotta') : 'Session paused'}
+      </h2>
+      <p>
+        {place
+          ? 'Passaggio ' + (place.step + 1) + ' · ' + clock(place.seconds) + ' di studio'
+          : 'Activity ' + (session!.index + 1) + ' · ' + clock(session!.elapsed) + ' studied'}
+      </p>
+      <p role="status">
+        {place
+          ? {
+              saving: 'Salvataggio in corso…',
+              saved: 'Progressi salvati.',
+              error: 'Salvataggio non riuscito. Riprova prima di chiudere.',
+            }[saveStatus]
+          : {
+              saving: 'Saving progress…',
+              saved: 'Progress saved.',
+              error: 'Could not save. Retry before closing.',
+            }[saveStatus]}
+      </p>
+      <button className="primary" disabled={saveStatus !== 'saved'} onClick={resume}>
+        <Play size={18} />
+        {place ? (review ? 'Riprendi ripasso' : 'Riprendi lezione') : 'Resume'}
+      </button>
+      {place && (
+        <button className="link" onClick={() => go('Today')}>
+          <ArrowLeft size={17} />
+          Torna a Oggi
+        </button>
+      )}
+    </section>
+  )
+}
+
 export function Send<T>({
   title,
   task,
   data,
   close,
   apply,
+  pause,
 }: {
   title: string
   task: 'objectives' | 'lesson' | 'feedback' | 'clarify'
   data: unknown
   close: () => void
   apply: (value: T) => void
+  pause?: () => void
 }) {
   const [busy, setBusy] = useState(false)
+  const [controller] = useState(() => new AbortController())
   const [error, setError] = useState('')
   const input = JSON.stringify(data, null, 2)
   async function send() {
     try {
       setBusy(true)
-      const result = await request('ai', { task, input, consent: true })
+      const result = await request('ai', { task, input, consent: true }, controller.signal)
+      if (controller.signal.aborted) return
       apply(result)
       close()
     } catch (e) {
@@ -111,9 +159,23 @@ export function Send<T>({
       <pre className="preview">{input}</pre>
       {error && <p role="alert">{error}</p>}
       <div className="row end">
-        <button className="secondary" disabled={busy} onClick={close}>
-          Cancel
-        </button>
+        {busy && pause ? (
+          <button
+            className="secondary"
+            onClick={() => {
+              controller.abort()
+              close()
+              pause()
+            }}
+          >
+            <Pause size={16} />
+            Pause session
+          </button>
+        ) : (
+          <button className="secondary" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+        )}
         <button className="primary" disabled={busy} onClick={send}>
           <Sparkles size={16} />
           {busy ? 'Working…' : 'Send to ChatGPT'}

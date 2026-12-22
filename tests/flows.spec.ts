@@ -168,6 +168,37 @@ test('an unfinished question resumes with the draft and hint, then offers a new 
   await saved(page, name, (b) => b.session?.stage === 'learn' && b.course.attempts[0]?.assisted)
 })
 
+test('standalone pause freezes an unfinished answer and Today resumes the same activity', async ({
+  page,
+}) => {
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  const name = await createCourse(page)
+  await paste(page, 'Week one', first)
+  await today(page)
+  await page.clock.pauseAt(now + 60000)
+  await page.getByRole('button', { name: 'Start session' }).click()
+  await page.getByRole('button', { name: 'Try a question' }).click()
+  await page.getByRole('button', { name: 'Show hint' }).click()
+  await page.getByLabel('Your answer').fill('pigment')
+  await page.clock.runFor(3000)
+  await page.getByRole('button', { name: 'Pause' }).press('Space')
+  await expect(page.getByRole('heading', { name: 'Session paused' })).toBeFocused()
+  await expect(page.getByLabel('Your answer')).toHaveCount(0)
+  await saved(page, name, (b) => !!b.session?.paused && b.session.elapsed === 3 && !b.studied)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Session paused' })).toBeVisible()
+  await page.clock.runFor(30000)
+  await page.getByRole('button', { name: 'Save and exit' }).click()
+  await page.getByRole('button', { name: 'Resume session' }).click()
+  await expect(page.getByLabel('Your answer')).toHaveValue('pigment')
+  await expect(page.getByRole('button', { name: 'Show hint' })).toBeDisabled()
+  await saved(page, name, (b) => b.session?.paused === false && b.session.elapsed === 3)
+  await page.getByRole('button', { name: 'Check answer' }).click()
+  await page.getByRole('button', { name: 'Finish session' }).click()
+  await saved(page, name, (b) => !b.session && b.studied === 3 && b.course.attempts.length === 1)
+})
+
 test('a short day exposes at-risk topics and allows a briefer plan and early finish', async ({ page }) => {
   const name = await createCourse(page, true)
   await paste(page, 'Botany notes', [first, second, third].join('\n\n'))

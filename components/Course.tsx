@@ -189,8 +189,12 @@ export function History({ actions, close }: { actions: Actions; close: () => voi
         <div className="inset stack">
           <strong className="row">
             <Clock3 size={17} />
-            {clock((actions.book.studied || 0) + (actions.book.session?.elapsed || 0))} studied ·{' '}
-            {attempts.length} personal attempts
+            {clock(
+              (actions.book.studied || 0) +
+                (actions.book.session?.elapsed || 0) +
+                (actions.book.place?.seconds || 0),
+            )}{' '}
+            studied · {attempts.length} personal attempts
           </strong>
           <p>
             {

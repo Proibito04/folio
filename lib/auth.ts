@@ -278,11 +278,15 @@ export async function completedText(response: Response) {
     await reader.cancel().catch(() => {})
   }
 }
-async function catalog(headers: Record<string, string>) {
+function deadline(ms: number, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(ms)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
+async function catalog(headers: Record<string, string>, signal?: AbortSignal) {
   const response = await fetch(resource + '/models', {
     headers,
     cache: 'no-store',
-    signal: AbortSignal.timeout(15000),
+    signal: deadline(15000, signal),
   })
   if (!response.ok) throw Error('Could not access models. Reconnect or check workspace permissions.')
   const { models = [] }: { models?: { visibility: string; slug: string; display_name?: string }[] } =
@@ -300,10 +304,12 @@ interface InferOptions {
   /** JPEG pages as data URLs. */
   images?: { label: string; url: string }[]
   timeout?: number
+  signal?: AbortSignal
 }
 export async function infer(instructions: string, input: string, options: InferOptions = {}) {
+  options.signal?.throwIfAborted()
   const headers = await access()
-  const models = await catalog(headers)
+  const models = await catalog(headers, options.signal)
   const model = (models.find((m) => m.slug === options.model) ?? models[0])?.slug
   if (!model) throw Error('No models are available in this workspace.')
   const content = options.images?.length
@@ -325,7 +331,7 @@ export async function infer(instructions: string, input: string, options: InferO
       store: false,
       stream: true,
     }),
-    signal: AbortSignal.timeout(options.timeout ?? 90000),
+    signal: deadline(options.timeout ?? 90000, options.signal),
   })
   return { model, text: await completedText(stream) }
 }

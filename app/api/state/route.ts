@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { database, local, fail } from '../../../lib/local'
 import { demoCourse } from '../../../lib/sample'
 import { localDay } from '../../../lib/dates'
@@ -27,13 +28,34 @@ interface Save {
   id?: string
   index?: number
 }
+
+// Check both save formats. A pause can arrive while a full answer save is queued.
+// Older sessions without a pause flag are still active.
+const lesson = z.object({ id: z.string().min(1), paused: z.boolean().optional() })
+const seconds = z.number().nonnegative()
+const checkpoint = z.object({
+  session: lesson.extend({ elapsed: seconds }).optional(),
+  place: lesson
+    .extend({
+      kind: z.enum(['study', 'review']),
+      step: z.number().int().nonnegative(),
+      parts: z.array(z.string()),
+      exercises: z.array(z.string()),
+      seconds,
+      stepStarted: seconds.optional(),
+      draft: z.string().optional(),
+    })
+    .optional(),
+})
+
 export async function POST(req: Request) {
   if (!local(req)) return fail('Only local requests are allowed.', 403)
-  const { rev, workspace, progress, index, id }: Save = await req.json()
+  const { rev, workspace, progress, index, id }: Save = (await req.json().catch(() => null)) ?? {}
   if (!Number.isInteger(rev)) return fail('Invalid revision')
   const db = database()
   let changed
   if (progress && index !== undefined && Number.isSafeInteger(index) && index >= 0 && id) {
+    if (!checkpoint.safeParse(progress).success) return fail('Invalid lesson progress')
     const path = '$.books[' + index + ']'
     // Patch just this notebook, including removals when a session finishes.
     const delta = JSON.stringify({
@@ -49,7 +71,8 @@ export async function POST(req: Request) {
       WHERE id=1 AND rev=? AND json_extract(data,?)=?`,
       )
       .run(path, path, delta, rev, path + '.id', id)
-  } else if (workspace?.books?.some((b) => b.id === workspace.current)) {
+  } else if (Array.isArray(workspace?.books) && workspace.books.some((b) => b?.id === workspace.current)) {
+    if (workspace.books.some((b) => !checkpoint.safeParse(b).success)) return fail('Invalid lesson progress')
     changed = db
       .prepare('UPDATE state SET data=?, rev=rev+1 WHERE id=1 AND rev=?')
       .run(JSON.stringify(workspace), rev)

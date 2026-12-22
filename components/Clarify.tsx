@@ -7,7 +7,9 @@ import type { Attempt, Lesson } from '../lib/types'
 import { Send } from './Common'
 import styles from './Path.module.css'
 
-type Target = { book: string; exercise: Exercise; revealed: boolean } | { lesson: Lesson }
+type Target =
+  | { book: string; exercise: Exercise; revealed: boolean; signal: AbortSignal }
+  | { lesson: Lesson; pause: () => void }
 
 export function Clarify({ attempt, ...target }: Target & { attempt: Attempt }) {
   const guided = 'exercise' in target
@@ -47,7 +49,11 @@ export function Clarify({ attempt, ...target }: Target & { attempt: Attempt }) {
         review: attempt.review,
         revealed,
       }
-      const { reply } = await request('path', { action: 'clarify', book, exercise: exercise.id, input })
+      const { reply } = await request(
+        'path',
+        { action: 'clarify', book, exercise: exercise.id, input },
+        target.signal,
+      )
       show(question, reply)
     } catch (problem) {
       setError(message(problem))
@@ -116,6 +122,7 @@ export function Clarify({ attempt, ...target }: Target & { attempt: Attempt }) {
         <Send<{ reply: string }>
           task="clarify"
           title="Ask about this answer"
+          pause={target.pause}
           data={{
             question: pending,
             history,

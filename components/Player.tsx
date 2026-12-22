@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock3 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Pause } from 'lucide-react'
 import { request, type Actions } from '../lib/client'
 import { clock, shift } from '../lib/dates'
 import { partMinutes, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
@@ -35,7 +35,9 @@ export function Player({
   const latest = useRef(book)
   latest.current = book
   const place = book.place!
-  const [consulted, setConsulted] = useState(false)
+  const [activity] = useState(() => new AbortController())
+  const initialSeconds = useRef(place.seconds)
+  const stepStarted = place.stepStarted ?? initialSeconds.current
   const all = Object.values(contents).flatMap((c) => c.exercises)
   const steps: Step[] =
     place.kind === 'study'
@@ -48,21 +50,34 @@ export function Player({
   const step = steps[index]
   const last = index === steps.length - 1
 
+  // PathPage only mounts this player while active. Snapshot the visible time
+  // between ten-second saves on pause, step changes and completion.
+  const visibleSince = useRef<number | null>(null)
+  const elapsed = () =>
+    visibleSince.current === null
+      ? latest.current.place!.seconds
+      : Math.max(latest.current.place!.seconds, Math.floor((Date.now() - visibleSince.current) / 1000))
   const patch = (change: Partial<Place>) => {
     const current = latest.current.place
-    if (current) update({ place: { ...current, ...change } })
+    if (current && !activity.signal.aborted) update({ place: { ...current, seconds: elapsed(), ...change } })
   }
   useEffect(() => {
-    // Count only the time this page is visible.
+    function visibility() {
+      if (visibleSince.current !== null) patch({})
+      visibleSince.current = document.hidden ? null : Date.now() - latest.current.place!.seconds * 1000
+    }
+    visibility()
     const timer = setInterval(() => {
-      const current = latest.current.place
-      if (!document.hidden && current) update({ place: { ...current, seconds: current.seconds + 10 } })
+      if (!document.hidden) patch({})
     }, 10000)
-    return () => clearInterval(timer)
-  }, [place.id, update])
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [place.id, update, activity])
   useEffect(() => {
     window.scrollTo({ top: 0 })
-    setConsulted(false)
   }, [index])
 
   if (!step)
@@ -80,11 +95,13 @@ export function Player({
     book.course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === id)
   function record(e: Exercise, value: Answered) {
     const { course, place } = latest.current
-    // Grading can end after the student has left this session.
+    if (!place || activity.signal.aborted) return
+    const inputs = { ...place.inputs }
+    delete inputs[e.id]
     const attempt: Attempt = {
       ...value,
       id: crypto.randomUUID(),
-      sessionId: place?.id ?? 'percorso',
+      sessionId: place.id,
       exerciseId: e.id,
       objectiveId: e.objectiveId,
       day: today,
@@ -97,7 +114,7 @@ export function Player({
     }
     update({
       course: { ...course, attempts: [...course.attempts, attempt] },
-      ...(place && !e.quick ? { place: { ...place, draft: undefined } } : {}),
+      place: { ...place, seconds: elapsed(), inputs, draft: undefined },
     })
   }
   const card = (e: Exercise) => (
@@ -105,6 +122,9 @@ export function Player({
       key={e.id}
       exercise={e}
       book={book.id}
+      signal={activity.signal}
+      elapsed={elapsed}
+      stepStarted={stepStarted}
       attempt={attemptFor(e.id)}
       online={actions.ai}
       consent={!!path.consent}
@@ -113,9 +133,15 @@ export function Player({
         setPath({ lang })
         void request('path', { action: 'settings', book: book.id, lang }).catch(() => {})
       }}
-      draft={place.draft ?? ''}
-      setDraft={(draft) => patch({ draft })}
-      consulted={consulted}
+      input={step.kind === 'read' ? place.inputs?.[e.id] : { ...place.inputs?.[e.id], draft: place.draft }}
+      edit={(change) => {
+        // A reading can have several independent checks. Keep the existing
+        // top-level written draft for a single exercise or review step.
+        const { draft = place.draft, ...controls } = change
+        const input = { ...place.inputs?.[e.id], ...(step.kind === 'read' ? change : controls) }
+        patch({ draft: step.kind === 'read' ? undefined : draft, inputs: { ...place.inputs, [e.id]: input } })
+      }}
+      consulted={!!place.consulted}
       answered={(value) => record(e, value)}
     />
   )
@@ -124,19 +150,28 @@ export function Player({
       actions={{
         ...actions,
         source: (ref) => {
-          if (step.kind === 'exercise' && !attemptFor(step.exercise.id)) setConsulted(true)
+          if (step.kind === 'exercise' && !attemptFor(step.exercise.id)) patch({ consulted: true })
           actions.source(ref)
         },
       }}
       refs={refs}
     />
   )
+  function interrupt(exit: boolean) {
+    if (activity.signal.aborted) return
+    activity.abort()
+    update({ place: { ...place, paused: true, seconds: elapsed(), stepStarted } })
+    if (exit) actions.go('Today')
+  }
+  function moveTo(step: number) {
+    patch({ step, stepStarted: elapsed(), draft: undefined, inputs: undefined, consulted: undefined })
+  }
   function advance() {
     if (last) {
-      const { place, studied } = latest.current
-      update({ place: undefined, studied: (studied || 0) + (place?.seconds ?? 0) })
-      finished(place!)
-    } else patch({ step: index + 1, draft: undefined })
+      const completed = { ...place, seconds: elapsed() }
+      update({ place: undefined, studied: (book.studied || 0) + completed.seconds })
+      finished(completed)
+    } else moveTo(index + 1)
   }
 
   const next = steps[index + 1]
@@ -149,7 +184,7 @@ export function Player({
   return (
     <div className={styles.player} lang="it">
       <div className="spread wrap">
-        <button className="link" onClick={() => actions.go('Today')}>
+        <button className="link" onClick={() => interrupt(true)}>
           <ArrowLeft size={17} />
           Salva ed esci
         </button>
@@ -158,6 +193,10 @@ export function Player({
           {clock(place.seconds)}
           {minutes > 0 && ' di circa ' + minutes + ' min'}
         </span>
+        <button className="secondary" autoFocus={place.paused === false} onClick={() => interrupt(false)}>
+          <Pause size={17} />
+          {place.kind === 'review' ? 'Interrompi ripasso' : 'Interrompi lezione'}
+        </button>
       </div>
       <div className="steps">
         {steps.map((s, i) => (
@@ -189,7 +228,7 @@ export function Player({
         <hr />
         <div className="spread wrap">
           {index > 0 ? (
-            <button className="link" onClick={() => patch({ step: index - 1, draft: undefined })}>
+            <button className="link" onClick={() => moveTo(index - 1)}>
               <ArrowLeft size={16} />
               Indietro
             </button>

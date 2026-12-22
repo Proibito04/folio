@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Check, Lightbulb, RotateCcw, X } from 'lucide-react
 import { message, request } from '../lib/client'
 import { answerText, autoGrade, isReasoned, shuffled, verdict, type Lang } from '../lib/path'
 import type { Exercise, GradeOutput } from '../lib/path-schema'
-import type { Attempt, Response } from '../lib/types'
+import type { Attempt, ExerciseInput, Response } from '../lib/types'
 import { Clarify } from './Clarify'
 import { EnglishFeedback } from './English'
 import { Rich } from './Lesson'
@@ -49,8 +49,11 @@ export function ExerciseCard({
   consent,
   lang,
   setLang,
-  draft,
-  setDraft,
+  signal,
+  elapsed,
+  stepStarted,
+  input = {},
+  edit,
   consulted,
   answered,
 }: {
@@ -62,20 +65,20 @@ export function ExerciseCard({
   consent: boolean
   lang: Lang
   setLang: (lang: Lang) => void
-  draft: string
-  setDraft: (draft: string) => void
+  signal: AbortSignal
+  elapsed: () => number
+  stepStarted: number
+  input?: ExerciseInput
+  edit: (change: ExerciseInput) => void
   /** The student opened the source while answering. */
   consulted: boolean
   answered: (answer: Answered) => void
 }) {
-  const [response, setResponse] = useState<Response>(() => initial(e))
-  const [confidence, setConfidence] = useState<Attempt['confidence']>()
-  const [hint, setHint] = useState(false)
-  const [retry, setRetry] = useState(false)
-  const [solution, setSolution] = useState(false)
+  const { draft = '', response = initial(e), confidence, hint, retryStarted, solution } = input
+  const retry = retryStarted !== undefined
+  const setResponse = (response: Response) => edit({ response })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const started = useRef(Date.now())
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -97,14 +100,11 @@ export function ExerciseCard({
     response,
     confidence,
     assisted: hint || retry || consulted,
-    // Leaving the page open is not study time.
-    seconds: Math.min(1200, Math.round((Date.now() - started.current) / 1000)),
+    seconds: Math.min(1200, Math.max(0, elapsed() - (retryStarted ?? stepStarted))),
   })
   function finish(value: Answered) {
+    if (!alive.current || signal.aborted) return
     answered(value)
-    if (!alive.current) return
-    setRetry(false)
-    setSolution(false)
     setError('')
   }
 
@@ -125,14 +125,18 @@ export function ExerciseCard({
     setBusy(true)
     setError('')
     try {
-      const grade: GradeOutput = await request('path', {
-        action: 'grade',
-        book,
-        exercise: e.id,
-        answer: draft,
-        lang,
-        truth: response.truth,
-      })
+      const grade: GradeOutput = await request(
+        'path',
+        {
+          action: 'grade',
+          book,
+          exercise: e.id,
+          answer: draft,
+          lang,
+          truth: response.truth,
+        },
+        signal,
+      )
       const result = verdict(e, grade, response.truth)
       finish({
         ...sent,
@@ -156,12 +160,12 @@ export function ExerciseCard({
     }
   }
   function again() {
-    started.current = Date.now()
-    setResponse(initial(e))
-    // Improving a written answer is more useful than starting it over.
-    if (attempt && reasoned) setDraft(attempt.answer.replace(/^(Vero|Falso)\. /, ''))
-    setConfidence(undefined)
-    setRetry(true)
+    edit({
+      retryStarted: elapsed(),
+      // Improving a written answer is more useful than starting it over.
+      draft: attempt && reasoned ? attempt.answer.replace(/^(Vero|Falso)\. /, '') : '',
+      solution: false,
+    })
   }
 
   const question = english ? e.questionEn : e.question
@@ -346,7 +350,7 @@ export function ExerciseCard({
                 : 'Scrivi la tua risposta…'
           }
           value={draft}
-          onChange={(ev) => setDraft(ev.target.value)}
+          onChange={(ev) => edit({ draft: ev.target.value })}
         />
       )}
 
@@ -368,7 +372,7 @@ export function ExerciseCard({
                     key={label}
                     disabled={busy}
                     aria-pressed={confidence === value}
-                    onClick={() => setConfidence(value)}
+                    onClick={() => edit({ confidence: value })}
                   >
                     {label}
                   </button>
@@ -399,7 +403,7 @@ export function ExerciseCard({
             </p>
           )}
           <div className="spread wrap">
-            <button className="link" disabled={hint || busy} onClick={() => setHint(true)}>
+            <button className="link" disabled={hint || busy} onClick={() => edit({ hint: true })}>
               <Lightbulb size={17} />
               Suggerimento
             </button>
@@ -457,7 +461,14 @@ export function ExerciseCard({
             </ol>
           )}
           {online && consent && (
-            <Clarify key={attempt.id} book={book} exercise={e} attempt={attempt} revealed={revealed} />
+            <Clarify
+              key={attempt.id}
+              book={book}
+              exercise={e}
+              attempt={attempt}
+              revealed={revealed}
+              signal={signal}
+            />
           )}
           {attempt.review?.english && <EnglishFeedback english={attempt.review.english} />}
           <div className="row wrap">
@@ -468,7 +479,7 @@ export function ExerciseCard({
               </button>
             )}
             {!solution && (reasoned || attempt.result !== 'correct') && (
-              <button className="link" onClick={() => setSolution(true)}>
+              <button className="link" onClick={() => edit({ solution: true })}>
                 Mostra la soluzione
               </button>
             )}

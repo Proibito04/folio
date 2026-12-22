@@ -106,9 +106,10 @@ export async function POST(req: Request) {
         .flatMap((c) => c.exercises)
         .find((e) => e.id === body.exercise)
       if (!exercise) return fail('Esercizio non trovato. Ricarica la pagina.', 404)
-      if (body.action === 'clarify') return reply(await clarifyAnswer(body.book, exercise, body.input))
+      if (body.action === 'clarify')
+        return reply(await clarifyAnswer(body.book, exercise, body.input, req.signal))
       if (!isReasoned(exercise)) return fail('Esercizio non trovato. Ricarica la pagina.', 404)
-      return reply(await gradeReasoned(body.book, exercise, body.answer, body.lang, body.truth))
+      return reply(await gradeReasoned(body.book, exercise, body.answer, body.lang, body.truth, req.signal))
     }
     if (body.action === 'skeleton' || body.action === 'generate') {
       const { book } = body

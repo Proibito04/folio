@@ -4,8 +4,10 @@ export type Actions = {
   book: Notebook
   today: string
   update: (patch: Partial<Notebook>) => void
+  saveStatus: 'saving' | 'saved' | 'error'
   go: (screen: Screen) => void
   start: (activities: Activity[], minutes: number) => void
+  resume: () => void
   source: (ref: Ref) => void
   history: () => void
   edit: () => void
@@ -14,14 +16,15 @@ export type Actions = {
   settings: () => void
   ai: boolean
 }
-export async function request(url: string, body?: unknown) {
+export async function request(url: string, body?: unknown, signal?: AbortSignal) {
   const payload = body === undefined ? undefined : JSON.stringify(body)
   const res = await fetch(
     '/api/' + url,
     payload === undefined
-      ? { cache: 'no-store' }
+      ? { cache: 'no-store', signal }
       : {
           method: 'POST',
+          signal,
           headers: { 'Content-Type': 'application/json' },
           body: payload,
           keepalive: url === 'state' && payload.length < 16000,

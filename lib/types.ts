@@ -143,6 +143,15 @@ export interface Mock {
   answers: string[]
   finished?: number
 }
+/** In-progress controls for one exercise, including checks embedded in a reading. */
+export interface ExerciseInput {
+  draft?: string
+  response?: Response
+  confidence?: Attempt['confidence']
+  hint?: boolean
+  retryStarted?: number
+  solution?: boolean
+}
 /** Where the student is in a study path. Answers live in course.attempts. */
 export interface Place {
   id: string
@@ -151,7 +160,12 @@ export interface Place {
   exercises: string[]
   step: number
   seconds: number
+  paused?: boolean
+  /** Active seconds at entry to this step, on the same clock as seconds. */
+  stepStarted?: number
   draft?: string
+  inputs?: Record<string, ExerciseInput>
+  consulted?: boolean
 }
 export interface Notebook {
   id: string
