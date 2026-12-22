@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { infer, InferError } from './auth'
 import { database } from './local'
+import { repairSymbols } from './materials'
 import { exercisesPrompt, gradePrompt, lessonPrompt, skeletonPrompt } from './prompts'
 import {
   exerciseBody,
@@ -23,7 +24,7 @@ export function courseOf(book: string): Course {
   const workspace: Workspace | undefined = row && JSON.parse(row.data as string)
   const found = workspace?.books.find((b) => b.id === book)
   if (!found) throw Error('Corso non trovato. Ricarica la pagina.')
-  return found.course
+  return repairSymbols(found.course)
 }
 export function readPath(book: string): StudyPath {
   const row = database().prepare('SELECT data FROM paths WHERE book=?').get(book)

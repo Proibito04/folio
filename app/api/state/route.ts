@@ -1,6 +1,7 @@
 import { database, local, fail } from '../../../lib/local'
 import { demoCourse } from '../../../lib/sample'
 import { localDay } from '../../../lib/dates'
+import { repairSymbols } from '../../../lib/materials'
 import type { Workspace, Notebook } from '../../../lib/types'
 
 export function GET(req: Request) {
@@ -14,10 +15,10 @@ export function GET(req: Request) {
     }
     row = db.prepare('INSERT INTO state VALUES(1,1,?) RETURNING *').get(JSON.stringify(sample))!
   }
-  return Response.json(
-    { rev: row.rev, workspace: JSON.parse(row.data as string) },
-    { headers: { 'Cache-Control': 'no-store' } },
-  )
+  const workspace: Workspace = JSON.parse(row.data as string)
+  // Saved with the next change to the course. Until then every load gives the same result.
+  workspace.books = workspace.books.map((b) => ({ ...b, course: repairSymbols(b.course) }))
+  return Response.json({ rev: row.rev, workspace }, { headers: { 'Cache-Control': 'no-store' } })
 }
 interface Save {
   rev: number

@@ -9,15 +9,44 @@ const isSupport = (source: Source) => source.kind === 'notes' || source.kind ===
 const isQuestionSource = (source: Source) => ['exam', 'practice', 'recalled'].includes(source.kind)
 const readable = (page: Page) => (!page.needsAttention || page.details?.trim()) && !!content(page)
 
+// PDFs keep the characters of Wingdings and Symbol fonts as private codes. In
+// slides they are bullets, arrows and operators, not text that failed to decode.
+const symbols: Record<string, string> = {
+  '\uF020': ' ',
+  '\uF024': '∃',
+  '\uF04A': '☺',
+  '\uF04C': '☹',
+  '\uF06E': '•',
+  '\uF0A1': '•',
+  '\uF0A3': '≤',
+  '\uF0A7': '•',
+  '\uF0AE': '→',
+  '\uF0B3': '≥',
+  '\uF0B4': '×',
+  '\uF0B5': '∝',
+  '\uF0B7': '•',
+  '\uF0B9': '≠',
+  '\uF0C5': '⊕',
+  '\uF0D8': '•',
+  '\uF0DE': '⇒',
+  '\uF0E0': '→',
+}
+export function readSymbols(text: string): string {
+  return text
+    .replace(/[\uF000-\uF0FF]/g, (code) => symbols[code] ?? code)
+    .replace(/^[ \t]*•[ \t]*\n(?=[^\n•])/gm, '• ')
+}
+
 export function inspectPage(page: Page, visual = false): Page {
-  const text = page.text.trim()
+  const text = readSymbols(page.text).trim()
   const words = text.match(/[\p{L}\p{N}]+/gu) || []
   const damaged = text.match(/[\uFFFD\u0000-\u0008\u000E-\u001F\uE000-\uF8FF]/g)?.length || 0
   let reason = ''
   if (!words.some((word) => /\p{L}/u.test(word))) {
     reason = 'No readable text. Add a transcription of the relevant material.'
   } else if (
-    damaged > 0 ||
+    // One unknown symbol does not make a whole slide unreadable.
+    (damaged > 0 && damaged >= words.length / 10) ||
     (words.length >= 12 && words.filter((word) => word.length === 1).length > words.length * 0.8)
   ) {
     reason = 'Some text could not be decoded. Check the original and supply the missing text.'
@@ -81,12 +110,17 @@ const listMark = /^(?:[-*•▪‣–◦]+|\d+(?:\.\d+)*[.)]?|\([a-z0-9]+\))\s+/
 const chapterLine = /^(?:(?:chapter|unit|module|part|capitolo|modulo)\s+[\divxlc]+\b|#{1,2}\s+)/i
 const action =
   /^(?:explain|describe|compare|apply|analy[sz]e|evaluate|calculate|design|write|identify|define|outline|discuss|demonstrate|classify|distinguish|contrast|justify|prove|solve|derive|implement|summari[sz]e|study|assess|spiegare|descrivere|definire)\b/i
+const question = /^(?:what|why|how|when|where|who|which|perché|cosa|come|quando|dove|chi|quale)\b/i
+/** Slides that hold no topic of their own. */
+const filler =
+  /^(?:agenda|outline|summary|bibliography|references|contents|questions|thank(?:s| you)|bibliografia|riferimenti|sommario|indice|domande|grazie)\b[^\p{L}]*(?:\(.*\))?$/iu
+const credit = /^(?:©|\(c\)\s|copyright\b)/i
 const cleanLine = (line: string) =>
   line
     .trim()
     .replace(listMark, '')
     .replace(/^(?:slide|page)\s+\d+\s*[:–—-]?\s+/i, '')
-    .replace(/^#+\s*|[.:;\s]+$|\s*\(\d+\s*\/\s*\d+\)$/g, '')
+    .replace(/^#+\s*|[.:;\s]+$|\s*\((?:\d+\s*\/\s*\d+|[IVX]+)\)$/g, '')
     .trim()
 
 function phrase(text: string): string {
@@ -97,14 +131,14 @@ function phrase(text: string): string {
     /\s+(?:is|are|means?|refers?|consists?|states?|requires?|limits?|protects?|ensures?|involves?|describes?|uses?|restricts?|prevents?|allows?|controls?|grants?|must|should|can|provides?|transforms?|stores?|transports?|helps?|converts?|filters?|contains?|produces?|creates?|explains?|defines?|serves?|divides?|occurs?|changes?|maintains?|gives?|permits?|checks?|includes?|improves?|relies|builds?|translates?|combines?|holds?|returns?|happens?|determines?|verifies|measures?|works?|reduces?|increases?|è|sono|consiste|indica)\s+/i,
     1,
   )[0]
-  const label = action.test(first) || subject.length < 2 ? first : subject
+  const label = action.test(first) || question.test(first) || subject.length < 2 ? first : subject
   return label.split(/\s+/).slice(0, 12).join(' ').slice(0, 105).trim()
 }
 
 function objectiveTitle(line: string): string {
   const label = phrase(line)
   if (!label || !/\p{L}/u.test(label)) return ''
-  return action.test(label)
+  return action.test(label) || question.test(label)
     ? label
     : 'Explain ' + label.replace(/^(A|An|The)\b/, (article) => article.toLowerCase())
 }
@@ -123,11 +157,12 @@ function fallbackSuggestions(source: Source, skipPages: Set<number>): Suggestion
     const lines = content(page)
       .split(/\n/)
       .map((line) => line.trim())
-      .filter(Boolean)
+      .filter((line) => line && !credit.test(line))
     if (skipPages.has(page.number) || !lines.length) continue
     // Ignore deck titles repeated at the top of most slides.
     if (lines.length > 1 && (headers.get(cleanLine(lines[0])) || 0) > Math.max(2, source.pages.length / 2))
       lines.shift()
+    if (source.pdf && source.kind !== 'syllabus' && filler.test(cleanLine(lines[0]))) continue
     for (const line of lines) {
       if (chapterLine.test(line)) {
         chapter = line.replace(/^#+\s*/, '')
@@ -337,6 +372,23 @@ export function reconcile(course: Course): Course {
   return { ...course, sources, objectives }
 }
 
+/** Decode pages imported when any symbol marked its slide as unreadable. */
+export function repairSymbols(course: Course): Course {
+  let changed = false
+  const sources = course.sources.map((source) => ({
+    ...source,
+    pages: source.pages.map((page) => {
+      const text = readSymbols(page.text)
+      if (text === page.text) return page
+      changed = true
+      const { needsAttention, reason, ...rest } = page
+      if (!reason?.startsWith('Some text could not be decoded')) return { ...page, text }
+      return inspectPage({ ...rest, text })
+    }),
+  }))
+  return changed ? reconcile({ ...course, sources }) : course
+}
+
 export function correctPage(course: Course, sourceId: string, pageNumber: number, details: string): Course {
   const source = course.sources.find((s) => s.id === sourceId && !s.heldOut)
   const page = source?.pages.find((p) => p.number === pageNumber)
@@ -391,7 +443,10 @@ export async function importSource(
     examId,
     fingerprint,
     questions: [],
-    pages: input.pages.map((page) => (page.needsAttention ? page : inspectPage(page))),
+    // Decoded after the fingerprint, which must match copies imported earlier.
+    pages: input.pages
+      .map((page) => (page.needsAttention ? page : inspectPage(page)))
+      .map((page) => ({ ...page, text: readSymbols(page.text) })),
   }
   // A study path decides its own objectives when it is extended with new material.
   const objectives =

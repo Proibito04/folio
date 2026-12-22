@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { correctPage, importSource, inspectPage, reconcile, textPages } from '../lib/materials'
+import { correctPage, importSource, inspectPage, reconcile, repairSymbols, textPages } from '../lib/materials'
 import type { Course } from '../lib/types'
 
 const empty: Course = {
@@ -116,6 +116,51 @@ test('unreadable pages and diagrams require details before they can support an o
   )
   assert.equal(updated.objectives[0].missing, false)
   assert.equal(course.objectives[0].missing, true)
+})
+
+test('bullets and operators from symbol fonts do not make a slide unreadable', async () => {
+  const text = 'CBC mode (II)\n\uf06e\nsplit P in blocks\n\uf06e\nCn = enc(K, Pn \uf0c5 Cn-1)'
+  const page = { number: 1, text }
+  assert.equal(inspectPage(page).needsAttention, undefined)
+  const course = await importSource(empty, { name: 'Crypto', kind: 'notes', pdf: true, pages: [page] })
+  assert.equal(
+    course.sources[0].pages[0].text,
+    'CBC mode (II)\n• split P in blocks\n• Cn = enc(K, Pn ⊕ Cn-1)',
+  )
+  assert.deepEqual(
+    course.objectives.map((o) => [o.title, o.missing]),
+    [['Explain CBC mode', false]],
+  )
+
+  const reason = 'Some text could not be decoded. Check the original and supply the missing text.'
+  const old = reconcile({
+    ...course,
+    sources: [{ ...course.sources[0], pages: [{ ...page, needsAttention: true, reason }] }],
+  })
+  assert.equal(old.objectives[0].missing, true)
+  const repaired = repairSymbols(old)
+  assert.deepEqual(repaired, course)
+  assert.equal(repairSymbols(repaired), repaired)
+  // The same file is still recognised.
+  await assert.rejects(
+    importSource(repaired, { name: 'Copy', kind: 'notes', pdf: true, pages: [page] }),
+    /Already imported/,
+  )
+})
+
+test('agenda, credits and bibliography slides are not topics, and questions keep their words', async () => {
+  const credit = '\n© A. Teacher (University, 2025)\n'
+  const pages = [
+    'Agenda\n• what we will see today' + credit + 1,
+    'Why is security important?\nAttacks have a cost.' + credit + 2,
+    '© A. Teacher (University, 2025)\nFirewall\nFilters the traffic.\n3',
+    'Bibliography (in Italian)\nA very good book' + credit + 4,
+  ].map((text, i) => ({ number: i + 1, text }))
+  const course = await importSource(empty, { name: 'Deck', kind: 'notes', pdf: true, pages })
+  assert.deepEqual(
+    course.objectives.map((o) => o.title),
+    ['Why is security important', 'Explain Firewall'],
+  )
 })
 
 test('transcribing a blank page gives the first objective and preserves later manual removals', async () => {

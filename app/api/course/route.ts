@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { jobOf, readPath } from '../../../lib/generate'
 import { database, fail, local } from '../../../lib/local'
+import { repairSymbols } from '../../../lib/materials'
 import type { Notebook, Workspace } from '../../../lib/types'
 
 const request = z.object({
@@ -42,6 +43,7 @@ export async function POST(req: Request) {
     const row = db.prepare('SELECT data FROM state WHERE id=1 AND rev=?').get(rev)
     if (!row) throw new Refused('Another tab changed this course. Reload to see the latest saved version.')
     const workspace: Workspace = JSON.parse(row.data as string)
+    workspace.books = workspace.books.map((b) => ({ ...b, course: repairSymbols(b.course) }))
     const found = workspace.books.find((b) => b.id === book)
     if (!found) throw new Refused('Course not found. Reload the page.')
     const others = workspace.books.filter((b) => b.id !== book)
