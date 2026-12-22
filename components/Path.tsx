@@ -33,7 +33,7 @@ import {
 import { drawPages } from '../lib/pdf'
 import { statusFor } from '../lib/planner'
 import type { Place, Ref } from '../lib/types'
-import { Modal, References } from './Common'
+import { Modal, Paused, References } from './Common'
 import { EnglishMistakes } from './English'
 import { move } from './Exercise'
 import { dayName, Finished, Player } from './Player'
@@ -165,7 +165,11 @@ export function PathToday(actions: Actions) {
           <h1>{place ? 'Riprendi da qui' : review.length ? 'Prima il ripasso' : 'La prossima mezz’ora'}</h1>
           <p>
             {place
-              ? 'Hai una sessione in corso.'
+              ? place.paused
+                ? place.kind === 'review'
+                  ? 'Ripasso interrotto.'
+                  : 'Lezione interrotta.'
+                : 'Hai una sessione in corso.'
               : review.length
                 ? due.length + (due.length === 1 ? ' argomento' : ' argomenti') + ' da ripassare oggi'
                 : next
@@ -176,7 +180,11 @@ export function PathToday(actions: Actions) {
           </p>
           <div className="heroControls">
             {place ? (
-              <button className="primary start" onClick={() => go('Percorso')}>
+              <button
+                className="primary start"
+                disabled={place.paused && actions.saveStatus !== 'saved'}
+                onClick={actions.resume}
+              >
                 Continua <ArrowRight size={19} />
               </button>
             ) : (
@@ -290,6 +298,7 @@ export function PathPage(actions: Actions) {
   const [editing, setEditing] = useState<{ id: string; title: string }[]>()
   const [settings, setSettings] = useState(false)
   const [preparing, setPreparing] = useState('')
+  if (book.place?.paused) return <Paused actions={actions} />
   if (!data) return <div className="loading">{error || 'Apro il percorso…'}</div>
   const { path, job, jobError } = data
   if (ended) return <Finished actions={actions} place={ended} close={() => setEnded(undefined)} />

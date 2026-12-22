@@ -11,6 +11,7 @@ const origin = 'http://127.0.0.1:3177'
 let generate: typeof import('../lib/generate')
 let db: ReturnType<typeof import('../lib/local').database>
 let route: typeof import('../app/api/course/route')
+let state: typeof import('../app/api/state/route')
 
 const course = (source: string): Course => ({
   name: 'Course ' + source,
@@ -45,9 +46,9 @@ const course = (source: string): Course => ({
     },
   ],
 })
-const post = (body: unknown) =>
-  route.POST(
-    new Request(origin + '/api/course', {
+const post = (body: unknown, api: 'course' | 'state' = 'course') =>
+  (api === 'course' ? route : state).POST(
+    new Request(origin + '/api/' + api, {
       method: 'POST',
       headers: { host: '127.0.0.1:3177', origin, 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -62,6 +63,7 @@ before(async () => {
   db = (await import('../lib/local')).database()
   generate = await import('../lib/generate')
   route = await import('../app/api/course/route')
+  state = await import('../app/api/state/route')
 })
 beforeEach(() => {
   db.exec('DELETE FROM paths; DELETE FROM contents; DELETE FROM images; DELETE FROM files; DELETE FROM state')
@@ -85,6 +87,52 @@ after(() => {
   if (previousData === undefined) delete process.env.FOLIO_DATA
   else process.env.FOLIO_DATA = previousData
   rmSync(data, { recursive: true, force: true })
+})
+
+test('a paused review round-trips through both save formats without completing or replacing it', async () => {
+  const workspace = saved()
+  const [book, other] = workspace.books
+  const place = {
+    ...book.place!,
+    kind: 'review' as const,
+    exercises: ['a', 'b'],
+    step: 1,
+    seconds: 31,
+    stepStarted: 17,
+    draft: 'unfinished',
+    inputs: { b: { response: { truth: false }, hint: true } },
+    paused: true,
+  }
+  const save = { id: book.id, index: 0, rev: 7, progress: { place, studied: book.studied } }
+  assert.equal((await post(save, 'state')).status, 200)
+  const paused = { ...book, place }
+  assert.deepEqual(saved().books, [paused, other])
+
+  // An old timer tick cannot undo the pause.
+  assert.equal((await post({ ...save, progress: { place: book.place } }, 'state')).status, 409)
+  assert.deepEqual(saved().books, [paused, other])
+  const resumed = { ...paused, place: { ...place, paused: false } }
+  workspace.books[0] = resumed
+  assert.equal((await post({ rev: 8, workspace }, 'state')).status, 200)
+  const read = state.GET(new Request(origin + '/api/state', { headers: { host: '127.0.0.1:3177' } }))
+  assert.deepEqual(await read.json(), { rev: 9, workspace })
+})
+
+test('invalid pause flags and elapsed times leave the last saved lesson intact', async () => {
+  const workspace = saved()
+  const [book] = workspace.books
+  const place = { ...book.place, paused: 'true' }
+  const invalid = { ...workspace, books: [{ ...book, place }] }
+  assert.equal((await post({ rev: 7, workspace: invalid }, 'state')).status, 400)
+  for (const progress of [
+    { place },
+    { place: { ...place, paused: true, seconds: -1 } },
+    { session: { id: 's', paused: true, elapsed: -2 } },
+  ]) {
+    const res = await post({ rev: 7, progress, index: 0, id: book.id }, 'state')
+    assert.equal(res.status, 400)
+  }
+  assert.deepEqual(saved(), workspace)
 })
 
 test('starting over keeps settings, materials and permission but nothing studied or generated', async () => {

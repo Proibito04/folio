@@ -40,6 +40,7 @@ export default function Home() {
   const persisted = useRef<Workspace>(undefined)
   const pending = useRef<Workspace>(undefined)
   const saving = useRef(false)
+  const [savingChanges, setSavingChanges] = useState(false)
   // Goes up when a course restarts, so late answers cannot bring the old one back.
   const restarts = useRef(0)
   const [round, setRound] = useState(0)
@@ -118,6 +119,7 @@ export default function Home() {
   const flush = useCallback(async () => {
     if (saving.current) return
     saving.current = true
+    setSavingChanges(true)
     try {
       while (pending.current) {
         const next = pending.current
@@ -154,6 +156,7 @@ export default function Home() {
       setError(message(e))
     } finally {
       saving.current = false
+      setSavingChanges(false)
     }
   }, [])
   function commit(value: Workspace) {
@@ -234,9 +237,15 @@ export default function Home() {
   const actions: Actions = {
     book,
     update,
+    saveStatus: savingChanges ? 'saving' : error ? 'error' : 'saved',
     today,
     go,
     start,
+    resume: () => {
+      if (book.place?.paused) update({ place: { ...book.place, paused: false } })
+      else if (book.session?.paused) update({ session: { ...book.session, paused: false } })
+      go(book.course.guided ? 'Percorso' : 'Study')
+    },
     source: setRef,
     history: () => setDialog('history'),
     edit: () => setDialog('edit'),

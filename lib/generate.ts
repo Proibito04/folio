@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
 import { infer, InferError } from './auth'
 import { database } from './local'
@@ -97,11 +98,17 @@ function imagesFor(refs: Ref[], label: (ref: Ref) => string, limit: number) {
   return images
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-async function call(role: Role, path: StudyPath, instructions: string, input: string, images: Image[]) {
+async function call(
+  role: Role,
+  path: StudyPath,
+  instructions: string,
+  input: string,
+  images: Image[],
+  signal?: AbortSignal,
+) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const options = { model: path.models[role], images, timeout: 420000 }
+      const options = { model: path.models[role], images, timeout: 420000, signal }
       return (await infer(instructions, input, options)).text
     } catch (error) {
       if (!(error instanceof InferError)) throw error
@@ -111,7 +118,7 @@ async function call(role: Role, path: StudyPath, instructions: string, input: st
         // emptying the caller's list so it knows that no image was read.
         if (unsupported) imagesUnsupported = true
         images.length = 0
-      } else if (error.status === 503 && attempt < 2) await wait(4000 * (attempt + 1))
+      } else if (error.status === 503 && attempt < 2) await wait(4000 * (attempt + 1), undefined, { signal })
       else throw error
     }
   }
@@ -133,10 +140,10 @@ async function ask<T>(
   path: StudyPath,
   instructions: string,
   data: unknown,
-  images: Image[] = [],
+  { images = [], signal }: { images?: Image[]; signal?: AbortSignal } = {},
 ): Promise<T> {
   const input = JSON.stringify(data)
-  const text = await call(role, path, instructions, input, images)
+  const text = await call(role, path, instructions, input, images, signal)
   const first = parse(schema, text)
   if (first.success) return first.data
   const problems = first.error.issues
@@ -150,7 +157,7 @@ async function ask<T>(
     '\nProblems:\n' +
     problems +
     '\nReturn the complete corrected JSON.'
-  const second = parse(schema, await call(role, path, instructions, repair, images))
+  const second = parse(schema, await call(role, path, instructions, repair, images, signal))
   if (second.success) return second.data
   throw Error('Il modello ha restituito un contenuto non valido per due volte. Riprova.')
 }
@@ -185,7 +192,7 @@ export async function makeSkeleton(book: string, extend: boolean) {
         })),
       })),
     },
-    imagesFor(flagged, label, 24),
+    { images: imagesFor(flagged, label, 24) },
   )
   const modules = output.modules.flatMap((m): PathModule[] => {
     const parts = m.parts.flatMap((p): PathPart[] => {
@@ -262,7 +269,7 @@ async function makeLesson(
       })),
       pages: pages.map(({ ref, page }) => ({ id: label(ref), text: pageText(page).slice(0, 6000) })),
     },
-    images,
+    { images },
   )
   const slot = (s: SlotOutput): Slot => {
     const objective = part.objectives[Number(s.objective.replace(/\D/g, '')) - 1] ?? part.objectives[0]
@@ -421,22 +428,29 @@ function exercisePages(book: string, exercise: Exercise) {
   })
 }
 
-export async function clarifyAnswer(book: string, exercise: Exercise, input: FollowUp) {
+export async function clarifyAnswer(book: string, exercise: Exercise, input: FollowUp, signal?: AbortSignal) {
   const english = input.review?.lang === 'en' && 'questionEn' in exercise
   // Keep the solution and the grading key out of a hint before a retry.
-  return ask(clarification, 'teach', readPath(book), clarificationPrompt('it'), {
-    ...input,
-    exercise: {
-      question: english ? exercise.questionEn : exercise.question,
-      context: english ? exercise.contextEn || exercise.context : exercise.context,
-      hint: exercise.hint,
-      text: exercise.type === 'cloze' ? exercise.text : undefined,
-      options: exercise.type === 'choice' ? exercise.options.map((o) => o.text) : undefined,
-      explanation: input.revealed ? exercise.explanation : undefined,
-      solution: input.revealed ? solutionFor(exercise, english) : undefined,
+  return ask(
+    clarification,
+    'teach',
+    readPath(book),
+    clarificationPrompt('it'),
+    {
+      ...input,
+      exercise: {
+        question: english ? exercise.questionEn : exercise.question,
+        context: english ? exercise.contextEn || exercise.context : exercise.context,
+        hint: exercise.hint,
+        text: exercise.type === 'cloze' ? exercise.text : undefined,
+        options: exercise.type === 'choice' ? exercise.options.map((o) => o.text) : undefined,
+        explanation: input.revealed ? exercise.explanation : undefined,
+        solution: input.revealed ? solutionFor(exercise, english) : undefined,
+      },
+      pages: exercisePages(book, exercise),
     },
-    pages: exercisePages(book, exercise),
-  })
+    { signal },
+  )
 }
 
 function solutionFor(exercise: Exercise, english: boolean) {
@@ -460,18 +474,28 @@ export async function gradeReasoned(
   answer: string,
   lang: Lang,
   truth?: boolean,
+  signal?: AbortSignal,
 ) {
   const english = lang === 'en'
-  const grade = await ask(gradeOutput, 'grade', readPath(book), gradePrompt, {
-    answerLanguage: lang,
-    question: english ? exercise.questionEn : exercise.question,
-    context: english ? exercise.contextEn : exercise.context,
-    ...(exercise.type === 'truefalse' ? { correctJudgement: exercise.answer, studentJudgement: truth } : {}),
-    criteria: exercise.criteria.map((text, i) => ({ id: 'C' + (i + 1), text })),
-    modelAnswer: english ? exercise.modelEn : exercise.model,
-    pages: exercisePages(book, exercise),
-    studentAnswer: answer,
-  })
+  const grade = await ask(
+    gradeOutput,
+    'grade',
+    readPath(book),
+    gradePrompt,
+    {
+      answerLanguage: lang,
+      question: english ? exercise.questionEn : exercise.question,
+      context: english ? exercise.contextEn : exercise.context,
+      ...(exercise.type === 'truefalse'
+        ? { correctJudgement: exercise.answer, studentJudgement: truth }
+        : {}),
+      criteria: exercise.criteria.map((text, i) => ({ id: 'C' + (i + 1), text })),
+      modelAnswer: english ? exercise.modelEn : exercise.model,
+      pages: exercisePages(book, exercise),
+      studentAnswer: answer,
+    },
+    { signal },
+  )
   return english ? grade : { ...grade, english: undefined }
 }
 
