@@ -38,6 +38,18 @@ The sample explanations and examples were written for the MVP. Page 27 and 32 ar
 - Complete past exams need a unique identifier such as the date and time slot. Matching text or a repeated identifier is counted once. Standalone exercises and recalled questions influence practice format separately. Counts describe uploaded exams only. Automatic topic and question matching may need corrections, especially with multi-column documents.
 - Set one paper or unseen exercise aside **during import**. Its contents stay out of scheduling, matching, exam frequencies and generated lessons. Click that material to begin a timed mock. Its deadline survives closing the app. Review your submitted answers manually against the instructor’s solutions. A new mock replaces the previous mock response set for that course.
 
+## Study path
+
+**Percorso** turns slides and notes into a course of one-hour modules. Its screens and content are in Italian, with technical terms in English. It needs a connected ChatGPT plan.
+
+1. **Authorise the course once.** Folio then sends its slides (text and page images) and your answers without asking each time. Papers that are set aside are never sent. Withdraw permission in **Impostazioni IA**.
+2. **Review the outline.** The model groups pages into modules and lists the ones it left out, with a reason. Rename, move or delete modules, then confirm. Confirming replaces the per-slide objectives and closes an open session. Past answers stay in history.
+3. **Generate one module at a time.** Each part is half an hour, with about 15 minutes of reading and 15 of exercises. For a full hour, read both parts first and then practise. Blocks marked **Oltre le slide** come from the model, not from your material.
+4. **Answer.** The app grades multiple choice, gaps, matching and ordering. The model checks written answers against criteria fixed in advance, and the app derives the verdict from them. Written answers can be given in English. Language feedback is separate and never changes the verdict.
+5. **Review.** The dates follow the rules below. The weakest exercise of the day counts for its objective, and mistakes you were sure about come back first.
+
+Models only return JSON, defined in [lib/path-schema.ts](lib/path-schema.ts). The lesson model leaves placeholders that say what to verify, and the exercise model fills them. Choose a model for lessons, exercises and grading in **Impostazioni IA**. Prompts are in [lib/prompts.ts](lib/prompts.ts). Generation runs inside the server process: after a restart, finished parts are kept and the others can be requested again.
+
 ## How scheduling works
 
 Each day before the exam is a potential session. Folio reserves a share of the estimated time needed for first attempts and brings prerequisites forward. When the schedule is too tight, Today shows the minutes missing and the objectives at risk. Try shorter activities or change the usual daily time.
@@ -56,7 +68,7 @@ Folio uses [OpenAI’s loopback sign-in flow](https://developers.openai.com/siwc
 
 ## Local data
 
-Keep this app private. Anyone with access can use the same course library and any connected plan. Changing the connected ChatGPT account does not partition study data. The SQLite database at `.data/folio.sqlite` stores PDFs, material text, sessions and answers. The server stores its OAuth registration and tokens separately in `.data/connections.json` with owner-only permissions. Files are local and unencrypted. Keep that folder private. For a course backup, stop the server before copying `folio.sqlite` and any accompanying SQLite journal files. Use the `FOLIO_DATA` environment variable to choose a different data directory.
+Keep this app private. Anyone with access can use the same course library and any connected plan. Changing the connected ChatGPT account does not partition study data. The SQLite database at `.data/folio.sqlite` stores PDFs, page images, material text, generated lessons, sessions and answers. The server stores its OAuth registration and tokens separately in `.data/connections.json` with owner-only permissions. Files are local and unencrypted. Keep that folder private. For a course backup, stop the server before copying `folio.sqlite` and any accompanying SQLite journal files. Use the `FOLIO_DATA` environment variable to choose a different data directory.
 
 ## Checks
 
@@ -67,6 +79,6 @@ npm run build
 npm run test:e2e
 ```
 
-Browser tests launch a separate local production server on port 3178 with temporary SQLite storage. They use system Chromium at `/usr/bin/chromium` if present. Otherwise install the Playwright browser with `npx playwright install chromium`. PDF tests generate their own slide deck. Authentication tests use synthetic tokens and simulated network responses. Use the in-app connection test to verify an authorized live workspace.
+Browser tests launch two local production servers on ports 3178 and 3179 with temporary SQLite storage. The second one uses a stand-in for ChatGPT ([tests/fake-openai.mjs](tests/fake-openai.mjs)), so tests never use a real plan. They use system Chromium at `/usr/bin/chromium` if present. Otherwise install the Playwright browser with `npx playwright install chromium`. PDF tests generate their own slide deck. Authentication tests use synthetic tokens and simulated network responses. Use the in-app connection test to verify an authorized live workspace.
 
 The [illustration prompt](ARTWORK.md) describes the artwork in `public/hills.png`.

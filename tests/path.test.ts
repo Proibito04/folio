@@ -96,7 +96,7 @@ before(async () => {
 })
 beforeEach(() => {
   seen.length = 0
-  Object.assign(rules, { rejectImages: false, breakFirst: '', dropExercise: '' })
+  Object.assign(rules, { rejectImages: false, breakFirst: '', dropExercise: '', failExercisesFor: '' })
   reset()
 })
 after(() => {
@@ -149,10 +149,11 @@ test('a module gets lessons and exercises from the models chosen for each role',
   const [module] = generate.readPath('b').modules
   const labels: string[] = []
   await generate.makeModule('b', module.id, (label) => labels.push(label))
-  assert.equal(labels.length, 4)
+  assert.match(labels[0], /lezioni/)
+  assert.match(labels.at(-1)!, /esercizi/)
   assert.deepEqual(
     seen.map((s: { kind: string; model: string }) => s.kind + ':' + s.model),
-    ['skeleton:big', 'lesson:big', 'exercises:small', 'lesson:big', 'exercises:small'],
+    ['skeleton:big', 'lesson:big', 'lesson:big', 'exercises:small', 'exercises:small'],
   )
   const contents = generate.readContents('b')
   const { lesson, exercises } = contents[module.parts[0].id]
@@ -182,6 +183,7 @@ test('page images are used when accepted and dropped when the plan rejects them'
   const [module] = generate.readPath('b').modules
   rules.rejectImages = true
   await generate.makeModule('b', module.id, () => {})
+  // Only the second part has an image. It is refused once, then only text is sent.
   assert.deepEqual(
     seen.filter((s: { kind: string }) => s.kind === 'lesson').map((s: { images: number }) => s.images),
     [0, 1, 0],
@@ -200,12 +202,28 @@ test('invalid JSON is repaired once and missing exercises are asked for again', 
   rules.dropExercise = 'order'
   const [module] = generate.readPath('b').modules
   await generate.makeModule('b', module.id, () => {})
-  const second = seen.filter((s: { kind: string }) => s.kind === 'exercises')[1]
+  const second = seen.filter((s: { kind: string }) => s.kind === 'exercises').at(-1)
   assert.deepEqual(
     second.input.slots.map((s: { type: string }) => s.type),
     ['order'],
   )
   assert.equal(generate.readContents('b')[module.parts[0].id].exercises.length, 4)
+})
+
+test('a part that fails leaves the other one ready and its lesson is not written twice', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  rules.failExercisesFor = 'Defense in depth'
+  await assert.rejects(generate.makeModule('b', module.id, () => {}))
+  assert.deepEqual(Object.keys(generate.readContents('b')), [module.parts[0].id])
+  rules.failExercisesFor = ''
+  seen.length = 0
+  await generate.makeModule('b', module.id, () => {})
+  assert.deepEqual(
+    seen.map((s: { kind: string }) => s.kind),
+    ['exercises'],
+  )
+  assert.equal(Object.keys(generate.readContents('b')).length, 2)
 })
 
 test('new material extends the path without touching finished modules', async () => {

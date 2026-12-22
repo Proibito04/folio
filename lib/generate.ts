@@ -358,29 +358,55 @@ const drafts = new Map<string, Pick<PartContent, 'lesson' | 'images'>>()
 export async function makeModule(book: string, id: string, progress: (label: string) => void) {
   const module = readPath(book).modules.find((m) => m.id === id)
   if (!module) throw Error('Modulo non trovato. Ricarica la pagina.')
-  for (const [index, part] of module.parts.entries()) {
-    if (readContents(book)[part.id]) continue
-    const name = module.parts.length > 1 ? ' della parte ' + (index + 1) : ''
-    progress('Scrivo la lezione' + name)
-    // Keep a finished lesson if its exercises fail, so a retry does not pay for it twice.
-    const written = drafts.get(part.id) ?? (await makeLesson(book, module, part))
-    drafts.set(part.id, written)
-    const { lesson, images } = written
-    progress('Preparo gli esercizi' + name)
-    const exercises = await makeExercises(book, part, lesson)
-    // The student may have removed this module in the meantime.
-    if (!readPath(book).modules.some((m) => m.parts.some((p) => p.id === part.id))) return
-    const filled = new Set(exercises.map((e) => e.id))
-    const content: PartContent = {
-      lesson: { ...lesson, blocks: lesson.blocks.filter((b) => b.type !== 'check' || filled.has(b.slot.id)) },
-      exercises,
-      images,
-    }
-    database()
-      .prepare('INSERT OR REPLACE INTO contents VALUES(?,?,?)')
-      .run(part.id, book, JSON.stringify(content))
-    drafts.delete(part.id)
+  const contents = readContents(book)
+  const missing = module.parts.filter((p) => !contents[p.id])
+  const phase = new Map(missing.map((p) => [p.id, 'lesson' as 'lesson' | 'exercises' | 'done']))
+  const report = () => {
+    const now = [...phase.values()]
+    const done = now.filter((p) => p === 'done').length
+    progress(
+      (now.includes('lesson') ? 'Scrivo le lezioni' : 'Preparo gli esercizi') +
+        (now.length > 1 && done ? ' · ' + done + ' parte pronta su ' + now.length : ''),
+    )
   }
+  report()
+  // Parts do not depend on each other. One that fails leaves the other intact.
+  const results = await Promise.allSettled(
+    missing.map((part) =>
+      makePart(book, module, part, (state) => {
+        phase.set(part.id, state)
+        report()
+      }),
+    ),
+  )
+  for (const result of results) if (result.status === 'rejected') throw result.reason
+}
+
+async function makePart(
+  book: string,
+  module: PathModule,
+  part: PathPart,
+  reached: (state: 'exercises' | 'done') => void,
+) {
+  // Keep a finished lesson if its exercises fail, so a retry does not pay for it twice.
+  const written = drafts.get(part.id) ?? (await makeLesson(book, module, part))
+  drafts.set(part.id, written)
+  const { lesson, images } = written
+  reached('exercises')
+  const exercises = await makeExercises(book, part, lesson)
+  drafts.delete(part.id)
+  // The student may have removed this module in the meantime.
+  if (!readPath(book).modules.some((m) => m.parts.some((p) => p.id === part.id))) return
+  const filled = new Set(exercises.map((e) => e.id))
+  const content: PartContent = {
+    lesson: { ...lesson, blocks: lesson.blocks.filter((b) => b.type !== 'check' || filled.has(b.slot.id)) },
+    exercises,
+    images,
+  }
+  database()
+    .prepare('INSERT OR REPLACE INTO contents VALUES(?,?,?)')
+    .run(part.id, book, JSON.stringify(content))
+  reached('done')
 }
 
 export async function gradeReasoned(

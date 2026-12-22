@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const seen = []
-export const rules = { rejectImages: false, breakFirst: '', dropExercise: '' }
+export const rules = { rejectImages: false, breakFirst: '', dropExercise: '', failExercisesFor: '' }
 
 const slot = (objective, type, difficulty, focus) => ({
   objective,
@@ -192,6 +192,12 @@ export function reply(body) {
   seen.push({ kind, model: body.model, images, input, repair })
   if (images && rules.rejectImages)
     return Response.json({ error: { code: 'subscription_sharing_unsupported_capability' } }, { status: 400 })
+  if (
+    kind === 'exercises' &&
+    rules.failExercisesFor &&
+    input.slots.some((s) => s.objective === rules.failExercisesFor)
+  )
+    return new Response('', { status: 500 })
   const output = rules.breakFirst === kind && !repair ? '{"blocks":[' : JSON.stringify(outputs[kind](input))
   const event = (value) => 'data: ' + JSON.stringify(value) + '\n\n'
   return new Response(
