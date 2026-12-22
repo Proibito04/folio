@@ -45,6 +45,8 @@ export function Today(actions: Actions) {
   const confirmed = stats.filter((s) => s.confirmed).length
   const hasScope = course.sources.some((s) => s.kind === 'syllabus')
   const noPlan = !activities.length
+  // Materials without objectives, as after starting a course over.
+  const unplanned = !course.objectives.length && course.sources.length > 0
   const nextReview = stats
     .map((s) => s.due)
     .filter((d) => d > today)
@@ -106,16 +108,26 @@ export function Today(actions: Actions) {
             <button
               className="primary start"
               onClick={() =>
-                session ? go('Study') : caughtUp ? go('Course') : noPlan ? add() : start(activities, minutes)
+                session
+                  ? go('Study')
+                  : caughtUp
+                    ? go('Course')
+                    : unplanned
+                      ? go('Percorso')
+                      : noPlan
+                        ? add()
+                        : start(activities, minutes)
               }
             >
               {session
                 ? 'Resume session'
                 : caughtUp
                   ? 'Choose a topic'
-                  : noPlan
-                    ? 'Add material'
-                    : 'Start session'}
+                  : unplanned
+                    ? 'Open Percorso'
+                    : noPlan
+                      ? 'Add material'
+                      : 'Start session'}
               <ArrowRight size={19} />
             </button>
           </div>
@@ -182,8 +194,12 @@ export function Today(actions: Actions) {
           {noPlan && !caughtUp && (
             <div className="empty">
               <FilePlus2 size={29} />
-              <h3>Add material to build your plan</h3>
-              <p>Paste a paragraph or upload your slides to get started.</p>
+              <h3>{unplanned ? 'Build your study path' : 'Add material to build your plan'}</h3>
+              <p>
+                {unplanned
+                  ? 'Your materials are ready. Open Percorso to turn them into modules.'
+                  : 'Paste a paragraph or upload your slides to get started.'}
+              </p>
               <button className="secondary" onClick={() => go('Course')}>
                 Review course
               </button>

@@ -124,3 +124,56 @@ test('withdrawing permission stops generation but not studying', async ({ page }
   await page.getByRole('button', { name: 'Autorizza di nuovo' }).click()
   await expect(page.getByRole('button', { name: 'Genera il modulo' })).toBeEnabled()
 })
+
+test('a course can start over from its materials, and a late correction does not undo it', async ({
+  page,
+}) => {
+  const name = await open(page)
+  await page.getByRole('button', { name: 'Autorizza' }).click()
+  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
+  await page.getByRole('button', { name: 'Conferma il percorso' }).click()
+  await page.getByRole('button', { name: 'Genera il modulo' }).click()
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  await page.getByLabel('La tua risposta').fill('Accesso in sola lettura')
+  // Hold the correction until the course has been restarted.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/path', async (route) => {
+    if (route.request().postDataJSON()?.action === 'grade') await held
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Correggi' }).click()
+
+  page.on('dialog', (dialog) => dialog.accept())
+  const settings = async () => {
+    await page.locator('header').getByRole('button', { name, expanded: false }).click()
+    await page.getByRole('button', { name: 'Course settings' }).click()
+  }
+  await settings()
+  await page.getByRole('button', { name: 'Start course over' }).click()
+  await expect(page.getByRole('button', { name: 'Proponi i moduli' })).toBeVisible()
+  const graded = page.waitForResponse((r) => r.request().postDataJSON()?.action === 'grade')
+  release()
+  await graded
+  await page.waitForTimeout(500)
+  const { course: restarted, place } = await course(page)
+  expect([restarted.objectives, restarted.attempts, place]).toEqual([[], [], undefined])
+  expect(restarted.sources.map((s) => s.name)).toEqual(['slides.pdf'])
+
+  // The same materials make a new path.
+  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
+  await expect(page.getByText('Controlla la proposta')).toBeVisible()
+
+  const [{ id }] = restarted.sources
+  await settings()
+  await page.getByRole('button', { name: 'Delete course' }).click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(page.getByText(name)).toHaveCount(0)
+  expect((await page.request.get('/api/file?id=' + id)).status()).toBe(404)
+  await page.reload()
+  await page.locator('header').getByRole('button', { expanded: false }).click()
+  await expect(page.getByRole('button', { name: 'New course' })).toBeVisible()
+  await expect(page.getByText(name)).toHaveCount(0)
+})

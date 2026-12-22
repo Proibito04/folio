@@ -27,6 +27,7 @@ For a production build on the same computer, stop the development server and run
 2. Select **Start session**. The 15-minute sample opens with a review question about reading one report. Try “Read-only access to that report until the end of the day.” The next two activities cover independent safeguards and limiting access to the intended service.
 3. **Save and exit** returns to Today. **Resume session** restores your step and draft. Use **Study history** to inspect answers and feedback. A sample attempt is labeled in the history and excluded from personal study time and the delayed variation statistic.
 4. Select **Create your own** or use the course selector to start with a clean history. Set the date, usual daily minutes and exam format. You can switch courses at any time.
+5. In **Course settings**, **Start course over** keeps the settings and materials and clears objectives, lessons, sessions and answers. **Delete course** also removes its PDFs. Neither can be undone.
 
 The sample explanations and examples were written for the MVP. Page 27 and 32 are illustrative references from the supplied plan. The original course slides and exercise PDF were unavailable.
 

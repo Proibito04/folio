@@ -32,6 +32,9 @@ export default function Home() {
   const persisted = useRef<Workspace>(undefined)
   const pending = useRef<Workspace>(undefined)
   const saving = useRef(false)
+  // Goes up when a course restarts, so late answers cannot bring the old one back.
+  const restarts = useRef(0)
+  const [round, setRound] = useState(0)
   const [error, setError] = useState('')
   const [today, setToday] = useState(localDay)
   const [accounts, setAccounts] = useState<Accounts>({ active: -1, accounts: [] })
@@ -127,13 +130,37 @@ export default function Home() {
     setWorkspace(value)
     void flush()
   }
+  // Bound to the course on screen: a correction can arrive after switching.
+  const id = workspace?.current
   const update = useCallback(
     (patch: Partial<Notebook>) => {
       const w = latest.current!
-      commit({ ...w, books: w.books.map((b) => (b.id === w.current ? { ...b, ...patch } : b)) })
+      if (round !== restarts.current || !w.books.some((b) => b.id === id)) return
+      commit({ ...w, books: w.books.map((b) => (b.id === id ? { ...b, ...patch } : b)) })
     },
-    [flush],
+    [flush, id, round],
   )
+  async function manage(action: 'reset' | 'delete') {
+    // The server changes the saved course, so save first and then hold new saves.
+    while (saving.current) await new Promise((resolve) => setTimeout(resolve, 50))
+    if (pending.current) await flush()
+    if (pending.current) throw Error('Could not save your latest changes. Reload and try again.')
+    saving.current = true
+    try {
+      const data = await request('course', { action, book: id, rev: revision.current })
+      revision.current = data.rev
+      pending.current = undefined
+      latest.current = persisted.current = data.workspace
+      setRound(++restarts.current)
+      setWorkspace(data.workspace)
+    } finally {
+      saving.current = false
+      void flush()
+    }
+    setShowMock(false)
+    setDialog(undefined)
+    go(action === 'reset' ? 'Percorso' : 'Today')
+  }
   const book = workspace?.books.find((b) => b.id === workspace.current)
   useEffect(() => {
     if (book?.mock && !book.mock.finished) setShowMock(true)
@@ -268,7 +295,7 @@ export default function Home() {
           </div>
         </div>
       </header>
-      <main className="site" key={book.id}>
+      <main className="site" key={book.id + round}>
         {error && (
           <div role="alert" className="spread">
             {error}
@@ -323,6 +350,8 @@ export default function Home() {
           actions={actions}
           create={dialog === 'create'}
           close={close}
+          manage={manage}
+          only={workspace.books.length === 1}
           save={(course) => {
             if (dialog === 'create') {
               const id = crypto.randomUUID()

@@ -10,11 +10,13 @@ import {
   History as HistoryIcon,
   Pencil,
   Plus,
+  RotateCcw,
   Settings2,
   Timer,
+  Trash2,
   Upload,
 } from 'lucide-react'
-import type { Actions } from '../lib/client'
+import { message, type Actions } from '../lib/client'
 import type { Course, Objective, Source, Ref } from '../lib/types'
 import { formatDate, shift, clock } from '../lib/dates'
 import { reconcile } from '../lib/materials'
@@ -27,12 +29,31 @@ export function CourseForm({
   create,
   close,
   save,
+  manage,
+  only,
 }: {
   actions: Actions
   create: boolean
   close: () => void
   save: (c: Course) => void
+  manage: (action: 'reset' | 'delete') => Promise<void>
+  /** There is no other course to go to after deleting this one. */
+  only: boolean
 }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function run(action: 'reset' | 'delete', question: string) {
+    if (!confirm(question)) return
+    setBusy(true)
+    setError('')
+    try {
+      await manage(action)
+    } catch (e) {
+      setError(message(e))
+      setBusy(false)
+    }
+  }
+
   const current: Course = create
     ? {
         name: '',
@@ -96,11 +117,57 @@ export function CourseForm({
             <option key={v}>{v}</option>
           ))}
         </datalist>
-        <button className="primary">
+        <button className="primary" disabled={busy}>
           {create ? 'Create course' : 'Save changes'}
           <ArrowRight size={17} />
         </button>
       </form>
+      {!create && (
+        <div className="stack">
+          <hr />
+          <div className="spread wrap">
+            <small>Keeps settings and materials, clears the rest.</small>
+            <button
+              className="link dangerText"
+              disabled={busy}
+              onClick={() =>
+                void run(
+                  'reset',
+                  'Start “' +
+                    current.name +
+                    '” over? Its objectives, lessons, exercises, sessions and all your answers will be deleted. Your materials stay. This cannot be undone.',
+                )
+              }
+            >
+              <RotateCcw size={16} />
+              Start course over
+            </button>
+          </div>
+          <div className="spread wrap">
+            <small>
+              {only
+                ? 'This is your only course. Create another one before deleting it.'
+                : 'Removes everything, including the uploaded PDFs.'}
+            </small>
+            <button
+              className="link dangerText"
+              disabled={busy || only}
+              onClick={() =>
+                void run(
+                  'delete',
+                  'Delete “' +
+                    current.name +
+                    '”? Its materials, PDFs, lessons and all your answers will be deleted. This cannot be undone.',
+                )
+              }
+            >
+              <Trash2 size={16} />
+              Delete course
+            </button>
+          </div>
+          {error && <p role="alert">{error}</p>}
+        </div>
+      )}
     </Modal>
   )
 }
@@ -446,7 +513,17 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
             {course.objectives.filter(inScope).length} in scope · Based on{' '}
             {syllabus ? 'the syllabus' : 'course material'}
           </p>
-          {!chapters.length && (
+          {!chapters.length && course.sources.length > 0 && (
+            <div className="empty">
+              <BookOpen size={29} />
+              <h3>No objectives yet</h3>
+              <p>Your materials are ready. Build a study path from them.</p>
+              <button className="primary" onClick={() => actions.go('Percorso')}>
+                Open Percorso
+              </button>
+            </div>
+          )}
+          {!chapters.length && !course.sources.length && (
             <div className="empty">
               <BookOpen size={29} />
               <h3>Start with your notes</h3>
