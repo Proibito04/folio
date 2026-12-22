@@ -178,13 +178,13 @@
 .example {
   background: #f6f3fb;
 }
-.example strong:first-child {
+.example > div strong {
   color: #56408a;
 }
 .pitfall {
   background: #fff4e2;
 }
-.pitfall strong:first-child {
+.pitfall > div strong {
   color: #844917;
 }
 .summary {
@@ -227,6 +227,8 @@
   vertical-align: top;
   padding: 11px 15px;
   font-size: 15px;
+  /* The page allows breaks anywhere, which would split words in narrow columns. */
+  overflow-wrap: break-word;
 }
 .table td p {
   font-size: 15px;
