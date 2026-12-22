@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Pause } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, X } from 'lucide-react'
 import { request, type Actions } from '../lib/client'
 import { clock, shift } from '../lib/dates'
 import { partMinutes, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
 import { statusFor } from '../lib/planner'
 import type { Attempt, Notebook, Place, Ref } from '../lib/types'
-import { References } from './Common'
+import { leaveLesson, References } from './Common'
 import { ExerciseCard, verdicts, type Answered } from './Exercise'
 import { LessonView } from './Lesson'
 import { useLessonClock } from './useLessonClock'
@@ -75,7 +75,7 @@ export function Player({
   const attemptFor = (id: string) =>
     book.course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === id)
   function record(e: Exercise, value: Answered) {
-    // Grading can end after the student has left this step or lesson, but not after an interruption.
+    // Grading can end after the student has left this step or lesson, but not after saving or interrupting it.
     if (activity.signal.aborted) return
     update(({ course, place: current }) => {
       const attempt: Attempt = {
@@ -146,10 +146,13 @@ export function Player({
       refs={refs}
     />
   )
-  function interrupt(exit: boolean) {
+  function saveAndExit() {
     patch({ paused: true, stepStarted })
     activity.abort()
-    if (exit) actions.go('Today')
+    actions.go('Today')
+  }
+  function interrupt() {
+    if (leaveLesson(actions, timer.read())) activity.abort()
   }
   function moveTo(step: number) {
     patch({ step, stepStarted: timer.read(), draft: undefined, inputs: undefined, consulted: undefined })
@@ -172,7 +175,7 @@ export function Player({
   return (
     <div className={styles.player} lang="it">
       <div className="spread wrap">
-        <button className="link" onClick={() => interrupt(true)}>
+        <button className="link" autoFocus={place.paused === false} onClick={saveAndExit}>
           <ArrowLeft size={17} />
           Salva ed esci
         </button>
@@ -181,8 +184,8 @@ export function Player({
           {clock(timer.seconds)}
           {minutes > 0 && ' di circa ' + minutes + ' min'}
         </span>
-        <button className="secondary" autoFocus={place.paused === false} onClick={() => interrupt(false)}>
-          <Pause size={17} />
+        <button className="secondary" onClick={interrupt}>
+          <X size={17} />
           {place.kind === 'review' ? 'Interrompi ripasso' : 'Interrompi lezione'}
         </button>
       </div>

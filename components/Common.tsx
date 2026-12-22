@@ -72,6 +72,18 @@ export function References({ actions, refs }: { actions: Actions; refs: Ref[] })
   )
 }
 
+/** Drop the open lesson and go back to the path. Corrected answers and studied time stay. */
+export function leaveLesson({ book, update, go }: Actions, seconds: number) {
+  const { id, draft, inputs = {} } = book.place!
+  const written = [draft, ...Object.values(inputs).map((i) => i.draft)].some((text) => text?.trim())
+  if (written && !confirm('La risposta che stai scrivendo andrà persa. Vuoi interrompere?')) return false
+  update(({ place, studied = 0 }) =>
+    place?.id === id ? { place: undefined, studied: studied + seconds } : undefined,
+  )
+  go('Percorso')
+  return true
+}
+
 export function Paused({ actions }: { actions: Actions }) {
   const { book, saveStatus, resume, go } = actions
   const { place, session } = book
@@ -83,7 +95,7 @@ export function Paused({ actions }: { actions: Actions }) {
   return (
     <section className="panel studyBox center stack" lang={place ? 'it' : 'en'}>
       <h2 ref={heading} tabIndex={-1}>
-        {place ? (review ? 'Ripasso interrotto' : 'Lezione interrotta') : 'Session paused'}
+        {place ? (review ? 'Ripasso in pausa' : 'Lezione in pausa') : 'Session paused'}
       </h2>
       <p>
         {place
@@ -108,10 +120,16 @@ export function Paused({ actions }: { actions: Actions }) {
         {place ? (review ? 'Riprendi ripasso' : 'Riprendi lezione') : 'Resume'}
       </button>
       {place && (
-        <button className="link" onClick={() => go('Today')}>
-          <ArrowLeft size={17} />
-          Torna a Oggi
-        </button>
+        <>
+          <button className="secondary" onClick={() => leaveLesson(actions, seconds)}>
+            <X size={17} />
+            {review ? 'Interrompi ripasso' : 'Interrompi lezione'}
+          </button>
+          <button className="link" onClick={() => go('Today')}>
+            <ArrowLeft size={17} />
+            Torna a Oggi
+          </button>
+        </>
       )}
     </section>
   )

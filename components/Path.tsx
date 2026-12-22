@@ -168,8 +168,8 @@ export function PathToday(actions: Actions) {
             {place
               ? place.paused
                 ? place.kind === 'review'
-                  ? 'Ripasso interrotto.'
-                  : 'Lezione interrotta.'
+                  ? 'Ripasso in pausa.'
+                  : 'Lezione in pausa.'
                 : 'Hai una sessione in corso.'
               : review.length
                 ? due.length + (due.length === 1 ? ' argomento' : ' argomenti') + ' da ripassare oggi'

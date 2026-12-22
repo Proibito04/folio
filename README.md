@@ -47,7 +47,7 @@ The sample explanations and examples were written for the MVP. Page 27 and 32 ar
 2. **Review the outline.** The model groups pages into modules and lists the ones it left out, with a reason. Rename, move or delete modules, then confirm. Confirming replaces the per-slide topics and closes an open session. Past answers stay in history.
 3. **Generate one module at a time.** Each part is half an hour, with about 15 minutes of reading and 15 of exercises. For a full hour, read both parts first and then practise. Blocks marked **Oltre le slide** come from the model, not from your material.
 4. **Answer.** The app grades multiple choice, gaps, matching and ordering. The model checks written answers against criteria fixed in advance, and the app derives the verdict from them. Written answers can be given in English. Language feedback is separate and never changes the verdict.
-5. **Interrupt when you need to.** **Interrompi lezione** (or **Interrompi ripasso**) stops the clock and cancels an answer being corrected or a question being sent. **Salva ed esci** does the same and returns to Today. Your step, draft, selected options, hints and studied time are saved. **Riprendi lezione** or **Continua** on Today picks up from there.
+5. **Leave when you need to.** **Salva ed esci** pauses the lesson and returns to Today. Your step, draft, selected options, hints and studied time are saved, and **Continua** on Today or **Riprendi lezione** on Percorso picks up from there. **Interrompi lezione** (or **Interrompi ripasso**) ends it and goes back to the path. Corrected answers and studied time stay, but your step and anything not yet corrected are dropped, and the lesson starts from the beginning next time. Folio asks first if you would lose a written answer. Both cancel an answer being corrected or a question being sent.
 6. **Ask about an answer.** Tap **Più semplice** or **Fammi un esempio**, or type a question under the feedback. The teaching model gets the exercise, your answer, the relevant course excerpts and up to four previous exchanges. Before you reveal the solution, Folio asks for a hint. Follow-ups stay on the current answer screen and do not change your grade.
 7. **Revisit English mistakes.** When a correction is available, **Errori di inglese** on Today and Percorso lists the original phrase, the correction and the reason. Expand an entry to compare the full answer with the rewritten version. Corrections stay with the course’s answer history, including earlier tries.
 8. **Review.** A completed lesson turns green. Amber takes priority when a review is due or a mistake is still open. The row shows when to review it. The weakest exercise of the day counts for its topic, and mistakes you were sure about come back first.
@@ -69,11 +69,11 @@ A guided lesson or review is saved as `place`, a standalone session as `session`
 | State | Saved as | Leaves it |
 | --- | --- | --- |
 | Not started | no `place` or `session` | Start creates one with a new `id` |
-| Active | `paused` missing or `false` | Interrupting sets `paused: true`, finishing removes it |
-| Interrupted | `paused: true` | Resuming sets `paused: false` |
-| Finished | removed, its time added to `studied` | |
+| Active | `paused` missing or `false` | Pausing sets `paused: true`, finishing or interrupting removes it |
+| Paused | `paused: true` | Resuming sets `paused: false`, interrupting removes it |
+| Finished or interrupted | removed, its time added to `studied` | |
 
-Interrupting saves the exact elapsed time (`place.seconds` or `session.elapsed`) in the same write as `paused`. The lesson clock runs only in the active state. Nothing adds time while `paused` is true, and an interruption from another device also stops the clock at the time saved there. `stepStarted` is on that same clock, so the time of one answer also excludes interruptions. Resuming stays disabled until the interruption is saved. If saving fails, **Retry** sends it again. The server rejects negative times and malformed flags, and a save from an older revision cannot undo an interruption.
+**Salva ed esci** pauses a guided lesson, **Pause** or **Save and exit** a standalone session. Only guided lessons can be interrupted. Pausing saves the exact elapsed time (`place.seconds` or `session.elapsed`) in the same write as `paused`. The lesson clock runs only in the active state. Nothing adds time while `paused` is true, and a pause from another device also stops the clock at the time saved there. `stepStarted` is on that same clock, so the time of one answer also excludes pauses. Resuming stays disabled until the pause is saved. If saving fails, **Retry** sends it again. The server rejects negative times and malformed flags, and a save from an older revision cannot undo a pause.
 
 ## Optional ChatGPT access
 
