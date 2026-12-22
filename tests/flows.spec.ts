@@ -95,6 +95,7 @@ test('pasted material becomes a complete session and the answer survives a reloa
   await saved(page, name, (b) => !b.session && b.course.attempts.length === 1)
 
   await page.reload()
+  await today(page)
   await page.getByRole('button', { name: 'Study history' }).click()
   const history = page.getByRole('dialog', { name: 'Study history' })
   await expect(history.getByText(/0 objectives still uncovered/)).toBeVisible()
@@ -116,7 +117,6 @@ test('an unfinished question resumes with the draft and hint, then offers a new 
   await page.getByLabel('Your answer').fill('mineral')
   await saved(page, name, (b) => b.session?.answer === 'mineral' && b.session.hint)
   await page.reload()
-  await page.getByRole('button', { name: 'Resume session' }).click()
   await expect(page.getByLabel('Your answer')).toHaveValue('mineral')
   await expect(page.getByRole('button', { name: 'Show hint' })).toBeDisabled()
   await page.getByRole('button', { name: 'Check answer' }).click()
@@ -358,6 +358,66 @@ test('a reserved exam has a running timer, no hints and a saved answer for manua
   )
 })
 
+test('the browser goes back and forward between screens and closes dialogs first', async ({ page }) => {
+  const name = await createCourse(page)
+  const current = page.getByRole('navigation').locator('[aria-current=page]')
+  await expect(page).toHaveURL(/#course$/)
+  await page.getByRole('navigation').getByRole('button', { name: 'Study' }).click()
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  await page.goBack()
+  await expect(current).toHaveText('Course')
+  await page.goBack()
+  await expect(current).toHaveText('Today')
+  await page.goForward()
+  await expect(current).toHaveText('Course')
+
+  // Back closes the dialog and stays, without losing the way forward.
+  await page.getByRole('button', { name: 'Add source' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(page).toHaveURL(/#course$/)
+  await expect(current).toHaveText('Course')
+  await page.goForward()
+  await expect(current).toHaveText('Study')
+
+  // The place in the history survives a reload.
+  await page.reload()
+  await expect(current).toHaveText('Study')
+  await page.goBack()
+  await expect(current).toHaveText('Course')
+  await page.goBack()
+  await expect(current).toHaveText('Today')
+
+  await page.evaluate(() => (location.hash = 'percorso'))
+  await expect(current).toHaveText('Percorso')
+  await page.goBack()
+  await expect(current).toHaveText('Today')
+})
+
+test('back does not leave a running exam, and returns to the course from its review', async ({ page }) => {
+  const name = await createCourse(page)
+  await paste(page, 'Final paper', 'Question 1: Why do roots have hairs?', 'exam', { heldOut: true })
+  await page
+    .locator('aside')
+    .getByRole('button', { name: /^Final paper/ })
+    .click()
+  await page.getByRole('button', { name: 'Begin timed exam' }).click()
+  await page.getByLabel('Your answer').fill('More area')
+  await page.goBack()
+  await expect(page).toHaveURL(/#exam$/)
+  await expect(page.getByLabel('Your answer')).toHaveValue('More area')
+  await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
+  await expect(page).toHaveURL(/#exam$/)
+  await page.getByRole('button', { name: 'Finish exam' }).first().click()
+  await page.getByRole('button', { name: 'Submit answers' }).click()
+  await expect(page.getByText(/saved for manual review/)).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  await page.goForward()
+  await expect(page.getByText('More area', { exact: true })).toBeVisible()
+})
+
 test('the next activity restores its own example after a review and reload', async ({ page }) => {
   await page.goto('/')
   const header = page.locator('header')
@@ -375,7 +435,6 @@ test('the next activity restores its own example after a review and reload', asy
     (b) => b.session?.index === 1 && !b.session?.attemptId && !b.session?.lesson,
   )
   await page.reload()
-  await page.getByRole('button', { name: 'Resume session' }).click()
   await expect(page.getByText(/A badge opens the office door/)).toBeVisible()
   await page.getByRole('button', { name: 'Try a question' }).click()
   await page.getByLabel('Your answer').fill('A second independent control would still protect the system.')

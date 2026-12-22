@@ -24,6 +24,14 @@ import { PathPage, PathToday } from '../components/Path'
 import { MockExam } from '../components/Mock'
 
 const nav = { Today: Sun, Course: BookOpen, Percorso: Route, Study: GraduationCap }
+// Each screen has its own address, such as /#course, so the browser can go back to it.
+const screens: Screen[] = ['Today', 'Course', 'Percorso', 'Study', 'Exam']
+const address = (screen: Screen) => (screen === 'Today' ? '/' : '/#' + screen.toLowerCase())
+const addressed = () => screens.find((s) => '#' + s.toLowerCase() === location.hash) ?? 'Today'
+const examRunning = (w?: Workspace) => {
+  const mock = w?.books.find((b) => b.id === w.current)?.mock
+  return !!mock && !mock.finished
+}
 type Dialog = 'settings' | 'create' | 'edit' | 'history' | 'add'
 export default function Home() {
   const [workspace, setWorkspace] = useState<Workspace>()
@@ -43,7 +51,8 @@ export default function Home() {
   const [dialog, setDialog] = useState<Dialog>()
   const [menu, setMenu] = useState(false)
   const [ref, setRef] = useState<Ref>()
-  const [showMock, setShowMock] = useState(false)
+  // Where this screen is in the browser history.
+  const position = useRef(0)
   const picker = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let cancelled = false
@@ -66,8 +75,29 @@ export default function Home() {
           : 'Could not complete authorization. Reconnect or continue locally.',
       )
       setDialog('settings')
-      window.history.replaceState(null, '', '/')
+      history.replaceState(history.state, '', '/')
     }
+    position.current = history.state?.position ?? 0
+    history.replaceState({ ...history.state, position: position.current }, '')
+    setScreen(addressed())
+    function travel() {
+      const target: number | undefined = history.state?.position
+      if (target === position.current) return
+      // Back closes an open dialog first, and does not leave a running exam.
+      const dialog = [...document.querySelectorAll('dialog[open]')].at(-1)
+      dialog?.dispatchEvent(new Event('cancel', { cancelable: true }))
+      if (target !== undefined && (dialog || examRunning(latest.current))) {
+        history.go(position.current - target)
+        return
+      }
+      if (target === undefined) {
+        // An address typed by hand is a new entry after this one.
+        history.replaceState({ position: ++position.current }, '')
+      } else position.current = target
+      setScreen(addressed())
+      setMenu(false)
+    }
+    window.addEventListener('popstate', travel)
     const timer = setInterval(() => setToday(localDay()), 15000)
     function outside(e: Event) {
       if (!picker.current?.contains(e.target as Node)) setMenu(false)
@@ -80,6 +110,7 @@ export default function Home() {
     return () => {
       cancelled = true
       clearInterval(timer)
+      window.removeEventListener('popstate', travel)
       document.removeEventListener('pointerdown', outside)
       document.removeEventListener('keydown', escape)
     }
@@ -157,18 +188,23 @@ export default function Home() {
       saving.current = false
       void flush()
     }
-    setShowMock(false)
     setDialog(undefined)
     go(action === 'reset' ? 'Percorso' : 'Today')
   }
   const book = workspace?.books.find((b) => b.id === workspace.current)
   useEffect(() => {
-    if (book?.mock && !book.mock.finished) setShowMock(true)
-  }, [book?.mock?.start, book?.mock?.finished])
+    if (!book?.mock || book.mock.finished || screen === 'Exam') return
+    history.replaceState({ position: position.current }, '', address('Exam'))
+    setScreen('Exam')
+  }, [book?.mock, screen])
   if (!workspace || !book) return <div className="loading">{error || 'Opening Folio…'}</div>
   function go(next: Screen) {
-    setScreen(next)
     setMenu(false)
+    if (next !== 'Exam' && examRunning(latest.current)) return
+    if (next !== addressed()) {
+      history.pushState({ position: ++position.current }, '', address(next))
+      setScreen(next)
+    }
     window.scrollTo({ top: 0 })
   }
   function start(activities: Activity[], minutes: number) {
@@ -209,7 +245,9 @@ export default function Home() {
     settings: () => setDialog('settings'),
     ai: !!active?.sharing,
   }
-  const mock = book.mock && (!book.mock.finished || showMock)
+  const mock = book.mock && (!book.mock.finished || screen === 'Exam')
+  // The history can hold a screen that this course does not have.
+  const shown = screen === 'Exam' ? 'Course' : screen === 'Study' && book.course.guided ? 'Percorso' : screen
   return (
     <>
       <header>
@@ -232,7 +270,6 @@ export default function Home() {
                       className="spread"
                       onClick={() => {
                         commit({ ...workspace, current: b.id })
-                        setShowMock(false)
                         go('Today')
                       }}
                     >
@@ -269,14 +306,14 @@ export default function Home() {
             </div>
           </div>
           <nav aria-label="Main">
-            {(Object.keys(nav) as Screen[])
+            {(Object.keys(nav) as (keyof typeof nav)[])
               .filter((label) => label !== 'Study' || !book.course.guided)
               .map((label) => {
                 const Icon = nav[label]
                 return (
                   <button
                     key={label}
-                    aria-current={screen === label ? 'page' : undefined}
+                    aria-current={shown === label ? 'page' : undefined}
                     onClick={() => go(label)}
                   >
                     <Icon size={19} />
@@ -311,24 +348,16 @@ export default function Home() {
           </div>
         )}
         {mock ? (
-          <MockExam
-            key={book.id + book.mock?.start}
-            book={book}
-            update={update}
-            close={() => {
-              setShowMock(false)
-              go('Course')
-            }}
-          />
-        ) : screen === 'Today' ? (
+          <MockExam key={book.id + book.mock?.start} book={book} update={update} close={() => go('Course')} />
+        ) : shown === 'Today' ? (
           book.course.guided ? (
             <PathToday {...actions} />
           ) : (
             <Today {...actions} />
           )
-        ) : screen === 'Course' ? (
-          <CoursePage {...actions} showMock={() => setShowMock(true)} />
-        ) : screen === 'Percorso' ? (
+        ) : shown === 'Course' ? (
+          <CoursePage {...actions} showMock={() => go('Exam')} />
+        ) : shown === 'Percorso' ? (
           <PathPage {...actions} />
         ) : (
           <Study {...actions} />

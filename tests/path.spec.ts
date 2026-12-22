@@ -83,7 +83,6 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await page.getByLabel('La tua risposta').fill('You must to give read-only access')
   await expect.poll(async () => (await course(page)).place?.draft).toContain('read-only')
   await page.reload()
-  await page.getByRole('button', { name: 'Continua' }).click()
   await expect(page.getByLabel('La tua risposta')).toHaveValue('You must to give read-only access')
   await expect(page.getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Correggi' }).click()
@@ -104,6 +103,7 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   // The next day the missed point comes back.
   await page.clock.setFixedTime(new Date(Date.now() + 86400000))
   await page.reload()
+  await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
   await expect(page.getByRole('heading', { name: 'Prima il ripasso' })).toBeVisible()
   await page.getByRole('button', { name: /^Ripassa/ }).click()
   await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
