@@ -1,0 +1,45 @@
+[Unit]
+Description=Verify GitHub push webhooks for Folio
+Wants=folio-deploy.path
+After=folio-deploy.path
+
+[Service]
+# Reachable from the internet, so it runs as a throwaway user that sees neither
+# the home folder nor the network beyond loopback.
+DynamicUser=yes
+StateDirectory=folio-webhook
+StateDirectoryMode=0700
+EnvironmentFile=/etc/folio-deploy/config
+LoadCredential=webhook.secret:/etc/folio-deploy/webhook.secret
+ExecStart=/home/edoardo/.nvm/versions/node/v22.23.2/bin/node /usr/local/libexec/folio-webhook.mjs
+Restart=on-failure
+RestartSec=3
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/edoardo/.nvm/versions/node/v22.23.2/bin/node
+ProtectSystem=strict
+ProtectProc=invisible
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=256M
+TasksMax=40
+
+[Install]
+WantedBy=multi-user.target

@@ -1,6 +1,7 @@
 node_modules
 .next
 .next.previous
+.deploy/
 *.tsbuildinfo
 .env*
 !.env.example

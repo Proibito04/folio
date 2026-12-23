@@ -1,0 +1,36 @@
+[Unit]
+Description=Deploy Folio from GitHub main
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# systemd runs one instance at a time, so deployments never overlap.
+Type=oneshot
+User=edoardo
+Group=edoardo
+WorkingDirectory=/home/edoardo/projects/forStudy
+EnvironmentFile=/etc/folio-deploy/config
+Environment=FOLIO_PROJECT=/home/edoardo/projects/forStudy
+Environment=PATH=/home/edoardo/.nvm/versions/node/v22.23.2/bin:/usr/bin:/bin
+Environment=GIT_TERMINAL_PROMPT=0
+Environment="GIT_SSH_COMMAND=ssh -F none -i %d/deploy_key -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/folio-deploy/known_hosts"
+LoadCredential=deploy_key:/etc/folio-deploy/deploy_key
+StateDirectory=folio-deploy
+StateDirectoryMode=0700
+# Clear the flag before starting. A push that arrives during a deployment sets
+# it again, and the path unit starts another one when this finishes.
+ExecStartPre=+/bin/rm -f /var/lib/folio-webhook/pending
+ExecStart=/home/edoardo/.nvm/versions/node/v22.23.2/bin/node --disable-warning=ExperimentalWarning /usr/local/libexec/folio-deploy.mjs
+TimeoutStartSec=45min
+Nice=10
+UMask=0022
+# No sudo. A polkit rule allows this user to restart folio.service only.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/home/edoardo/.ssh -/home/edoardo/.config/gh
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes

@@ -1,0 +1,11 @@
+// Lets folio-deploy.service restart Folio without sudo.
+polkit.addRule(function (action, subject) {
+  if (
+    action.id == 'org.freedesktop.systemd1.manage-units' &&
+    action.lookup('unit') == 'folio.service' &&
+    action.lookup('verb') == 'restart' &&
+    subject.user == 'edoardo'
+  ) {
+    return polkit.Result.YES
+  }
+})

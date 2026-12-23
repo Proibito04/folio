@@ -1,0 +1,9 @@
+[Unit]
+Description=Deploy Folio after a verified GitHub push
+
+[Path]
+PathExists=/var/lib/folio-webhook/pending
+Unit=folio-deploy.service
+
+[Install]
+WantedBy=multi-user.target
