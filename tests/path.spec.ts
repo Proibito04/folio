@@ -45,6 +45,38 @@ async function prepareLesson(page: Page) {
   return name
 }
 
+for (const width of [375, 1280])
+  test(
+    'solution opens below a stable trigger and stays bound to its option at ' + width,
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 })
+      await prepareLesson(page)
+      await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+      const wrong = page.getByRole('button', { name: /Accesso amministratore/ })
+      await wrong.click()
+      await page.getByRole('button', { name: 'Correggi' }).click()
+      const reveal = page.getByRole('button', { name: 'Mostra la soluzione' })
+      await reveal.focus()
+      const before = await page.evaluate(() => scrollY)
+      await reveal.press('Enter')
+      const panel = page.getByRole('region', { name: 'Soluzione' })
+      await expect(panel).toContainText('È il minimo necessario.')
+      const toggle = page.getByRole('button', { name: 'Nascondi la soluzione' })
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      const button = (await toggle.boundingBox())!
+      expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(button.y + button.height - 1)
+      expect(await page.evaluate(() => scrollY)).toBe(before)
+      await toggle.press('Tab')
+      await expect(panel).toBeFocused()
+      await expect.poll(async () => (await course(page)).course.attempts.length).toBe(1)
+      await page.reload()
+      await expect(wrong).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.getByText('Concedi più di quanto serve.')).toBeVisible()
+      await page.getByRole('button', { name: 'Riprova' }).click()
+      await expect(panel).toHaveCount(0)
+    },
+  )
+
 test('pausing a lesson keeps the current step, help and active time through reload and completion', async ({
   page,
 }) => {
@@ -498,7 +530,7 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await mistakes.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
   await expect(page.getByRole('button', { name: 'Errori di inglese · 1' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Prima il ripasso' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Prossima lezione' })).toBeVisible()
   await page.getByRole('button', { name: /^Ripassa/ }).click()
   await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
   await page.getByRole('button', { name: 'Salva ed esci' }).click()

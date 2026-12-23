@@ -5,7 +5,7 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 ## Registro di implementazione
 
 - [x] M0 · Piano stabile, prove, tempi per fase, salvataggi e compatibilità.
-- [ ] M1 · Ordine delle opzioni, soluzione accessibile, prossima lezione.
+- [x] M1 · Ordine delle opzioni, soluzione accessibile, prossima lezione.
 - [ ] M1.1 · Profondità, esclusioni, sostituzioni e rivalutazione delle prove.
 - [ ] M2 · Sessioni da 50 e 90 minuti, lingua, esercizi e varianti.
 - [ ] M3 · Ripassi separati e verifica rapida con vincolo giornaliero.
@@ -22,3 +22,4 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - Il pilota sulle prime dieci sessioni reali richiede l'uso da parte dello studente. Le prove sintetiche non misurano il guadagno didattico.
 - M0. Test dedicati per piano salvato, risposte indicizzate, attribuzione del tempo, chiusura e conflitti di revisione. Aggiunte verifiche browser per pausa e interruzione.
 - M0 verificata sulla copia in staging. TypeScript e 98 test superati.
+- M1. TypeScript e 100 test superati. Aggiunta la verifica Playwright a 375 e 1280 px per posizione, tastiera, riprova e persistenza delle opzioni.

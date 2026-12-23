@@ -3,6 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
 import { infer, InferError } from './auth'
 import { database } from './local'
+import { shuffleOptions } from './choices'
 import { repairSymbols } from './materials'
 import { clarificationPrompt, exercisesPrompt, gradePrompt, lessonPrompt, skeletonPrompt } from './prompts'
 import {
@@ -387,6 +388,7 @@ async function makeExercises(book: string, part: PathPart, lesson: LessonContent
       const slot = slots[Number(String(item.slot).replace(/\D/g, '')) - 1]
       const body = exerciseBody.safeParse(item)
       if (!slot || made.has(slot.id) || !body.success) continue
+      if (body.data.type === 'choice') body.data.options = shuffleOptions(body.data.options)
       made.set(slot.id, { ...slot, ...body.data, ...(quick.has(slot.id) ? { quick: true } : {}) })
     }
   }

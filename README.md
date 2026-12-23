@@ -156,3 +156,5 @@ The photos on Today, in the course menu and above ChatGPT sign-in change at 06:0
 ## Guided study updates
 
 The [implementation log](ROADMAP.md) tracks releases and verification. New guided sessions snapshot their steps and estimates in the notebook. The active clock charges each interval once, including inline practice. Session records include elapsed time, missed requirements and interruptions. Attempt origin distinguishes study from review. Old paused sessions retain their original ordering and unknown historical time splits stay unknown. SQLite stores these additive fields in existing JSON columns. See [generation contracts](docs/generation.md).
+
+Today, Percorso and the finish screen pin the next study action independently of reviews. A partially answered part offers just its missing work. The original part button restarts the entire lesson. Solutions open below the same keyboard-accessible control.

@@ -107,7 +107,7 @@ const newPlace = (kind: Place['kind'], parts: string[], exercises: string[] = []
   seconds: 0,
 })
 
-/** What to do now: resume, review, then the next half hour. */
+/** Study and overdue reviews have independent actions. */
 function useNext(actions: Actions, data?: Snapshot) {
   const { book, today, update, go } = actions
   const contents = data?.contents ?? {}
@@ -138,6 +138,91 @@ function useNext(actions: Actions, data?: Snapshot) {
   }
 }
 
+function NextCard({
+  actions,
+  data,
+  open,
+  hero = false,
+}: {
+  actions: Actions
+  data: Snapshot
+  open?: (module: PathModule) => void
+  hero?: boolean
+}) {
+  const { next, contents, start } = useNext(actions, data)
+  const { place, course } = actions.book
+  if (place)
+    return (
+      <>
+        <h1>Riprendi da qui</h1>
+        <p>
+          {place.paused
+            ? place.kind === 'review'
+              ? 'Ripasso in pausa.'
+              : 'Lezione in pausa.'
+            : 'Hai una sessione in corso.'}
+        </p>
+        <button
+          className="primary start"
+          disabled={place.paused && actions.saveStatus !== 'saved'}
+          onClick={actions.resume}
+        >
+          Continua <ArrowRight size={19} />
+        </button>
+      </>
+    )
+  if (!next)
+    return (
+      <div className={hero ? '' : 'inset ' + styles.notice}>
+        <strong>Hai completato tutte le parti del percorso.</strong>
+        {(hero || open) && (
+          <button
+            className="secondary"
+            onClick={() => (open ? open(data.path.modules.at(-1)!) : actions.go('Percorso'))}
+          >
+            Apri il percorso
+          </button>
+        )}
+      </div>
+    )
+  const { part, module } = next
+  const { total, done } = partProgress(part.id, contents, course)
+  const job = data.jobs.find((j) => j.module === module.id)
+  const left = total - done
+  const ready = !!contents[part.id]
+  const label = job?.queued ? 'In coda' : job ? 'In preparazione…' : 'Genera il prossimo modulo'
+  return (
+    <section aria-label="Prossima lezione" className={hero ? 'stack' : 'inset ' + styles.notice}>
+      <span>
+        {hero ? <h1>Prossima lezione</h1> : <small>Prossima lezione</small>}
+        <strong>{part.title}</strong>
+        <small>
+          {module.title} · {partMinutes} min
+        </small>
+      </span>
+      <button
+        className="primary"
+        disabled={!ready && !!job}
+        onClick={() => {
+          if (!ready) {
+            if (open) open(module)
+            else actions.go('Percorso')
+            return
+          }
+          start(newPlace('study', [part.id]), done > 0)
+        }}
+      >
+        {ready
+          ? done
+            ? 'Completa ' + left + (left === 1 ? ' esercizio' : ' esercizi')
+            : 'Inizia la lezione'
+          : label}
+        <ArrowRight size={17} />
+      </button>
+    </section>
+  )
+}
+
 export function PathToday(actions: Actions) {
   const { book, today, go } = actions
   const { data, error } = usePath(book.id)
@@ -166,60 +251,17 @@ export function PathToday(actions: Actions) {
               month: 'long',
             })}
           </div>
-          <h1>{place ? 'Riprendi da qui' : review.length ? 'Prima il ripasso' : 'La prossima mezz’ora'}</h1>
-          <p>
-            {place
-              ? place.paused
-                ? place.kind === 'review'
-                  ? 'Ripasso in pausa.'
-                  : 'Lezione in pausa.'
-                : 'Hai una sessione in corso.'
-              : review.length
-                ? due.length + (due.length === 1 ? ' argomento' : ' argomenti') + ' da ripassare oggi'
-                : next
-                  ? next.part.title
-                  : data
-                    ? 'Hai completato tutte le parti del percorso.'
-                    : error || 'Carico il percorso…'}
-          </p>
-          <div className="heroControls">
-            {place ? (
-              <button
-                className="primary start"
-                disabled={place.paused && actions.saveStatus !== 'saved'}
-                onClick={actions.resume}
-              >
-                Continua <ArrowRight size={19} />
-              </button>
-            ) : (
-              <>
-                {review.length > 0 && (
-                  <button className="primary start" onClick={startReview}>
-                    Ripassa · {review.length} esercizi <RefreshCw size={18} />
-                  </button>
-                )}
-                {next && (
-                  <button
-                    className={review.length ? 'secondary' : 'primary start'}
-                    onClick={() => (ready ? start(newPlace('study', [next.part.id])) : go('Percorso'))}
-                  >
-                    {ready ? 'Studia · ' + partMinutes + ' min' : 'Genera il prossimo modulo'}
-                    <ArrowRight size={18} />
-                  </button>
-                )}
-                {!next && !review.length && (
-                  <button className="secondary" onClick={() => go('Percorso')}>
-                    Apri il percorso
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+          {data ? <NextCard actions={actions} data={data} hero /> : <p>{error || 'Carico il percorso…'}</p>}
         </div>
       </section>
       <div className="dashboard">
         <section className="panel stack">
           <h2>Ripassi e lacune</h2>
+          {!place && review.length > 0 && (
+            <button className="secondary" onClick={startReview}>
+              Ripassa · {due.length} argomenti <RefreshCw size={17} />
+            </button>
+          )}
           <Gaps actions={actions} />
           {upcoming.length > 0 && (
             <p className="small">
@@ -309,7 +351,18 @@ export function PathPage(actions: Actions) {
   if (book.place?.paused) return <Paused actions={actions} />
   if (!data) return <div className="loading">{error || 'Apro il percorso…'}</div>
   const { path, jobs, jobErrors } = data
-  if (ended) return <Finished actions={actions} place={ended} close={() => setEnded(undefined)} />
+  if (ended && !book.place)
+    return (
+      <>
+        <Finished actions={actions} place={ended} close={() => setEnded(undefined)} />
+        <NextCard actions={actions} data={data} open={() => setEnded(undefined)} />
+        {!book.place && review.length > 0 && (
+          <button className="secondary" onClick={startReview}>
+            Ripassa · {due.length} argomenti
+          </button>
+        )}
+      </>
+    )
   if (book.place)
     return (
       <Player
@@ -552,6 +605,13 @@ export function PathPage(actions: Actions) {
           </button>
         </div>
       )}
+      {!draft && !editing && (
+        <NextCard
+          actions={actions}
+          data={data}
+          open={(m) => document.getElementById('module-' + m.id)?.scrollIntoView({ block: 'center' })}
+        />
+      )}
       {!draft && review.length > 0 && (
         <div className={'inset ' + styles.notice}>
           <span>
@@ -649,7 +709,12 @@ export function PathPage(actions: Actions) {
             const pending = drawing.includes(m.id)
             const failure = !job && !pending && jobErrors.find((e) => e.module === m.id)?.message
             return (
-              <section key={m.id} className={'panel ' + styles.module} aria-label={m.title}>
+              <section
+                id={'module-' + m.id}
+                key={m.id}
+                className={'panel ' + styles.module}
+                aria-label={m.title}
+              >
                 <div>
                   <div className="eyebrow">Modulo {i + 1}</div>
                   <h3>{m.title}</h3>

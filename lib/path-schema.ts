@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { positionDependent } from './choices'
 import type { Ref } from './types'
 
 // The contract between the models and the app. A model only ever returns this
@@ -152,16 +153,28 @@ const reasoned = {
 }
 const unique = (items: string[]) => new Set(items.map((s) => s.toLowerCase())).size === items.length
 export const exerciseBody = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('choice'),
-    ...shared,
-    options: z
-      .array(z.object({ text: text(500), correct: z.boolean(), why: text(600) }))
-      .min(3)
-      .max(6)
-      .refine((o) => o.some((x) => x.correct) && o.some((x) => !x.correct), 'Mix right and wrong options')
-      .refine((o) => unique(o.map((x) => x.text)), 'Options must differ'),
-  }),
+  z
+    .object({
+      type: z.literal('choice'),
+      ...shared,
+      options: z
+        .array(z.object({ text: text(500), correct: z.boolean(), why: text(600) }))
+        .min(3)
+        .max(6)
+        .refine((o) => o.some((x) => x.correct) && o.some((x) => !x.correct), 'Mix right and wrong options')
+        .refine((o) => unique(o.map((x) => x.text)), 'Options must differ'),
+    })
+    .refine(
+      (item) =>
+        !positionDependent(
+          item.question,
+          item.context ?? '',
+          item.hint,
+          item.explanation,
+          ...item.options.flatMap((o) => [o.text, o.why]),
+        ),
+      'Never refer to option labels or relative positions',
+    ),
   z
     .object({
       type: z.literal('cloze'),

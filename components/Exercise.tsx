@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useId, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Lightbulb, RotateCcw, X } from 'lucide-react'
 import { message, request } from '../lib/client'
 import { answerText, autoGrade, isReasoned, shuffled, verdict, type Lang } from '../lib/path'
@@ -75,6 +75,7 @@ export function ExerciseCard({
   answered: (answer: Answered) => void
 }) {
   const { draft = '', response = initial(e), confidence, hint, retryStarted, solution } = input
+  const panelId = useId()
   const retry = retryStarted !== undefined
   const setResponse = (response: Response) => edit({ response })
   const [busy, setBusy] = useState(false)
@@ -204,7 +205,7 @@ export function ExerciseCard({
         <div className={styles.options}>
           {e.options.map((o, i) => {
             const chosen = !!given.selected?.includes(i)
-            const mark = showing && (chosen || revealed) ? (o.correct ? 'right' : chosen ? 'wrong' : '') : ''
+            const mark = showing && chosen ? (o.correct ? 'right' : chosen ? 'wrong' : '') : ''
             return (
               <div key={i}>
                 <button
@@ -260,7 +261,6 @@ export function ExerciseCard({
                       if (ev.key === 'Enter') void submit()
                     }}
                   />
-                  {revealed && !marks[i] && <strong> {e.gaps[i].answer}</strong>}
                 </>
               )}
             </span>
@@ -286,7 +286,6 @@ export function ExerciseCard({
                   <option key={right}>{right}</option>
                 ))}
               </select>
-              {revealed && !marks[i] && <small>Giusto: {pair.right}</small>}
             </label>
           ))}
         </div>
@@ -422,7 +421,7 @@ export function ExerciseCard({
           )}
           <div className={styles.verdict} data-result={attempt.result} role="status">
             <strong>{verdicts[attempt.result]}</strong>
-            {reasoned ? <p>{attempt.feedback}</p> : revealed && <p>{e.explanation}</p>}
+            {reasoned ? <p>{attempt.feedback}</p> : attempt.result === 'correct' && <p>{e.explanation}</p>}
             {!!attempt.review?.criteria.length && attempt.result !== 'ungraded' && (
               <ul className={styles.criteria}>
                 {attempt.review.criteria.map((c, i) => (
@@ -433,32 +432,13 @@ export function ExerciseCard({
                       {c.met === 'yes' ? <Check size={15} /> : c.met === 'partial' ? '½' : <X size={15} />}
                     </span>
                     {/* The criterion itself can give the answer away before a second try. */}
-                    <span>{c.met === 'yes' || revealed ? c.text + (c.note ? ' ' : '') : ''}</span>
-                    <small>
-                      {c.note || (c.met === 'yes' || revealed ? '' : 'Manca un punto richiesto.')}
-                    </small>
+                    <span>{c.met === 'yes' ? c.text + (c.note ? ' ' : '') : ''}</span>
+                    <small>{c.note || (c.met === 'yes' ? '' : 'Manca un punto richiesto.')}</small>
                   </li>
                 ))}
               </ul>
             )}
           </div>
-          {solution && reasoned && (
-            <div className="inset stack">
-              <strong>Una risposta completa</strong>
-              <p lang={attempt.review?.lang ?? lang}>
-                {(attempt.review?.lang ?? lang) === 'en' ? e.modelEn : e.model}
-              </p>
-              {e.type === 'truefalse' && <p>L’affermazione è {e.answer ? 'vera' : 'falsa'}.</p>}
-              <small>{e.explanation}</small>
-            </div>
-          )}
-          {solution && e.type === 'order' && (
-            <ol className="inset">
-              {e.steps.map((s) => (
-                <li key={s}>{s}</li>
-              ))}
-            </ol>
-          )}
           {online && consent && (
             <Clarify
               key={attempt.id}
@@ -477,12 +457,68 @@ export function ExerciseCard({
                 {reasoned ? 'Migliora la risposta' : 'Riprova'}
               </button>
             )}
-            {!solution && (reasoned || attempt.result !== 'correct') && (
-              <button className="link" onClick={() => edit({ solution: true })}>
-                Mostra la soluzione
+            {(reasoned || attempt.result !== 'correct') && (
+              <button
+                className="link"
+                aria-controls={panelId}
+                aria-expanded={!!solution}
+                onClick={() => edit({ solution: !solution })}
+              >
+                {solution ? 'Nascondi la soluzione' : 'Mostra la soluzione'}
               </button>
             )}
           </div>
+          {solution && (
+            <section className="inset stack" id={panelId} aria-label="Soluzione" tabIndex={0}>
+              {reasoned && (
+                <>
+                  <strong>Una risposta completa</strong>
+                  <p lang={attempt.review?.lang ?? lang}>
+                    {((attempt.review?.lang ?? lang) === 'en' && e.modelEn) || e.model}
+                  </p>
+                  {e.type === 'truefalse' && <p>L’affermazione è {e.answer ? 'vera' : 'falsa'}.</p>}
+                  <ul>
+                    {e.criteria.map((c) => (
+                      <li key={c}>{c}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {'options' in e &&
+                e.options
+                  .filter((o) => o.correct && !given.selected?.includes(e.options.indexOf(o)))
+                  .map((o) => (
+                    <div key={o.text}>
+                      <strong>{o.text}</strong>
+                      <p>{o.why}</p>
+                    </div>
+                  ))}
+              {e.type === 'order' && (
+                <ol>
+                  {e.steps.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ol>
+              )}
+              {e.type === 'match' &&
+                e.pairs.map((p) => (
+                  <p key={p.left}>
+                    {p.left} → <strong>{p.right}</strong>
+                  </p>
+                ))}
+              {e.type === 'cloze' && (
+                <p>
+                  {e.text.split(/_{3,}/).map((text, i) => (
+                    <span key={i}>
+                      {text}
+                      <strong>{e.gaps[i]?.answer}</strong>
+                    </span>
+                  ))}
+                </p>
+              )}
+              <p>{e.explanation}</p>
+            </section>
+          )}
         </>
       )}
     </section>
