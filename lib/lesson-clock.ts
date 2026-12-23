@@ -1,3 +1,4 @@
+import { checkpointPlace, closeRun } from './session'
 import type { Completion, Notebook, Workspace } from './types'
 
 export type LessonKind = 'place' | 'session'
@@ -39,7 +40,7 @@ export class LessonClock {
 export function timePatch(book: Notebook, kind: LessonKind, id: string, seconds: number) {
   const { place, session } = book
   if (kind === 'place' && place?.id === id && !place.paused && seconds > place.seconds)
-    return { place: { ...place, seconds } }
+    return { place: checkpointPlace(place, seconds) }
   if (kind === 'session' && session?.id === id && !session.paused && seconds > session.elapsed)
     return { session: { ...session, elapsed: seconds } }
 }
@@ -51,10 +52,18 @@ export function finishPatch(
   done: Pick<Completion, 'id' | 'title' | 'day' | 'seconds'>,
 ): Partial<Notebook> | undefined {
   const { place, studied = 0, completions = [] } = book
-  if (book[kind]?.id !== done.id) return
+  if (book[kind]?.id !== done.id || completions.some((c) => c.id === done.id)) return
   return {
     ...(kind === 'place' ? { place: undefined } : { session: undefined }),
     studied: studied + done.seconds,
+    ...(kind === 'place' && place?.plan
+      ? {
+          runs: [
+            ...(book.runs ?? []),
+            closeRun(place, book.course.attempts, done.day, done.seconds, 'finished'),
+          ],
+        }
+      : {}),
     completions: [...completions, { ...done, kind: kind === 'place' ? place!.kind : 'session' }],
   }
 }
@@ -65,14 +74,15 @@ function withoutTimes(workspace: Workspace) {
   return JSON.stringify({
     ...workspace,
     // SQLite's progress patch can reorder these fields.
-    books: workspace.books.map(({ session, place, mock, time, studied, completions, ...book }) => ({
+    books: workspace.books.map(({ session, place, mock, time, studied, completions, runs, ...book }) => ({
       ...book,
       session: session && { ...session, elapsed: 0 },
-      place: place && { ...place, seconds: 0 },
+      place: place && { ...place, seconds: 0, timing: undefined },
       mock,
       time,
       studied,
       completions,
+      runs,
     })),
   })
 }

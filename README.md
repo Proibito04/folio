@@ -152,3 +152,7 @@ Browser tests launch two local production servers on ports 3178 and 3179 with te
 Colors in the stylesheets are written `light-dark(light, dark)`, mostly as variables at the top of [app/styles.css](app/styles.css). Give any new color both values. The build adds a fallback for browsers without `light-dark()`.
 
 The photos on Today, in the course menu and above ChatGPT sign-in change at 06:00, 12:00, 18:00 and 22:00 in the browser’s local time. See [Artwork](ARTWORK.md) for the four photos and the original illustration.
+
+## Guided study updates
+
+The [implementation log](ROADMAP.md) tracks releases and verification. New guided sessions snapshot their steps and estimates in the notebook. The active clock charges each interval once, including inline practice. Session records include elapsed time, missed requirements and interruptions. Attempt origin distinguishes study from review. Old paused sessions retain their original ordering and unknown historical time splits stay unknown. SQLite stores these additive fields in existing JSON columns. See [generation contracts](docs/generation.md).

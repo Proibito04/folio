@@ -239,6 +239,13 @@ export const followUp = z.object({
 export type FollowUp = z.infer<typeof followUp>
 
 export interface Slot {
+  /** Absent on legacy items, whose option indexes and bilingual fields are immutable. */
+  purpose?: 'inline' | 'core' | 'reserve' | 'recap' | 'joint' | 'consolidation'
+  seconds?: number
+  required?: boolean
+  lang?: 'it' | 'en'
+  knowledge?: string
+  linkedObjectiveId?: string
   id: string
   objectiveId: string
   skill: 'explain' | 'apply'

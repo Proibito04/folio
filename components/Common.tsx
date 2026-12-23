@@ -73,10 +73,17 @@ export function References({ actions, refs }: { actions: Actions; refs: Ref[] })
 }
 
 /** Drop the open lesson and go back to the path. Corrected answers and studied time stay. */
-export function leaveLesson({ book, update, go }: Actions, seconds: number) {
+import { closeRun } from '../lib/session'
+export function leaveLesson({ book, update, go, today }: Actions, seconds: number) {
   const { id } = book.place!
-  update(({ place, studied = 0 }) =>
-    place?.id === id ? { place: undefined, studied: studied + seconds } : undefined,
+  update(({ place, studied = 0, course, runs = [] }) =>
+    place?.id === id
+      ? {
+          place: undefined,
+          studied: studied + seconds,
+          runs: [...runs, closeRun(place, course.attempts, today, seconds, 'interrupted')],
+        }
+      : undefined,
   )
   go('Percorso')
 }

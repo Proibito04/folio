@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { listModels } from '../../../lib/auth'
 import { fail, local } from '../../../lib/local'
 import {
+  captureGeneration,
   clarifyAnswer,
   courseOf,
   dropContents,
@@ -41,7 +42,7 @@ const action = z.discriminatedUnion('action', [
     book,
     modules: z.array(z.object({ id, title: z.string().trim().min(1).max(140) })).min(1),
   }),
-  z.object({ action: z.literal('generate'), book, module: id }),
+  z.object({ action: z.literal('generate'), book, module: id, lang: z.enum(['it', 'en']).optional() }),
   z.object({ action: z.literal('dequeue'), book, module: id }),
   z.object({ action: z.literal('clarify'), book, exercise: id, input: followUp }),
   z.object({
@@ -135,8 +136,15 @@ export async function POST(req: Request) {
           ? startJob(book, { kind: 'skeleton', label: 'Leggo le slide e preparo i moduli' }, () =>
               makeSkeleton(book, body.extend),
             )
-          : startJob(book, { kind: 'module', module: body.module, label: 'Preparo il modulo' }, (progress) =>
-              makeModule(book, body.module, progress),
+          : startJob(
+              book,
+              {
+                kind: 'module',
+                module: body.module,
+                generation: captureGeneration(book, body.module, body.lang),
+                label: 'Preparo il modulo',
+              },
+              (progress) => makeModule(book, body.module, progress),
             )
       after(() => done)
     }

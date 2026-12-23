@@ -130,6 +130,9 @@ const outputs = {
         ...bodies[s.type],
       })),
   }),
+  selection: (input, body) => ({
+    reply: 'Risposta al testo selezionato · ' + body.model + ' · ' + input.quote.slice(0, 300),
+  }),
   clarify: (input) => ({
     reply: input.exercise.example
       ? 'Only that report is needed for the task.'
@@ -211,15 +214,9 @@ export async function reply(body) {
   const message = body.input[0].content
   const images = Array.isArray(message) ? message.filter((c) => c.type === 'input_image').length : 0
   const text = Array.isArray(message) ? message[0].text : message
-  const kind = body.instructions.includes('Build the outline')
-    ? 'skeleton'
-    : body.instructions.includes('Write one half-hour lesson')
-      ? 'lesson'
-      : body.instructions.includes('Write one exercise')
-        ? 'exercises'
-        : body.instructions.includes('Clarify the feedback')
-          ? 'clarify'
-          : 'grade'
+  // Stable across wording and duration changes. Never accidentally grade an unknown operation.
+  const kind = /\[folio:([a-z]+)\]/.exec(body.instructions)?.[1]
+  if (!kind || !Object.hasOwn(outputs, kind)) throw Error('Expected a known Folio operation marker')
   const repair = text.includes('Your previous reply was rejected')
   const input = JSON.parse(text.split('\n\nYour previous reply')[0])
   seen.push({ kind, model: body.model, effort: body.reasoning?.effort, images, input, repair })
@@ -234,7 +231,8 @@ export async function reply(body) {
     input.slots.some((s) => s.objective === rules.failExercisesFor)
   )
     return new Response('', { status: 500 })
-  const output = rules.breakFirst === kind && !repair ? '{"blocks":[' : JSON.stringify(outputs[kind](input))
+  const output =
+    rules.breakFirst === kind && !repair ? '{"blocks":[' : JSON.stringify(outputs[kind](input, body))
   const event = (value) => 'data: ' + JSON.stringify(value) + '\n\n'
   return new Response(
     event({ type: 'response.output_text.delta', delta: output }) + event({ type: 'response.completed' }),

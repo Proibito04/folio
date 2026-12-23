@@ -103,6 +103,8 @@ test('pausing a lesson keeps the current step, help and active time through relo
   await expect.poll(async () => (await course(page)).place).toBeUndefined()
   const finished = await course(page)
   expect(finished.studied).toBe(20)
+  expect(finished.runs?.at(-1)).toMatchObject({ status: 'finished', seconds: 20 })
+  expect(finished.course.attempts[0]).toMatchObject({ origin: 'inline', firstSubmission: true })
   expect(finished.completions).toMatchObject([{ id: paused.place!.id, seconds: 20 }])
   expect(finished.course.attempts).toHaveLength(2)
   expect(finished.course.attempts[1]).toMatchObject({
@@ -196,6 +198,7 @@ test('interrupting a lesson returns to the path and keeps only corrected answers
   const left = await course(page)
   expect(left.studied).toBe(5)
   expect(left.completions).toBeUndefined()
+  expect(left.runs?.at(-1)).toMatchObject({ status: 'interrupted', seconds: 5 })
   expect(left.course.attempts).toHaveLength(1)
   await page.reload()
 

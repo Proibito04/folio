@@ -546,3 +546,22 @@ test('gaps stay open after a later success elsewhere, and confident mistakes com
     ['e3', 'e1', 'e2', 'new', 'e4'],
   )
 })
+
+test('generation snapshots are immutable across setting changes and retries', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  const snapshot = generate.captureGeneration('b', module.id, 'en')
+  assert.equal(snapshot.version, 2)
+  assert.deepEqual(
+    snapshot.parts,
+    module.parts.map((part) => part.id),
+  )
+  generate.editPath('b', (path) => ({ ...path, lang: 'it' }))
+  assert.deepEqual(generate.captureGeneration('b', module.id), snapshot)
+  await generate.makeModule('b', module.id, () => {})
+  const saved = generate.readContents('b')
+  for (const id of snapshot.parts) {
+    assert.equal(saved[id].generation?.lang, 'en')
+    assert.ok(saved[id].exercises.every((exercise) => exercise.purpose && exercise.seconds! > 0))
+  }
+})

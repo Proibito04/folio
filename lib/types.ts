@@ -48,7 +48,28 @@ export interface Objective {
   guided?: boolean
 }
 export type Skill = 'explain' | 'apply'
+export type Origin = 'inline' | 'practice' | 'recap' | 'review' | 'quick'
+export interface PlanStep {
+  id: string
+  part?: string
+  exerciseId?: string
+  objectiveId?: string
+  phase: Origin | 'read' | 'break' | 'oral' | 'pending'
+  required: boolean
+  seconds: number
+  reason?: string
+}
 export interface Attempt {
+  origin?: Origin
+  firstSubmission?: boolean
+  retryOf?: string
+  fingerprint?: string
+  answerSet?: string
+  knowledge?: string
+  scopeRevision?: number
+  dueBefore?: string
+  linkedObjectiveId?: string
+  previousAssistance?: boolean
   id: string
   sessionId: string
   objectiveId: string
@@ -154,6 +175,15 @@ export interface ExerciseInput {
 }
 /** Where the student is in a study path. Answers live in course.attempts. */
 export interface Place {
+  /** Missing for legacy places. The cursor addresses visible steps, excluding embedded checks. */
+  plan?: PlanStep[]
+  minutes?: number
+  startedAt?: number
+  deadline?: number
+  quick?: boolean
+  verification?: { day: string; objectiveId: string; latestId: string; due: string }
+  timing?: Record<string, number>
+  inlineId?: string
   id: string
   kind: 'study' | 'review'
   parts: string[]
@@ -178,7 +208,20 @@ export interface Completion {
   /** Active seconds, without pauses. */
   seconds: number
 }
+export interface Run {
+  id: string
+  kind: Place['kind']
+  day: string
+  status: 'finished' | 'interrupted' | 'expired'
+  seconds: number
+  elapsed: number
+  planned: number
+  steps: PlanStep[]
+  timing: Record<string, number>
+  missed: string[]
+}
 export interface Notebook {
+  runs?: Run[]
   id: string
   course: Course
   session?: Session

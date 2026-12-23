@@ -206,3 +206,27 @@ test('an outdated tab or a running generation changes nothing', async () => {
   assert.deepEqual(saved(), original)
   assert.equal(count('contents'), 2)
 })
+
+test('saved steps, option indices, timing and bilingual drafts survive full and progress writes', async () => {
+  const workspace = saved()
+  const b = workspace.books[0]
+  const step = { id: 'ex', phase: 'practice' as const, seconds: 120, required: true, exerciseId: 'ex' }
+  b.place = {
+    ...b.place!,
+    paused: true,
+    draft: 'my answer',
+    inputs: { ex: { response: { selected: [2, 0] } } },
+    timing: { ex: 9 },
+    seconds: 9,
+    plan: [step],
+  }
+  assert.equal((await post({ rev: 7, workspace }, 'state')).status, 200)
+  const save = { rev: 8, id: b.id, index: 0, progress: { place: b.place, studied: b.studied } }
+  assert.equal(
+    (await post({ ...save, progress: { place: { ...b.place, plan: [step, step] } } }, 'state')).status,
+    400,
+  )
+  assert.equal((await post(save, 'state')).status, 200)
+  assert.deepEqual(saved(), workspace)
+  assert.equal((await post(save, 'state')).status, 409)
+})

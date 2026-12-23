@@ -32,6 +32,7 @@ import {
   type Role,
   type StudyPath,
 } from '../lib/path'
+import { startPlace } from '../lib/session'
 import { drawPages } from '../lib/pdf'
 import { statusFor } from '../lib/planner'
 import type { Place, Ref } from '../lib/types'
@@ -110,8 +111,8 @@ const newPlace = (kind: Place['kind'], parts: string[], exercises: string[] = []
 function useNext(actions: Actions, data?: Snapshot) {
   const { book, today, update, go } = actions
   const contents = data?.contents ?? {}
-  const start = (place: Place) => {
-    update({ place })
+  const start = (place: Place, remaining = false) => {
+    update({ place: startPlace(place, contents, book.course, place.parts.length * partMinutes, remaining) })
     go('Percorso')
   }
   const parts = data?.path.modules.flatMap((m) => m.parts.map((p) => ({ module: m, part: p }))) ?? []

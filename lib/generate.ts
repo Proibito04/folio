@@ -19,6 +19,7 @@ import {
 } from './path-schema'
 import type {
   Contents,
+  Generation,
   Job,
   JobError,
   Lang,
@@ -155,7 +156,7 @@ function parse<T>(schema: z.ZodType<T>, text: string) {
   }
 }
 /** Ask for JSON, check it, and give the model one chance to repair it. */
-async function ask<T>(
+export async function ask<T>(
   schema: z.ZodType<T>,
   role: Role,
   path: StudyPath,
@@ -297,12 +298,15 @@ async function makeLesson(
     },
     { images },
   )
-  const slot = (s: SlotOutput): Slot => {
+  const slot = (s: SlotOutput, inline = false): Slot => {
     const objective = part.objectives[Number(s.objective.replace(/\D/g, '')) - 1] ?? part.objectives[0]
     const cited = refs(s.pages)
     return {
       id: randomUUID(),
       objectiveId: objective.id,
+      purpose: inline ? 'inline' : 'core',
+      seconds: inline ? 60 : ['open', 'case', 'truefalse', 'error'].includes(s.type) ? 180 : 90,
+      required: !inline,
       skill: s.skill,
       difficulty: s.difficulty,
       type: s.type,
@@ -314,8 +318,10 @@ async function makeLesson(
     images: images.length,
     lesson: {
       summary: output.summary,
-      blocks: output.blocks.map((b) => (b.type === 'check' ? { type: 'check', slot: slot(b.slot) } : b)),
-      practice: output.practice.map(slot).sort((a, b) => a.difficulty - b.difficulty),
+      blocks: output.blocks.map((b) =>
+        b.type === 'check' ? { type: 'check', slot: slot(b.slot, true) } : b,
+      ),
+      practice: output.practice.map((s) => slot(s)).sort((a, b) => a.difficulty - b.difficulty),
     },
   }
 }
@@ -390,8 +396,23 @@ async function makeExercises(book: string, part: PathPart, lesson: LessonContent
   return slots.flatMap((s) => made.get(s.id) ?? [])
 }
 
+/** Freeze module settings at enqueue, even if a job must be retried after restart. */
+export function captureGeneration(book: string, id: string, lang?: Lang): Generation {
+  const path = readPath(book)
+  const module = path.modules.find((m) => m.id === id)
+  if (!module) throw Error('Modulo non trovato. Ricarica la pagina.')
+  if (module.generation) return module.generation
+  const generation: Generation = { version: 2, lang: lang ?? path.lang, parts: module.parts.map((p) => p.id) }
+  editPath(book, (current) => ({
+    ...current,
+    modules: current.modules.map((m) => (m.id === id ? { ...m, generation } : m)),
+  }))
+  return generation
+}
+
 const drafts = new Map<string, Pick<PartContent, 'lesson' | 'images'>>()
 export async function makeModule(book: string, id: string, progress: (label: string) => void) {
+  captureGeneration(book, id)
   const module = readPath(book).modules.find((m) => m.id === id)
   if (!module) throw Error('Modulo non trovato. Ricarica la pagina.')
   const contents = readContents(book)
@@ -435,6 +456,7 @@ async function makePart(
   if (!readPath(book).modules.some((m) => m.parts.some((p) => p.id === part.id))) return
   const filled = new Set(exercises.map((e) => e.id))
   const content: PartContent = {
+    generation: module.generation,
     lesson: { ...lesson, blocks: lesson.blocks.filter((b) => b.type !== 'check' || filled.has(b.slot.id)) },
     exercises,
     images,

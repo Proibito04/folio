@@ -24,7 +24,7 @@ export function GET(req: Request) {
 interface Save {
   rev: number
   workspace?: Workspace
-  progress?: Pick<Notebook, 'session' | 'place' | 'mock' | 'time' | 'studied' | 'completions'>
+  progress?: Pick<Notebook, 'session' | 'place' | 'mock' | 'time' | 'studied' | 'completions' | 'runs'>
   id?: string
   index?: number
 }
@@ -33,7 +33,37 @@ interface Save {
 // Older sessions without a pause flag are still active.
 const lesson = z.object({ id: z.string().min(1), paused: z.boolean().optional() })
 const seconds = z.number().nonnegative()
+const unique = (values: { id: string }[]) => new Set(values.map((s) => s.id)).size === values.length
+const plan = z
+  .array(
+    z.object({
+      id: z.string().min(1),
+      part: z.string().optional(),
+      exerciseId: z.string().optional(),
+      objectiveId: z.string().optional(),
+      phase: z.enum(['inline', 'practice', 'review', 'quick', 'recap', 'pending', 'read', 'break', 'oral']),
+      seconds,
+      required: z.boolean(),
+    }),
+  )
+  .refine(unique)
+const timing = z.record(z.string(), seconds)
 const checkpoint = z.object({
+  runs: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        day: z.string(),
+        status: z.enum(['finished', 'interrupted', 'expired']),
+        seconds,
+        elapsed: seconds,
+        planned: seconds,
+        steps: plan,
+        timing,
+      }),
+    )
+    .refine(unique)
+    .optional(),
   session: lesson.extend({ elapsed: seconds }).optional(),
   place: lesson
     .extend({
@@ -43,6 +73,11 @@ const checkpoint = z.object({
       exercises: z.array(z.string()),
       seconds,
       stepStarted: seconds.optional(),
+      plan: plan.optional(),
+      timing: timing.optional(),
+      minutes: seconds.optional(),
+      startedAt: seconds.optional(),
+      deadline: seconds.optional(),
       draft: z.string().optional(),
     })
     .optional(),
@@ -56,6 +91,7 @@ const checkpoint = z.object({
         seconds,
       }),
     )
+    .refine(unique)
     .optional(),
 })
 
@@ -77,6 +113,7 @@ export async function POST(req: Request) {
       studied: progress.studied ?? null,
       // Only sent when a lesson is finished. Otherwise the saved ones stay.
       completions: progress.completions,
+      runs: progress.runs,
     })
     changed = db
       .prepare(

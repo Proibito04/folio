@@ -1,3 +1,4 @@
+import { studySubmission } from './session'
 import { reconcile } from './materials'
 import { reviewPriority, statusFor } from './planner'
 import type { Attempt, Course, Objective, Ref, Response } from './types'
@@ -20,7 +21,13 @@ export interface PathPart {
   title: string
   objectives: PathObjective[]
 }
+export interface Generation {
+  version: 2
+  lang: Lang
+  parts: string[]
+}
 export interface PathModule {
+  generation?: Generation
   id: string
   title: string
   goal: string
@@ -39,6 +46,7 @@ export interface StudyPath {
   modules: PathModule[]
 }
 export interface PartContent {
+  generation?: Generation
   lesson: LessonContent
   exercises: Exercise[]
   /** How many page images the model could look at while writing. */
@@ -46,6 +54,7 @@ export interface PartContent {
 }
 export type Contents = Record<string, PartContent>
 export interface Job {
+  generation?: Generation
   kind: 'skeleton' | 'module'
   module?: string
   label: string
@@ -110,7 +119,7 @@ export function stepsFor(parts: string[], contents: Contents): Step[] {
 
 export function partProgress(part: string, contents: Contents, course: Course) {
   const practice = contents[part]?.exercises.filter((e) => !e.quick) ?? []
-  const answered = new Set(course.attempts.map((a) => a.exerciseId))
+  const answered = new Set(course.attempts.filter(studySubmission).map((a) => a.exerciseId))
   const done = practice.filter((e) => answered.has(e.id)).length
   return { done, total: practice.length, complete: practice.length > 0 && done === practice.length }
 }

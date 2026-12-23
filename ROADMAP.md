@@ -4,7 +4,7 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 
 ## Registro di implementazione
 
-- [ ] M0 · Piano stabile, prove, tempi per fase, salvataggi e compatibilità.
+- [x] M0 · Piano stabile, prove, tempi per fase, salvataggi e compatibilità.
 - [ ] M1 · Ordine delle opzioni, soluzione accessibile, prossima lezione.
 - [ ] M1.1 · Profondità, esclusioni, sostituzioni e rivalutazione delle prove.
 - [ ] M2 · Sessioni da 50 e 90 minuti, lingua, esercizi e varianti.
@@ -20,3 +20,5 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - Base pulita, nessun cambiamento rispetto alla roadmap. Node 24.18.0, npm ci, controllo TypeScript riuscito e 94 test di partenza superati.
 - SQLite isolato, provider simulato, verifica browser e build di produzione da eseguire dopo l'integrazione.
 - Il pilota sulle prime dieci sessioni reali richiede l'uso da parte dello studente. Le prove sintetiche non misurano il guadagno didattico.
+- M0. Test dedicati per piano salvato, risposte indicizzate, attribuzione del tempo, chiusura e conflitti di revisione. Aggiunte verifiche browser per pausa e interruzione.
+- M0 verificata sulla copia in staging. TypeScript e 98 test superati.

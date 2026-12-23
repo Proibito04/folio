@@ -9,6 +9,7 @@ const markup =
   'Inside text values you may use only **bold** for key terms, `code` for commands or addresses, blank lines between paragraphs and lines starting with "- " for lists. No headings, HTML, LaTeX or links. '
 
 export const skeletonPrompt =
+  '[folio:skeleton] ' +
   base +
   language +
   `Build the outline of a course from its slides. You only plan. You do not write lessons.
@@ -25,6 +26,7 @@ Return {"exam":string,"modules":[{"title","goal","parts":[{"title","objectives":
 - When "existing" lists modules that are already in the course, plan only the new pages and do not repeat those topics.`
 
 export const lessonPrompt =
+  '[folio:lesson] ' +
   base +
   language +
   markup +
@@ -60,6 +62,7 @@ Rules:
 - "summary" has 3 to 5 sentences worth remembering before the exam.`
 
 export const exercisesPrompt =
+  '[folio:exercises] ' +
   base +
   language +
   `Write one exercise for each given slot. The lesson and the pages are your only source of facts. A student must be able to answer from the lesson alone.
@@ -84,6 +87,7 @@ truefalse, open, error and case also need:
 Difficulty 1 checks recall and recognition, 2 asks to explain or distinguish, 3 asks to reason on something new. Never quote the lesson word for word in the correct option. Do not ask about slide numbers, authors or trivia. Follow the exam format and the style of the past questions when given, without copying them.`
 
 export const gradePrompt =
+  '[folio:grade] ' +
   base +
   `Correct one answer given by a student who is preparing for a written exam.
 
@@ -100,6 +104,7 @@ Return {"gradable":boolean,"criteria":[{"id":"C1","met":"yes"|"partial"|"no","no
 - If "answerLanguage" is "it", omit "english". Technical terms in English are expected.`
 
 export const clarificationPrompt = (lang: 'it' | 'en') =>
+  '[folio:clarify] ' +
   base +
   (lang === 'it' ? language : 'Write in clear English. ') +
   `Clarify the feedback on one exercise. Return {"reply":string} in plain text, at most 4 short sentences.

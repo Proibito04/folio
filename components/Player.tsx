@@ -5,6 +5,7 @@ import { clock, shift } from '../lib/dates'
 import { finishPatch } from '../lib/lesson-clock'
 import { partMinutes, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
+import { checkpointPlace, itemIdentity, visibleSteps } from '../lib/session'
 import { statusFor } from '../lib/planner'
 import type { Attempt, Notebook, Place, Ref } from '../lib/types'
 import { ConfirmInterrupt, interruptLabel, leaveLesson, References } from './Common'
@@ -40,8 +41,13 @@ export function Player({
   const initialSeconds = useRef(place.seconds)
   const stepStarted = place.stepStarted ?? initialSeconds.current
   const all = Object.values(contents).flatMap((c) => c.exercises)
-  const steps: Step[] =
-    place.kind === 'study'
+  const steps: (Step | undefined)[] = place.plan
+    ? visibleSteps(place.plan).map((s) => {
+        if (s.phase === 'read' && s.part && contents[s.part]) return { kind: 'read', part: s.part }
+        const exercise = all.find((e) => e.id === s.exerciseId)
+        return exercise ? { kind: 'exercise', exercise } : undefined
+      })
+    : place.kind === 'study'
       ? stepsFor(place.parts, contents)
       : place.exercises.flatMap((id): Step[] => {
           const exercise = all.find((e) => e.id === id)
@@ -55,7 +61,7 @@ export function Player({
   const patch = (change: Partial<Place>) => {
     update(({ place: current }) =>
       current?.id === place.id && !activity.signal.aborted
-        ? { place: { ...current, seconds: timer.read(), ...change } }
+        ? { place: { ...checkpointPlace(current, timer.read()), ...change } }
         : undefined,
     )
   }
@@ -80,7 +86,24 @@ export function Player({
     // Grading can end after the student has left this step or lesson, but not after saving or interrupting it.
     if (activity.signal.aborted) return
     update(({ course, place: current }) => {
+      const previous = course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === e.id)
       const attempt: Attempt = {
+        ...itemIdentity(e),
+        origin: place.quick
+          ? 'quick'
+          : place.kind === 'review'
+            ? 'review'
+            : e.quick
+              ? 'inline'
+              : e.purpose === 'recap' || e.purpose === 'joint'
+                ? 'recap'
+                : 'practice',
+        firstSubmission: !previous,
+        retryOf: previous?.id,
+        previousAssistance: !!previous || value.assisted,
+        knowledge: e.knowledge,
+        linkedObjectiveId: e.linkedObjectiveId,
+        dueBefore: place.verification?.due,
         ...value,
         id: crypto.randomUUID(),
         sessionId: place.id,
@@ -99,9 +122,8 @@ export function Player({
         const inputs = { ...current.inputs }
         delete inputs[e.id]
         change.place = {
-          ...current,
+          ...checkpointPlace(current, timer.read()),
           inputs,
-          seconds: Math.max(current.seconds, timer.read()),
           draft: current.step === index ? undefined : current.draft,
         }
       }
@@ -158,7 +180,7 @@ export function Player({
     activity.abort()
   }
   function moveTo(step: number) {
-    patch({ step, stepStarted: timer.read(), draft: undefined, inputs: undefined, consulted: undefined })
+    patch({ step, stepStarted: timer.read(), draft: undefined, inlineId: undefined, consulted: undefined })
   }
   function advance() {
     if (last) {
@@ -198,7 +220,7 @@ export function Player({
       </div>
       <div className="steps">
         {steps.map((s, i) => (
-          <span key={i} className={i <= index ? 'on' : ''} data-read={s.kind === 'read' || undefined} />
+          <span key={i} className={i <= index ? 'on' : ''} data-read={s?.kind === 'read' || undefined} />
         ))}
       </div>
       <article className={'panel ' + styles.sheet} key={index}>
@@ -211,7 +233,21 @@ export function Player({
               id={'l-' + step.part}
               check={(slot) => {
                 const exercise = contents[step.part].exercises.find((e) => e.id === slot.id)
-                return exercise && card(exercise)
+                return (
+                  exercise &&
+                  (!place.plan || place.plan.some((s) => s.exerciseId === exercise.id)) && (
+                    <div
+                      onFocusCapture={() => {
+                        if (place.inlineId !== exercise.id) patch({ inlineId: exercise.id })
+                      }}
+                      onBlurCapture={(ev) => {
+                        if (!ev.currentTarget.contains(ev.relatedTarget)) patch({ inlineId: undefined })
+                      }}
+                    >
+                      {card(exercise)}
+                    </div>
+                  )
+                )
               }}
             />
             {sources(uniqueRefs(part?.objectives.flatMap((o) => o.refs) ?? []))}
@@ -244,7 +280,7 @@ export function Player({
               : last
                 ? 'Termina'
                 : step.kind === 'read'
-                  ? next.kind === 'read'
+                  ? next?.kind === 'read'
                     ? 'Leggi la parte successiva'
                     : 'Passa agli esercizi'
                   : 'Avanti'}
