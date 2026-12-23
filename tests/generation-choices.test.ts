@@ -28,6 +28,9 @@ test('all six Fisher–Yates outcomes keep complete records and may preserve the
 test('reject position clues in instructions, options, explanations and hints before shuffling', () => {
   for (const clue of [
     'Both A and C',
+    'Both (A) and (C)',
+    'B is correct',
+    'La risposta è C',
     'All of the above',
     'Options A and B',
     'la seconda risposta',

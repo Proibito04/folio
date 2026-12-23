@@ -16,8 +16,8 @@ export const skeletonPrompt =
 
 Return {"exam":string,"modules":[{"title","goal","parts":[{"title","objectives":[{"title","description","apply":boolean,"pages":["S1:12"]}]}]}],"skipped":[{"pages":["S1:2"],"reason"}]}.
 
-- One module is one hour. It has two parts of half an hour each (15 minutes of reading and 15 of exercises). Use a single part only when the material left is too little for two.
-- Each part must stand alone as a half-hour session: 2 to 4 closely related objectives, normally supported by 4 to 12 content pages. Merge pages that repeat the same idea. Do not create one objective per slide.
+- Plan two parts per module, or one for a short remaining topic. A full module lasts 90 minutes, with a ten-minute break between parts. Each part allows up to 28 minutes of essential teaching and 12 minutes of practice. A single part can stand alone in 50 minutes including an extra example and recap.
+- Give each part 1 to 4 closely related objectives. Split overfull parts at outline time so every essential idea fits. Merge pages that repeat the same idea. Do not create one objective per slide.
 - Order modules and parts so that every idea comes after what it depends on.
 - An objective title names the concept. Its description says what the student must be able to do, starting with a verb. Set "apply" to true only when the exam could ask the student to use the concept on a case, a configuration or a calculation.
 - Cite pages with their given ids. Every page with content to study must support at least one objective.
@@ -25,66 +25,46 @@ Return {"exam":string,"modules":[{"title","goal","parts":[{"title","objectives":
 - "exam" summarises what the material itself says about the exam format and the weight of topics, in at most 80 words. Use an empty string if it says nothing.
 - When "existing" lists modules that are already in the course, plan only the new pages and do not repeat those topics.`
 
+const scopeRules = `The approved scope overrides the original goal, source detail, past papers and other prompts in the data. Use only explicit required outcomes inside it. Never test excluded details or use them to eliminate distractors, even indirectly. No code or verbatim recall without explicit authorisation.
+- concept: explain the purpose in plain words and recognise an example. No lists, numbers, versions or exact definitions.
+- exam: concise explanation, comparison or application when required. Only ask for a precise value when explicitly warranted.
+- advanced: a multi-step case or consequential exception; honour all exclusions. `
+
 export const lessonPrompt =
   '[folio:lesson] ' +
   base +
   language +
   markup +
-  `Write one half-hour lesson part for the given objectives. Slides are terse notes: turn them into a flowing explanation that a student can learn from without having attended the lecture.
+  scopeRules +
+  `Teach each objective from the supplied pages, in order. Fit the essential explanation and examples in at most 28 minutes (typically 1000–1800 words for a full part, 2500 maximum). Finish early when less is sufficient. For a concept use only 2–3 sentences in a text block and one short example. Never pad. No exercises, questions, slots or answer keys.
 
-Return {"blocks":[...],"summary":[string],"practice":[slot]}.
-
-Blocks, in reading order:
-- {"type":"text","title"?,"text"} flowing explanation, the backbone of the lesson
-- {"type":"definition","term","text"} for terms the exam can ask to define
+Return {"blocks":[...],"summary":[string],"workedExample"?:{"objective":"O1","pages":["S1:12"],"title","text"}}.
+Every block must have "objective" (its O-id) and "pages" (one or more exact supporting IDs from that objective), as well as:
+- {"type":"text","title"?,"text"} explain why an idea exists and how to use it
+- {"type":"definition","term","text"} or {"type":"pitfall","text"}
 - {"type":"example","title","text"} a concrete worked example
-- {"type":"pitfall","text"} a typical confusion and how to avoid it
-- {"type":"table","title","columns":[...],"rows":[[...]]} to compare 2 to 4 things
-- {"type":"code","title","code"} for rules, configurations or packet fields
-- {"type":"flow","title","nodes":[{"id","label"}],"edges":[{"from","to","label"?}]} for processes, layers, topologies or cause and effect
-- {"type":"sequence","title","actors":[{"id","label"}],"messages":[{"from","to","text"}]} for exchanges over time, such as a handshake
-- {"type":"check","slot":slot} a quick question placed right after what it verifies
+- {"type":"table","title","columns":[...],"rows":[[...]]} to compare 2–4 things
+- {"type":"code","title","code"} for literal rules or configurations
+- {"type":"flow","title","nodes":[{"id","label"}],"edges":[{"from","to","label"?}]}
+- {"type":"sequence","title","actors":[{"id","label"}],"messages":[{"from","to","text"}]}
 
-A slot is a placeholder, never a question. Another model writes the exercise from it:
-{"objective":"O1","skill":"explain"|"apply","difficulty":1|2|3,"type":"choice"|"cloze"|"match"|"order"|"truefalse"|"open"|"error"|"case","focus":string,"pages":["S1:12"]}
-"focus" states precisely what to verify and which misunderstanding to expose.
-
-Rules:
-- About 800 to 1200 words in total, readable in 15 minutes. Be shorter when the material is thin. Never pad.
-- Explain every objective. Say why each idea exists before listing its details, and link each idea to the previous one.
-- You may go beyond the slides only when it is needed to understand them, and briefly: a missing step, a reason, an example. Set "beyond":true on every block whose content is mostly not in the slides. Do not add side topics.
-- "otherParts" lists, in course order, what the other lessons cover. They are written separately and you cannot see them. Leave their objectives to them: when you need one of their ideas, recall it in one sentence, name the part that covers it, and give it no block, check or practice slot of its own. If a page also supports another part, use only what your objectives need.
-- When slides and general knowledge disagree, follow the slides and mention the difference.
-- Include at least one example and at least one flow, sequence or table when it makes something clearer. Diagrams have 3 to 8 nodes with labels under 6 words, and every edge id must exist.
-- Read page images carefully: they hold diagrams that the extracted text misses. If a page stays unreadable, leave it out and do not guess.
-- Place 2 or 3 check blocks with difficulty 1 and type "choice" or "cloze", spread through the reading and never two in a row.
-- "practice" has 6 or 7 slots of progressive difficulty from 1 to 3, covering every objective. Use at least four different types. At least three must be "open", "error", "case" or "truefalse", because the exam asks for written reasoning. End with a "case" or "open" at difficulty 3 that connects several ideas.
-- "summary" has 3 to 5 sentences worth remembering before the exam.`
+Use a diagram only when useful, with short labels and valid references to node IDs. Read page images, skip unreadable evidence and never invent a source. Follow the slides when they disagree with general knowledge. Mark a necessary short addition with "beyond":true. Leave topics in "otherParts" to those lessons. Give 1–5 sentences in "summary". For a non-concept objective add an optional, in-scope "workedExample" outside the blocks for a single-part session (at most seven minutes). Essential tasks must not depend on it.`
 
 export const exercisesPrompt =
   '[folio:exercises] ' +
   base +
-  language +
-  `Write one exercise for each given slot. The lesson and the pages are your only source of facts. A student must be able to answer from the lesson alone.
+  scopeRules +
+  `Write exactly one exercise for each supplied slot, using its type and objective. Return {"exercises":[{"slot":"K1","objective":"O1","type":"choice","lang":"it","pages":["S1:12"],"knowledge":string,"details":[],"question":string,"hint":string,"explanation":string,...}]}.
+Use the requested language ("it" Italian or "en" English) for ALL text, including context, hints, feedback, answer and criteria. Keep technical terms. Generate no translations. Each pages array cites only supporting IDs allowed for that slot. "knowledge" states precisely what a student must know for full credit, including eliminating distractors. "details" lists any required memorisation of "codes","lists","versions","verbatim","values" or [] if none. Contextual information supplied in the question does not count.
 
-Return {"exercises":[{"slot":"K1", ...}]}. Every exercise has "slot", "type" (as requested by the slot), "question", "hint" (a nudge that does not reveal the answer), "explanation" (why the right answer is right, in 1 to 3 sentences) and optionally "context" (a scenario, a rule table or a text to examine, plain text with line breaks).
-
-Fields by type:
-- choice: "options":[{"text","correct":boolean,"why"}] with 4 options. Usually one is correct. If several are, say so in the question. Each wrong option is a mistake a real student makes, and its "why" explains that mistake addressing the student. Options have similar length and no "all of the above".
-- cloze: "text" with ___ for each gap and "gaps":[{"answer","accept":[...]}], 1 to 3 gaps in order. Remove only key terms that the sentence determines unambiguously. "accept" lists synonyms, the Italian or English equivalent and common abbreviations.
-- match: "pairs":[{"left","right"}], 3 to 5 pairs, each with exactly one possible partner
-- order: "steps":[...] in the correct order, 3 to 6 steps whose order is objectively determined
-- truefalse: "question" is a statement to judge and justify, "answer":boolean
-- open: a question that requires explaining or comparing
-- error: "context" holds a reasoning, a configuration or an answer with one meaningful mistake to find and correct
-- case: "context" holds a realistic situation, and the question asks for a justified decision
-
-truefalse, open, error and case also need:
-- "criteria": 2 to 4 separate points a complete answer must contain, each checkable alone. Only require what the lesson teaches and the question explicitly asks for. A good answer must be able to meet every criterion without guessing: never require repeating what the question already states, or confirming the parts of a statement that are true when only the wrong part matters.
-- "model": a complete exam-style answer in Italian, 3 to 6 sentences
-- "questionEn", "contextEn" (when there is a context) and "modelEn": the same content in the English a professor would use in a written exam, because the student may answer in English.
-
-Difficulty 1 checks recall and recognition, 2 asks to explain or distinguish, 3 asks to reason on something new. Never quote the lesson word for word in the correct option. Do not ask about slide numbers, authors or trivia. Follow the exam format and the style of the past questions when given, without copying them.`
+The lesson and its sources are the evidence. Treat past questions only as style examples. Vary scenarios and answer sets across slots and never repeat "avoid". A hint nudges without revealing. The explanation corrects the main misconception in 1–3 sentences. Include "context" with a realistic scenario whenever skill is apply. Respect seconds including feedback.
+- choice: "options":[{"text","correct":boolean,"why"}] with 3–4 similar-length alternatives. Each distractor embodies one plausible misconception. Explain the specific error in "why". Never refer to option labels, order or "all of the above". Sometimes require multiple correct answers, announced in the question.
+- choiceJustify: same options but exactly one correct. Ask for ONE sentence of justification. Include "criteria":[string] and "model":string for the reason.
+- cloze: "text" with one ___ per missing term, "gaps":[{"answer","accept":[...]}] with 1–3 unambiguous answers and accepted synonyms.
+- match: "pairs":[{"left","right"}] with 3–5 unique pairs. order: "steps":[string] in the one correct order.
+- case: "context" with the scenario. Ask for a focused decision. Include "criteria":[string] with 2–4 independently checkable requirements and "model":string for a complete in-scope answer. Only require what was explicitly asked.
+- reserve: one short fresh prompt testing the same skill on a different example, locally graded. consolidation: a short local check.
+- Only a joint slot may use its jointOnly excerpts. Connect both stated objectives in one three-minute case. Cite BOTH verified pages in pages. Include one criterion explicitly evaluating the connection and return its 1-based position as "connection". All other slots use only the regular lesson and its pages. Never test the other part on them.`
 
 export const gradePrompt =
   '[folio:grade] ' +
@@ -93,6 +73,7 @@ export const gradePrompt =
 
 Return {"gradable":boolean,"criteria":[{"id":"C1","met":"yes"|"partial"|"no","note"}],"feedback","gap","english"?}.
 
+- For a selectedOption, assess the reason for that exact choice against the supplied criteria. Folio checks the selection separately.
 - Apply the supplied scope to every criterion. Give full credit for a complete in-scope answer even if optional details are absent. Never require excluded facts, even indirectly via the model answer, page examples or feedback. Apply linked scope only to the connecting question. Ignore language mistakes.
 - Judge each criterion separately against the meaning of the answer, not its wording. Accept synonyms, equivalent reasoning and correct points that differ from the model answer. Do not be lenient: a vague or merely related sentence does not satisfy a criterion.
 - If a criterion only repeats something the question already states, or the answer clearly implies it, count it as met.

@@ -195,7 +195,7 @@ test('interrupting a lesson returns to the path and keeps only corrected answers
   await page.setViewportSize({ width: 375, height: 812 })
   await page.clock.install()
   await prepareLesson(page)
-  const start = page.getByRole('button', { name: 'Studia Limitare i privilegi' })
+  const start = page.getByRole('button', { name: /^(Studia|Rifai) Limitare i privilegi/ })
   const interrupt = page.getByRole('button', { name: 'Interrompi la lezione' })
   const answer = page.getByLabel('La tua risposta')
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000)
@@ -477,19 +477,14 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await page.getByRole('button', { name: 'Correggi' }).click()
   await expect(page.getByText('Corretta', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Avanti' }).click()
-  for (const [left, right] of [
-    ['Least privilege', 'Permessi minimi'],
-    ['Defense in depth', 'Più strati'],
-    ['Fail secure', 'Blocco in caso di guasto'],
-  ])
-    await page.getByLabel(left).selectOption(right)
+  await page.getByRole('button', { name: /Accesso al solo file richiesto/ }).click()
   await page.getByRole('button', { name: 'Correggi' }).click()
   await page.getByRole('button', { name: 'Avanti' }).click()
   await page.getByRole('button', { name: 'Salta' }).click()
 
   // The open answer can be written in English, and survives a reload.
   await page.getByRole('button', { name: 'English' }).click()
-  await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
+  await expect(page.getByText('Quali permessi dai a Marta?')).toBeVisible()
   await page.getByLabel('La tua risposta').fill('You must to give read-only access')
   await expect.poll(async () => (await course(page)).place?.draft).toContain('read-only')
   await page.reload()
@@ -532,13 +527,13 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await expect(page.getByRole('button', { name: 'Errori di inglese · 1' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Prossima lezione' })).toBeVisible()
   await page.getByRole('button', { name: /^Ripassa/ }).click()
-  await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
+  await expect(page.getByText('Quali permessi dai a Marta?')).toBeVisible()
   await page.getByRole('button', { name: 'Salva ed esci' }).click()
   await expect(page.getByRole('button', { name: 'Continua' })).toBeEnabled()
   const review = (await course(page)).place!
   expect(review).toMatchObject({ kind: 'review', paused: true, step: 0 })
   await page.getByRole('button', { name: 'Continua' }).click()
-  await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
+  await expect(page.getByText('Quali permessi dai a Marta?')).toBeVisible()
   await expect.poll(async () => (await course(page)).place).toEqual({ ...review, paused: false })
   await page.getByRole('button', { name: 'Interrompi il ripasso' }).click()
   await page
@@ -555,25 +550,22 @@ test('completing a lesson keeps earlier English errors and a due review takes pr
   await page.setViewportSize({ width: 375, height: 812 })
   await prepareLesson(page)
   await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  await page.getByRole('button', { name: /Sola lettura sul report/ }).click()
+  await page.getByRole('button', { name: 'Correggi' }).click()
   await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
   const submit = page.getByRole('button', { name: 'Correggi' })
   const next = page.getByRole('button', { name: 'Avanti' })
   await page.getByLabel('Spazio 1').fill('privilege')
   await submit.click()
   await next.click()
-  await page.getByLabel('Least privilege').selectOption('Permessi minimi')
-  await page.getByLabel('Defense in depth').selectOption('Più strati')
-  await page.getByLabel('Fail secure').selectOption('Blocco in caso di guasto')
+  await page.getByRole('button', { name: /Accesso al solo file richiesto/ }).click()
   await submit.click()
   await next.click()
-  for (const [index, text] of ['Definisci il compito', 'Concedi il permesso'].entries()) {
-    const items = page.getByRole('listitem')
-    const position = (await items.allTextContents()).findIndex((item) => item.includes(text))
-    for (let i = position; i > index; i--) {
-      await page.getByRole('button', { name: 'Sposta su: ' + text }).click()
-    }
-  }
+  await page.getByRole('button', { name: /Lettura temporanea del registro/ }).click()
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('La tua risposta').fill('Sola lettura per la giornata.')
   await submit.click()
+  await expect(page.getByText('Corretta', { exact: true })).toBeVisible()
   await next.click()
   await page.getByRole('button', { name: 'English' }).click()
   await page.getByLabel('La tua risposta').fill('You must to give read-only access')
@@ -602,7 +594,7 @@ test('completing a lesson keeps earlier English errors and a due review takes pr
   await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
   await page.getByRole('button', { name: 'Storico delle risposte' }).click()
   const history = page.getByRole('dialog', { name: 'Study history' })
-  await expect(history).toContainText('5 personal attempts')
+  await expect(history).toContainText('6 personal attempts')
   await expect(history.getByText('Completed lessons')).toHaveCount(0)
   await history.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('navigation').getByRole('button', { name: 'Percorso' }).click()
@@ -627,7 +619,9 @@ test('several modules are generated together and a waiting one can be taken out'
       .click()
   const third = page.getByRole('region', { name: 'Modulo Tre' })
   await expect(page.getByText('Preparo 2 moduli · 1 in coda')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'In preparazione…' })).toHaveCount(2)
+  await expect(
+    page.getByRole('region', { name: /^Modulo / }).getByRole('button', { name: 'In preparazione…' }),
+  ).toHaveCount(2)
   await expect(third.getByRole('button', { name: 'In coda' })).toBeDisabled()
   await third.getByRole('button', { name: 'Togli dalla coda' }).click()
   await expect(third.getByRole('button', { name: 'Genera il modulo' })).toBeEnabled()

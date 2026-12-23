@@ -1,7 +1,7 @@
 import { scopedContents, requiresApplication } from './scope'
 import type { Contents } from './path'
 import type { Exercise } from './path-schema'
-import type { Attempt, Course, Place, PlanStep, Run } from './types'
+import type { Attempt, Course, Notebook, Place, PlanStep, Run } from './types'
 
 export const visibleSteps = (plan: PlanStep[]) => plan.filter((s) => s.phase !== 'inline')
 export function studySubmission(a: Attempt) {
@@ -13,7 +13,13 @@ export function questionStep(e: Exercise, part?: string, review = false): PlanSt
     exerciseId: e.id,
     part,
     objectiveId: e.objectiveId,
-    phase: review ? 'review' : e.quick ? 'inline' : 'practice',
+    phase: review
+      ? 'review'
+      : e.purpose === 'recap' || e.purpose === 'joint'
+        ? 'recap'
+        : e.quick
+          ? 'inline'
+          : 'practice',
     required: review || (e.required ?? !e.quick),
     seconds: e.seconds ?? (e.quick ? 60 : 'criteria' in e ? 360 : 120),
   }
@@ -29,23 +35,94 @@ export function buildPlan(
 ): PlanStep[] {
   const answered = new Set(attempts.filter(studySubmission).map((a) => a.exerciseId))
   const ready = parts.filter((p) => contents[p])
-  const reading = ready.map((part): PlanStep => ({
-    id: 'read:' + part,
-    part,
-    phase: 'read',
-    required: true,
-    seconds: Math.round((minutes * 30) / ready.length),
-  }))
-  const work = ready.flatMap((part) =>
+  const full = ready.length === 2 && minutes === 90
+  // A joint recap belongs to this run. If it cannot be sourced use the
+  // eligible part's own recap once and explicitly identify its narrower scope.
+  const recaps = ready.flatMap((part) =>
     contents[part].exercises
-      .filter((e) => !remaining || (requiredStudy(e) && !answered.has(e.id)))
-      .map((e) => questionStep(e, part)),
+      .filter((e) => e.purpose === 'recap' || e.purpose === 'joint')
+      .map((e) => ({ e, part })),
   )
-  return remaining
-    ? work.map((s) => (s.phase === 'inline' ? { ...s, phase: 'practice' as const } : s))
-    : [...reading, ...work]
+  const recap =
+    (full && recaps.find(({ e }) => e.purpose === 'joint')) ||
+    recaps.findLast(({ e }) => e.purpose === 'recap')
+  const plan: PlanStep[] = []
+  let written = !!recap
+  for (const [index, part] of ready.entries()) {
+    const exercises = contents[part].exercises
+    const core = exercises.filter((e) => !e.purpose || e.purpose === 'core' || e.purpose === 'inline')
+    const conceptOnly = core.length > 0 && core.every((e) => e.depth === 'concept')
+    if (!remaining)
+      plan.push({
+        id: 'read:' + part,
+        part,
+        phase: 'read',
+        required: true,
+        seconds: conceptOnly ? Math.min(28, core.length * 3) * 60 : (full ? 28 : 35) * 60,
+      })
+    let budget = 540
+    for (const e of core) {
+      if (remaining && (!requiredStudy(e) || answered.has(e.id))) continue
+      const step = questionStep(e, part)
+      // A new plan may reuse an old bilingual lesson. Keep every item
+      // addressable via remaining work, but never stack long answers.
+      if ('criteria' in e && e.type !== 'choiceJustify') {
+        if (written) continue
+        written = true
+        step.seconds = full ? 180 : 360
+      } else {
+        if (step.seconds > budget) continue
+        budget -= step.seconds
+      }
+      if (remaining && step.phase === 'inline') step.phase = 'practice'
+      plan.push(step)
+    }
+    if (full && !index && !remaining) {
+      const consolidation = exercises.find((e) => e.purpose === 'consolidation')
+      if (consolidation && !(written && !recap))
+        plan.push({ ...questionStep(consolidation, part), seconds: 180, required: false })
+      plan.push({ id: 'break', phase: 'break', seconds: 600, required: false })
+    }
+  }
+  if (recap && !remaining)
+    plan.push({
+      ...questionStep(recap.e, recap.part),
+      seconds: full ? 180 : 360,
+      reason:
+        recap.e.purpose === 'joint'
+          ? 'Riepilogo delle due parti'
+          : full
+            ? 'Riepilogo della sola parte disponibile'
+            : 'Riepilogo della parte',
+    })
+  else if (
+    !remaining &&
+    !written &&
+    ready.length &&
+    ready.every((p) => contents[p].exercises.some((e) => e.depth === 'concept'))
+  )
+    plan.push({ id: 'oral', phase: 'oral', required: false, seconds: 60 })
+  return plan
 }
 
+export function pendingRecaps(book: Notebook, contents: Contents): PlanStep[] {
+  const available = new Set(Object.values(contents).flatMap((c) => c.exercises.map((e) => e.id)))
+  const submitted = new Set(book.course.attempts.filter((a) => a.origin === 'recap').map((a) => a.exerciseId))
+  const pending = new Map<string, PlanStep>()
+  for (const run of book.runs ?? [])
+    for (const step of run.steps)
+      if (
+        step.phase === 'recap' &&
+        run.missed.includes(step.id) &&
+        available.has(step.id) &&
+        !submitted.has(step.id)
+      )
+        pending.set(step.id, step)
+  return Array.from(pending.values())
+}
+export function estimatePlan(plan: PlanStep[]) {
+  return Math.ceil(plan.reduce((seconds, s) => seconds + s.seconds, 0) / 60)
+}
 export function startPlace(
   place: Place,
   contents: Contents,
@@ -63,7 +140,19 @@ export function startPlace(
           const e = all.find((e) => e.id === id)
           return e ? [questionStep(e, undefined, true)] : []
         })
-  return { ...place, plan, remaining, minutes, startedAt: now, timing: {} }
+  const full = plan.some((s) => s.phase === 'break')
+  const next = {
+    ...place,
+    plan,
+    remaining,
+    minutes,
+    startedAt: now,
+    timing: {},
+    deadline: minutes ? now + minutes * 60000 : undefined,
+    breakAt: full ? now + 40 * 60000 : undefined,
+    breakUntil: full ? now + 50 * 60000 : undefined,
+  }
+  return next
 }
 
 /** Exactly one bucket gets each delta, including feedback. Wall time never accrues here. */
@@ -93,7 +182,12 @@ export function closeRun(
     planned: (place.minutes ?? 0) * 60,
     seconds,
     elapsed:
-      place.startedAt === undefined ? seconds : Math.max(0, Math.floor((now - place.startedAt) / 1000)),
+      place.startedAt === undefined
+        ? seconds
+        : Math.max(
+            0,
+            Math.floor(((place.elapsedBefore ?? 0) + (place.exitedAt ?? now) - place.startedAt) / 1000),
+          ),
     steps: plan,
     timing,
     missed: plan
@@ -192,4 +286,35 @@ export function reconcilePlan(course: Course, place: Place, raw: Contents): Plac
 }
 export function requiredStudy(e: Exercise) {
   return (!e.purpose || e.purpose === 'core' || e.purpose === 'inline') && (e.required ?? !e.quick)
+}
+
+/** The wall clock includes feedback, suspension and the scheduled break.
+ * The active clock is stopped during the break and once the block expires. */
+export function boundary(place: Place, now: number) {
+  const steps = visibleSteps(place.plan ?? [])
+  const rest = steps.findIndex((s) => s.phase === 'break')
+  const inA = rest >= 0 && place.step <= rest
+  const pause = inA && (rest === place.step || (place.breakAt !== undefined && now >= place.breakAt))
+  const expired = place.deadline !== undefined && now >= place.deadline
+  return { rest, pause, expired, canResume: pause && now >= (place.breakUntil ?? 0) }
+}
+export function resumeBlock(place: Place, now = Date.now()): Place {
+  const { exitedAt, deadline, startedAt, breakAt, breakUntil } = place
+  if (!deadline || !startedAt || (!exitedAt && now < deadline)) return { ...place, paused: false }
+  const elapsed = Math.max(0, Math.min(deadline, exitedAt ?? now) - startedAt)
+  const { rest } = boundary(place, now)
+  const inA = rest >= 0 && place.step < rest
+  const inBreak = rest >= 0 && place.step === rest
+  const duration = inA ? 90 : rest >= 0 ? 40 : (place.minutes ?? 50)
+  const wait = inBreak ? Math.max(0, (breakUntil ?? 0) - now) : 0
+  return {
+    ...place,
+    paused: false,
+    startedAt: now,
+    exitedAt: undefined,
+    elapsedBefore: (place.elapsedBefore ?? 0) + elapsed,
+    deadline: now + duration * 60000 + wait,
+    breakAt: inA ? now + 40 * 60000 : breakAt,
+    breakUntil: inA ? now + 50 * 60000 : breakUntil,
+  }
 }

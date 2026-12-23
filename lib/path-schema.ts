@@ -12,6 +12,7 @@ const beyond = z.boolean().optional()
 
 export const exerciseTypes = [
   'choice',
+  'choiceJustify',
   'cloze',
   'match',
   'order',
@@ -43,7 +44,7 @@ export const skeletonOutput = z.object({
                   }),
                 )
                 .min(1)
-                .max(6),
+                .max(4),
             }),
           )
           .min(1)
@@ -55,14 +56,6 @@ export const skeletonOutput = z.object({
   skipped: z.array(z.object({ pages, reason: text(300) })).max(100),
 })
 
-const slotOutput = z.object({
-  objective: z.string().trim().max(10),
-  skill: z.enum(['explain', 'apply']),
-  difficulty: z.number().int().min(1).max(3),
-  type: z.enum(exerciseTypes),
-  focus: text(400),
-  pages,
-})
 const contentBlocks = [
   z.object({
     type: z.literal('text'),
@@ -121,20 +114,22 @@ function connected(block: { type: string } & Record<string, unknown>, ctx: z.Ref
   }
 }
 
+const citation = z.object({ objective: text(10), pages: pages.min(1) })
 export const lessonOutput = z.object({
   blocks: z
-    .array(
-      z
-        .discriminatedUnion('type', [
-          ...contentBlocks,
-          z.object({ type: z.literal('check'), slot: slotOutput }),
-        ])
-        .superRefine(connected),
-    )
-    .min(4)
+    .array(z.intersection(z.discriminatedUnion('type', contentBlocks).superRefine(connected), citation))
+    .min(1)
     .max(40),
-  summary: z.array(text(400)).min(2).max(7),
-  practice: z.array(slotOutput).min(3).max(10),
+  summary: z.array(text(400)).min(1).max(7),
+  workedExample: citation.extend({ title: text(160), text: text(3000) }).optional(),
+})
+
+export const exerciseEvidence = citation.extend({
+  slot: text(10),
+  lang: z.enum(['it', 'en']),
+  knowledge: text(500),
+  details: z.array(z.enum(['codes', 'lists', 'versions', 'verbatim', 'values'])).max(5),
+  connection: z.number().int().min(1).max(5).optional(),
 })
 
 const shared = {
@@ -143,39 +138,44 @@ const shared = {
   hint: text(500),
   explanation: text(1500),
 }
-// Open work is written so the student can also face it in English, as in the exam.
+// Older, bilingual lessons keep their English question and key.
 const reasoned = {
   ...shared,
-  questionEn: text(1500),
+  questionEn: text(1500).optional(),
   contextEn: z.string().trim().max(3000).optional(),
   criteria: z.array(text(400)).min(1).max(5),
   model: text(2500),
-  modelEn: text(2500),
+  modelEn: text(2500).optional(),
 }
-const unique = (items: string[]) => new Set(items.map((s) => s.toLowerCase())).size === items.length
+const unique = (items: string[]) =>
+  new Set(items.map((s) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' '))).size === items.length
+
+const options = z
+  .array(z.object({ text: text(500), correct: z.boolean(), why: text(600) }))
+  .min(3)
+  .max(6)
+  .refine((o) => o.some((x) => x.correct) && o.some((x) => !x.correct), 'Mix right and wrong options')
+  .refine((o) => unique(o.map((x) => x.text)), 'Options must differ')
+const choiceSchema = z.object({ ...shared, options })
+const independent = (item: z.infer<typeof choiceSchema>) =>
+  !positionDependent(
+    item.question,
+    item.context ?? '',
+    item.hint,
+    item.explanation,
+    ...item.options.flatMap((o) => [o.text, o.why]),
+  )
+const positionMessage = 'Never refer to option labels or relative positions'
+
 export const exerciseBody = z.discriminatedUnion('type', [
+  choiceSchema.extend({ type: z.literal('choice') }).refine(independent, positionMessage),
   z
     .object({
-      type: z.literal('choice'),
-      ...shared,
-      options: z
-        .array(z.object({ text: text(500), correct: z.boolean(), why: text(600) }))
-        .min(3)
-        .max(6)
-        .refine((o) => o.some((x) => x.correct) && o.some((x) => !x.correct), 'Mix right and wrong options')
-        .refine((o) => unique(o.map((x) => x.text)), 'Options must differ'),
+      type: z.literal('choiceJustify'),
+      ...reasoned,
+      options: options.refine((o) => o.filter((x) => x.correct).length === 1, 'Exactly one answer'),
     })
-    .refine(
-      (item) =>
-        !positionDependent(
-          item.question,
-          item.context ?? '',
-          item.hint,
-          item.explanation,
-          ...item.options.flatMap((o) => [o.text, o.why]),
-        ),
-      'Never refer to option labels or relative positions',
-    ),
+    .refine((item) => independent(item) && !positionDependent(...item.criteria, item.model), positionMessage),
   z
     .object({
       type: z.literal('cloze'),
@@ -263,6 +263,8 @@ export interface Slot {
   depth?: DepthLevel
   scopeRevision?: number
   linkedObjectiveId?: string
+  linkedRevision?: number
+  connection?: number
   id: string
   objectiveId: string
   skill: 'explain' | 'apply'
@@ -275,6 +277,7 @@ type ContentBlock = z.infer<(typeof contentBlocks)[number]>
 export type Block = (ContentBlock | { type: 'check'; slot: Slot }) & { refs?: Ref[]; objectiveId?: string }
 export interface LessonContent {
   blocks: Block[]
+  workedExample?: { title: string; text: string; refs?: Ref[]; objectiveId?: string }
   summary: string[]
   practice: Slot[]
 }

@@ -63,8 +63,8 @@ export async function POST(req: Request) {
     } else {
       next = { ...workspace, books: workspace.books.map((b) => (b === found ? restarted(b) : b)) }
       // Permission to use the model, the chosen models and their reasoning are settings too.
-      const { consent, models, efforts, lang } = readPath(book)
-      const kept = JSON.stringify({ consent, models, efforts, lang })
+      const { consent, models, efforts, lang, answerLang } = readPath(book)
+      const kept = JSON.stringify({ consent, models, efforts, lang, answerLang })
       db.prepare('UPDATE paths SET data=? WHERE book=?').run(kept, book)
     }
     db.prepare('UPDATE state SET data=?, rev=rev+1 WHERE id=1').run(JSON.stringify(next))

@@ -18,6 +18,8 @@ import {
 import type { Exercise, GradeOutput, ReasonedExercise } from '../lib/path-schema'
 import type { Attempt, Course } from '../lib/types'
 import { connect, install, rules, seen } from './fake-openai.mjs'
+import { changeScope, scopedContents } from '../lib/scope'
+import { planGeneration } from '../lib/generation-plan'
 
 const data = mkdtempSync(join(tmpdir(), 'folio-path-test-'))
 const previousFetch = globalThis.fetch
@@ -103,6 +105,7 @@ beforeEach(() => {
     dropExercise: '',
     failExercisesFor: '',
     limitFor: '',
+    alter: undefined,
   })
   reset()
 })
@@ -164,18 +167,52 @@ test('a module gets lessons and exercises from the models chosen for each role',
   )
   const contents = generate.readContents('b')
   const { lesson, exercises } = contents[module.parts[0].id]
-  assert.equal(exercises.length, 5)
+  assert.equal(exercises.length, 7)
   assert.equal(exercises.filter((e) => e.quick).length, 1)
   const check = lesson.blocks.find((b) => b.type === 'check')
   assert.equal(check?.slot.id, exercises[0].id)
-  // An hour reads both parts first and then practises. Each part is gradual.
-  const steps = stepsFor(
-    module.parts.map((p) => p.id),
-    contents,
+  assert.deepEqual(
+    exercises.map((e) => e.purpose),
+    ['inline', 'core', 'core', 'core', 'recap', 'consolidation', 'reserve'],
   )
   assert.deepEqual(
-    steps.map((s) => (s.kind === 'read' ? 'read' : s.exercise.difficulty)),
-    ['read', 'read', 1, 1, 2, 3, 1, 1, 2, 3],
+    exercises.map((e) => e.type),
+    ['choice', 'cloze', 'choice', 'choiceJustify', 'case', 'choice', 'choice'],
+  )
+  for (const part of module.parts) {
+    const { lesson, exercises } = contents[part.id]
+    const essentials = exercises.filter((e) => e.purpose === 'inline' || e.purpose === 'core')
+    assert.equal(
+      essentials.reduce((total, e) => total + e.seconds!, 0),
+      540,
+    )
+    assert.equal(exercises.filter((e) => e.purpose === 'reserve').length, 1)
+    assert.deepEqual(
+      exercises.filter((e) => e.purpose === 'reserve').map((e) => e.skill),
+      ['apply'],
+    )
+    assert.ok(exercises.every((e) => e.lang === 'it' && e.knowledge && e.details && !('questionEn' in e)))
+    assert.ok(
+      lesson.blocks.every((b) => b.type === 'check' || b.refs?.[0].page === part.objectives[0].refs[0].page),
+    )
+    assert.ok(lesson.workedExample)
+  }
+  // Old paused sessions retain the original reading order even after the upgrade.
+  const legacy = Object.fromEntries(
+    module.parts.map(({ id }) => [
+      id,
+      {
+        ...contents[id],
+        exercises: contents[id].exercises.slice(0, 5).map((e) => ({ ...e, purpose: undefined })),
+      },
+    ]),
+  )
+  assert.deepEqual(
+    stepsFor(
+      module.parts.map((p) => p.id),
+      legacy,
+    ).map((s) => (s.kind === 'read' ? 'read' : s.exercise.difficulty)),
+    ['read', 'read', 2, 2, 3, 3, 2, 2, 3, 3],
   )
   // Generating again only fills what is missing.
   seen.length = 0
@@ -228,15 +265,36 @@ test('invalid JSON is repaired once and missing exercises are asked for again', 
     [false, true],
   )
   seen.length = 0
-  rules.dropExercise = 'order'
+  rules.dropExercise = 'cloze'
   const [module] = generate.readPath('b').modules
-  await generate.makeModule('b', module.id, () => {})
+  await assert.rejects(
+    generate.makeModule('b', module.id, () => {}),
+    /essenziali/,
+  )
   const second = seen.filter((s: { kind: string }) => s.kind === 'exercises').at(-1)
   assert.deepEqual(
     second.input.slots.map((s: { type: string }) => s.type),
-    ['order'],
+    ['cloze'],
   )
-  assert.equal(generate.readContents('b')[module.parts[0].id].exercises.length, 4)
+  const [a, b] = module.parts
+  assert.deepEqual(Object.keys(generate.readContents('b')), [b.id])
+  const draft = local.database().prepare('SELECT data FROM contents WHERE part=?').get(a.id)!
+  const valid: Exercise[] = JSON.parse(String(draft.data)).exercises
+  assert.equal(valid.length, 6)
+  rules.dropExercise = ''
+  seen.length = 0
+  await generate.makeModule('b', module.id, () => {})
+  assert.equal(seen.length, 1)
+  assert.deepEqual(
+    seen[0].input.slots.map((s: { type: string }) => s.type),
+    ['cloze'],
+  )
+  const saved = generate.readContents('b')[a.id].exercises
+  assert.equal(saved.length, 7)
+  assert.deepEqual(
+    saved.filter((e) => e.type !== 'cloze'),
+    valid,
+  )
 })
 
 test('a part that fails leaves the other one ready and its lesson is not written twice', async () => {
@@ -355,11 +413,23 @@ test('new material extends the path without touching finished modules', async ()
   assert.deepEqual(path.modules[1].parts[0].objectives[0].refs, [{ sourceId: 'more', page: 1 }])
 })
 
-test('an English answer gets separate language feedback and the English question', async () => {
+function installLegacyCase(part: string) {
+  const content = generate.readContents('b')[part]
+  const exercise = content.exercises.find((e) => e.type === 'case')!
+  Object.assign(exercise, {
+    lang: undefined,
+    questionEn: 'Which permissions do you give Marta?',
+    contextEn: 'Marta has to read one report today.',
+    modelEn: 'I would give read-only access until the end of the day.',
+  })
+  local.database().prepare('UPDATE contents SET data=? WHERE part=?').run(JSON.stringify(content), part)
+  return exercise
+}
+test('an English answer gets separate language feedback and the English question on a legacy lesson', async () => {
   await generate.makeSkeleton('b', false)
   const [module] = generate.readPath('b').modules
   await generate.makeModule('b', module.id, () => {})
-  const exercise = generate.readContents('b')[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+  const exercise = installLegacyCase(module.parts[0].id)
   const send = async (answer: string, lang: string) =>
     (await post({ action: 'grade', book: 'b', exercise: exercise.id, answer, lang })).json()
   const english = await send('You must to give read-only access', 'en')
@@ -397,7 +467,7 @@ test('clarifications respect consent, the current exercise and the choice to rev
   await generate.makeSkeleton('b', false)
   const [module] = generate.readPath('b').modules
   await generate.makeModule('b', module.id, () => {})
-  const exercise = generate.readContents('b')[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+  const exercise = installLegacyCase(module.parts[0].id)
   const input = {
     question: 'Puoi spiegarmi cosa manca?',
     studentAnswer: 'You must to give read-only access',
@@ -564,4 +634,255 @@ test('generation snapshots are immutable across setting changes and retries', as
     assert.equal(saved[id].generation?.lang, 'en')
     assert.ok(saved[id].exercises.every((exercise) => exercise.purpose && exercise.seconds! > 0))
   }
+})
+
+function saveCourse(updated: Course) {
+  local
+    .database()
+    .prepare('UPDATE state SET data=?')
+    .run(JSON.stringify({ current: 'b', books: [{ id: 'b', course: updated }] }))
+}
+
+test('queued English payload and slot IDs survive a later setting change', async () => {
+  await generate.startJob('b', { kind: 'skeleton', label: 'outline' }, () =>
+    generate.makeSkeleton('b', false),
+  )
+  const [module] = generate.readPath('b').modules
+  const generation = generate.captureGeneration('b', module.id, 'en')
+  const hold = () => {
+    let release!: () => void
+    const job = generate.startJob(
+      'b',
+      { kind: 'module', module: crypto.randomUUID(), label: 'wait' },
+      () =>
+        new Promise<void>((done) => {
+          release = done
+        }),
+    )
+    return { release, job }
+  }
+  const a = hold(),
+    b = hold()
+  const queued = generate.startJob(
+    'b',
+    { kind: 'module', module: module.id, generation, label: 'wait' },
+    (progress) => generate.makeModule('b', module.id, progress, generation),
+  )
+  assert.equal(generate.jobsOf('b').jobs[2].queued, true)
+  await post({ action: 'settings', book: 'b', lang: 'it' })
+  a.release()
+  b.release()
+  await Promise.all([a.job, b.job, queued])
+  assert.deepEqual(generate.jobsOf('b').jobErrors, [])
+  const requests = seen.filter((s: { kind: string }) => s.kind === 'exercises')
+  assert.deepEqual(
+    requests.map((s: { input: { language: string } }) => s.input.language),
+    ['en', 'en'],
+  )
+  const saved = generate.readContents('b')
+  for (const part of module.parts) {
+    assert.deepEqual(
+      saved[part.id].exercises.map((e) => e.id),
+      generation.slots![part.id].map((s) => s.id),
+    )
+    assert.ok(saved[part.id].exercises.every((e) => e.lang === 'en' && !('questionEn' in e)))
+  }
+  assert.equal(
+    saved[module.parts[0].id].exercises.find((e) => e.purpose === 'recap')!.question,
+    'Which permissions do you give Marta?',
+  )
+})
+
+test('repair only incompatible types, objective mappings and missing essential recaps', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  Object.assign(rules, {
+    alter: (item: Exercise, slot: Exercise) => {
+      if (slot.type === 'cloze') return { ...item, type: 'choice' }
+      if (slot.purpose === 'recap') return { ...item, objective: 'O999' }
+      return item
+    },
+  })
+  await assert.rejects(
+    generate.makeModule('b', module.id, () => {}),
+    /essenziali/,
+  )
+  assert.deepEqual(generate.readContents('b'), {})
+  const repairs = seen.filter(
+    (s: { kind: string; input: { avoid: string[] } }) => s.kind === 'exercises' && s.input.avoid.length,
+  )
+  assert.deepEqual(
+    repairs.map((s: { input: { slots: Exercise[] } }) => s.input.slots.map((o) => o.type)),
+    [['cloze', 'case'], ['case']],
+  )
+  Object.assign(rules, { alter: undefined })
+  rules.dropExercise = 'recap'
+  await assert.rejects(
+    generate.makeModule('b', module.id, () => {}),
+    /essenziali/,
+  )
+  rules.dropExercise = ''
+  await generate.makeModule('b', module.id, () => {})
+  assert.equal(Object.keys(generate.readContents('b')).length, 2)
+})
+
+test('duplicates cannot become a fresh reserve and never block a lesson', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  let first = ''
+  Object.assign(rules, {
+    alter: (item: Exercise, s: Exercise) => {
+      if (s.purpose === 'inline') first = item.question
+      if (s.purpose === 'reserve') return { ...item, question: ' ' + first.toUpperCase() + ' !!' }
+      return item
+    },
+  })
+  await generate.makeModule('b', module.id, () => {})
+  const contents = Object.values(generate.readContents('b'))
+  assert.equal(contents.length, 2)
+  assert.ok(contents.every((c) => !c.exercises.some((e) => e.purpose === 'reserve')))
+  assert.equal(seen.filter((s: { kind: string }) => s.kind === 'exercises').length, 2)
+  Object.assign(rules, { alter: undefined })
+  const id = module.parts[0].objectives[0].id
+  await generate.replaceQuestion('b', module.id, id, true)
+  assert.equal(
+    generate.readContents('b')[module.parts[0].id].exercises.filter((e) => e.purpose === 'reserve').length,
+    1,
+  )
+  seen.length = 0
+  await generate.replaceQuestion('b', module.id, id, true)
+  assert.equal(seen.length, 0)
+})
+
+test('joint recap binds two verified excerpts and requires a connection criterion', async () => {
+  const current = structuredClone(course)
+  current.sources[0].pages[2].text = 'Use more than one safeguard.'
+  saveCourse(current)
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  Object.assign(rules, {
+    alter: (item: Exercise, s: Exercise) =>
+      s.purpose === 'joint' ? { ...item, connection: undefined } : item,
+  })
+  await assert.rejects(
+    generate.makeModule('b', module.id, () => {}),
+    /essenziali/,
+  )
+  assert.deepEqual(Object.keys(generate.readContents('b')), [module.parts[0].id])
+  const last = seen.at(-1).input
+  assert.equal(last.slots.length, 1)
+  assert.deepEqual(
+    last.slots[0].jointOnly.map((s: { page: string }) => s.page),
+    ['S1:2', 'S1:3'],
+  )
+  assert.equal(last.pages.length, 1)
+  assert.equal(last.pages[0].id, 'S1:3')
+  assert.doesNotMatch(JSON.stringify(last), /SET ASIDE/)
+  Object.assign(rules, { alter: undefined })
+  await generate.makeModule('b', module.id, () => {})
+  const joint = generate.readContents('b')[module.parts[1].id].exercises.find((e) => e.purpose === 'joint')!
+  assert.equal(joint.linkedObjectiveId, module.parts[0].objectives[0].id)
+  assert.deepEqual(
+    joint.refs.map((r) => r.page),
+    [2, 3],
+  )
+  assert.equal(joint.connection, 2)
+})
+
+test('new scope rejects stale jobs, changes explicit replacements and retires old grading keys', async () => {
+  await generate.makeSkeleton('b', false)
+  const path = generate.readPath('b')
+  const [module] = path.modules
+  const [a, b] = module.parts
+  const approved = approve(course, path)
+  saveCourse(approved)
+  const snapshot = generate.captureGeneration('b', module.id)
+  const concept = { depth: 'concept' as const, excluded: [], required: '' }
+  saveCourse(changeScope(approved, {}, a, concept))
+  await assert.rejects(
+    generate.makeModule('b', module.id, () => {}, snapshot),
+    /profondità/,
+  )
+  assert.deepEqual(Object.keys(generate.readContents('b')), [b.id])
+  await generate.makeModule('b', module.id, () => {})
+  const contents = generate.readContents('b')
+  assert.deepEqual(
+    contents[a.id].exercises.map((e) => e.purpose),
+    ['core', 'reserve'],
+  )
+  assert.ok(
+    contents[a.id].exercises.every((e) => e.type === 'choice' && e.skill === 'explain' && e.seconds === 60),
+  )
+  const changed = changeScope(generate.courseOf('b'), contents, b, concept)
+  saveCourse(changed)
+  const old = contents[b.id].exercises.find((e) => e.type === 'case')!
+  seen.length = 0
+  const response = await post({
+    action: 'grade',
+    book: 'b',
+    exercise: old.id,
+    lang: 'it',
+    answer: 'Non occorrono dettagli.',
+  })
+  assert.equal(response.status, 400)
+  assert.equal(seen.length, 0)
+  await generate.replaceQuestion('b', module.id, b.objectives[0].id, false)
+  const saved = generate.readContents('b')
+  assert.deepEqual(saved[b.id].exercises.slice(0, -1), contents[b.id].exercises)
+  const active = scopedContents(changed, saved)[b.id].exercises
+  assert.equal(active.filter((e) => e.purpose !== 'reserve').length, 1)
+  assert.equal(active[0].depth, 'concept')
+})
+
+test('the chosen option must be in bounds and the grader receives its stored text', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const item = generate
+    .readContents('b')
+    [module.parts[0].id].exercises.find((e) => e.type === 'choiceJustify')!
+  const request = {
+    action: 'grade',
+    book: 'b',
+    exercise: item.id,
+    lang: 'it',
+    answer: 'Sola lettura per la giornata',
+  }
+  seen.length = 0
+  for (const selected of [undefined, -1, 0.4, item.options.length])
+    assert.equal((await post({ ...request, selected })).status, 400)
+  assert.equal(seen.length, 0)
+  const selected = item.options.findIndex((o) => o.correct)
+  assert.equal((await post({ ...request, selected })).status, 200)
+  assert.equal(seen[0].input.selectedOption, item.options[selected].text)
+})
+
+test('all combinations of one to six objectives stay within nine minutes without dropping coverage', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  const [part] = module.parts
+  for (let count = 1; count <= 6; count++)
+    for (let limited = 0; limited <= count; limited++) {
+      const objectives = Array.from({ length: count }, (_, index) => ({
+        ...part.objectives[0],
+        id: String(index),
+      }))
+      const selection = { ...part, objectives }
+      const updated = objectives
+        .slice(0, limited)
+        .reduce(
+          (state, o) => changeScope(state, {}, o, { depth: 'concept', excluded: [], required: '' }),
+          course,
+        )
+      const slots = planGeneration(updated, { ...module, parts: [selection] }, 'it').slots![part.id]
+      const core = slots.filter((s) => s.purpose === 'inline' || s.purpose === 'core')
+      assert.ok(core.reduce((sum, s) => sum + s.seconds!, 0) <= 540)
+      for (const [index, o] of objectives.entries()) {
+        const own = core.filter((s) => s.objectiveId === o.id)
+        assert.ok(
+          own.some((s) => s.purpose === 'core' && s.skill === (index < limited ? 'explain' : 'apply')),
+        )
+        if (index < limited) assert.equal(own.length, 1)
+      }
+    }
 })

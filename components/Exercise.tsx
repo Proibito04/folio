@@ -21,10 +21,12 @@ export type Answered = Pick<
   | 'gap'
   | 'review'
   | 'response'
+  | 'reasonText'
 >
 
 const typeNames: Record<Exercise['type'], string> = {
   choice: 'Scelta multipla',
+  choiceJustify: 'Scelta con motivazione',
   cloze: 'Completamento',
   match: 'Abbinamento',
   order: 'Riordino',
@@ -92,12 +94,15 @@ export function ExerciseCard({
   const showing = attempt && !retry
   const multiple = e.type === 'choice' && e.options.filter((o) => o.correct).length > 1
   const ready = reasoned
-    ? !!draft.trim() && (e.type !== 'truefalse' || response.truth !== undefined)
+    ? !!draft.trim() &&
+      (e.type !== 'choiceJustify' || response.selected?.length === 1) &&
+      (e.type !== 'truefalse' || response.truth !== undefined)
     : e.type === 'choice'
       ? !!response.selected?.length
       : e.type === 'order' || !!response.texts?.every((t) => t.trim())
   const shared = () => ({
     answer: answerText(e, response, draft),
+    reasonText: reasoned ? draft.trim() : undefined,
     response,
     confidence,
     assisted: hint || retry || consulted,
@@ -134,10 +139,11 @@ export function ExerciseCard({
           answer: draft,
           lang,
           truth: response.truth,
+          selected: response.selected?.[0],
         },
         signal,
       )
-      const result = verdict(e, grade, response.truth)
+      const result = verdict(e, grade, response.truth, response.selected?.[0])
       finish({
         ...sent,
         ai: true,
@@ -163,12 +169,14 @@ export function ExerciseCard({
     edit({
       retryStarted: elapsed(),
       // Improving a written answer is more useful than starting it over.
-      draft: attempt && reasoned ? attempt.answer.replace(/^(Vero|Falso)\. /, '') : '',
+      response: e.type === 'choiceJustify' ? attempt?.response : undefined,
+      draft:
+        attempt && reasoned ? (attempt.reasonText ?? attempt.answer.replace(/^(Vero|Falso)\. /, '')) : '',
       solution: false,
     })
   }
 
-  const question = english ? e.questionEn : e.question
+  const question = (english && e.questionEn) || e.question
   const context = english ? e.contextEn || e.context : e.context
   const given = showing ? (attempt.response ?? {}) : response
   const marks = showing && !reasoned ? autoGrade(e, given).right : []
@@ -192,16 +200,16 @@ export function ExerciseCard({
         </div>
       )}
       {context && (
-        <div className={styles.context} lang={english ? 'en' : 'it'}>
+        <div className={styles.context} lang={e.lang ?? (english ? 'en' : 'it')}>
           {context}
         </div>
       )}
-      <h3 className="question" lang={english ? 'en' : 'it'}>
+      <h3 className="question" lang={e.lang ?? (english ? 'en' : 'it')}>
         <Rich text={question} />
       </h3>
       {multiple && !showing && <p className="small">Puoi scegliere più risposte.</p>}
 
-      {e.type === 'choice' && (
+      {'options' in e && (
         <div className={styles.options}>
           {e.options.map((o, i) => {
             const chosen = !!given.selected?.includes(i)
@@ -336,16 +344,21 @@ export function ExerciseCard({
       {reasoned && !showing && (
         <textarea
           aria-label="La tua risposta"
-          rows={6}
+          rows={e.type === 'choiceJustify' ? 2 : 6}
+          maxLength={e.type === 'choiceJustify' ? 240 : 9000}
           lang={lang}
           spellCheck
           disabled={busy}
           placeholder={
-            english
-              ? 'Write your answer in English, as you would in the exam…'
-              : e.type === 'truefalse'
-                ? 'Spiega perché…'
-                : 'Scrivi la tua risposta…'
+            e.type === 'choiceJustify'
+              ? english
+                ? 'Give one reason in a sentence.'
+                : 'Motiva la scelta in una frase.'
+              : english
+                ? 'Write your answer in English, as you would in the exam…'
+                : e.type === 'truefalse'
+                  ? 'Spiega perché…'
+                  : 'Scrivi la tua risposta…'
           }
           value={draft}
           onChange={(ev) => edit({ draft: ev.target.value })}
@@ -416,7 +429,7 @@ export function ExerciseCard({
         <>
           {reasoned && (
             <div className={styles.given} lang={attempt.review?.lang}>
-              {attempt.answer}
+              {attempt.reasonText && e.type === 'choiceJustify' ? attempt.reasonText : attempt.answer}
             </div>
           )}
           <div className={styles.verdict} data-result={attempt.result} role="status">

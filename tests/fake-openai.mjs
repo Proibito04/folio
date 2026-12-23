@@ -10,16 +10,9 @@ export const rules = {
   dropExercise: '',
   failExercisesFor: '',
   limitFor: '',
+  alter: undefined,
 }
 
-const slot = (objective, type, difficulty, focus) => ({
-  objective,
-  skill: difficulty === 3 ? 'apply' : 'explain',
-  difficulty,
-  type,
-  focus,
-  pages: ['S1:2'],
-})
 const outputs = {
   skeleton: (input) => {
     const pages = input.sources.flatMap((s) => s.pages.map((p) => p.id))
@@ -43,7 +36,10 @@ const outputs = {
       }
     const objective = (title, page) => ({
       title,
-      description: 'Spiegare ' + title,
+      description:
+        input.course.startsWith('Scope') && title === 'Least privilege'
+          ? 'Memorizzare i codici ISO'
+          : 'Spiegare ' + title,
       apply: true,
       pages: [page, 'S9:99'],
     })
@@ -66,69 +62,11 @@ const outputs = {
       skipped: input.existing.length ? [] : [{ pages: [pages[0]], reason: 'Copyright' }],
     }
   },
-  lesson: () => ({
-    blocks: [
-      {
-        type: 'text',
-        title: 'Perché serve',
-        text: 'Ogni **privilege** in più è un rischio.\n\n- meno accessi\n- meno danni',
-      },
-      { type: 'definition', term: 'Least privilege', text: 'Solo i permessi necessari.' },
-      { type: 'check', slot: slot('O1', 'choice', 1, 'Riconoscere il principio') },
-      { type: 'example', title: 'Un esempio', text: 'Un account di backup in sola lettura.', beyond: true },
-      {
-        type: 'flow',
-        title: 'Dal compito al permesso',
-        nodes: [
-          { id: 'a', label: 'Compito da svolgere' },
-          { id: 'b', label: 'Permesso minimo' },
-          { id: 'c', label: 'Revoca a fine lavoro' },
-          { id: 'd', label: 'Controllo periodico' },
-        ],
-        edges: [
-          { from: 'a', to: 'b', label: 'richiede' },
-          { from: 'b', to: 'c' },
-          { from: 'b', to: 'd' },
-          { from: 'c', to: 'a', label: 'nuovo compito' },
-        ],
-      },
-      {
-        type: 'sequence',
-        title: 'Richiesta di accesso',
-        actors: [
-          { id: 'u', label: 'Utente' },
-          { id: 's', label: 'Access control' },
-        ],
-        messages: [
-          { from: 'u', to: 's', text: 'Chiede il report' },
-          { from: 's', to: 'u', text: 'Concede la sola lettura' },
-        ],
-      },
-      {
-        type: 'table',
-        title: 'Confronto',
-        columns: ['Principio', 'Idea'],
-        rows: [['Least privilege', 'Il minimo']],
-      },
-    ],
-    summary: ['Dai solo i permessi necessari.', 'Revocali quando non servono più.'],
-    practice: [
-      slot('O1', 'case', 3, 'Applicare il principio a un caso'),
-      slot('O1', 'cloze', 1, 'Ricordare il termine'),
-      slot('O1', 'match', 1, 'Collegare i termini'),
-      slot('O1', 'order', 2, 'Ordinare i passaggi'),
-    ],
-  }),
+  lesson,
   exercises: (input) => ({
     exercises: input.slots
-      .filter((s) => s.type !== rules.dropExercise)
-      .map((s) => ({
-        slot: s.slot,
-        type: s.type,
-        hint: 'Pensa al minimo.',
-        explanation: 'Bastano i permessi necessari.',
-        ...bodies[s.type],
-      })),
+      .filter((s) => s.type !== rules.dropExercise && s.purpose !== rules.dropExercise)
+      .map((s) => generatedItem(input, s)),
   }),
   selection: (input, body) => ({
     reply: 'Risposta al testo selezionato · ' + body.model + ' · ' + input.quote.slice(0, 300),
@@ -210,6 +148,269 @@ const bodies = {
   },
 }
 
+const fullLesson = () => ({
+  blocks: [
+    {
+      type: 'text',
+      title: 'Perché serve',
+      text: 'Ogni **privilege** in più è un rischio.\n\n- meno accessi\n- meno danni',
+    },
+    { type: 'definition', term: 'Least privilege', text: 'Solo i permessi necessari.' },
+    { type: 'example', title: 'Un esempio', text: 'Un account di backup in sola lettura.', beyond: true },
+    {
+      type: 'flow',
+      title: 'Dal compito al permesso',
+      nodes: [
+        { id: 'a', label: 'Compito da svolgere' },
+        { id: 'b', label: 'Permesso minimo' },
+        { id: 'c', label: 'Revoca a fine lavoro' },
+        { id: 'd', label: 'Controllo periodico' },
+      ],
+      edges: [
+        { from: 'a', to: 'b', label: 'richiede' },
+        { from: 'b', to: 'c' },
+        { from: 'b', to: 'd' },
+        { from: 'c', to: 'a', label: 'nuovo compito' },
+      ],
+    },
+    {
+      type: 'sequence',
+      title: 'Richiesta di accesso',
+      actors: [
+        { id: 'u', label: 'Utente' },
+        { id: 's', label: 'Access control' },
+      ],
+      messages: [
+        { from: 'u', to: 's', text: 'Chiede il report' },
+        { from: 's', to: 'u', text: 'Concede la sola lettura' },
+      ],
+    },
+    {
+      type: 'table',
+      title: 'Confronto',
+      columns: ['Principio', 'Idea'],
+      rows: [['Least privilege', 'Il minimo']],
+    },
+  ],
+  summary: ['Dai solo i permessi necessari.', 'Revocali quando non servono più.'],
+})
+function lesson(input) {
+  const full = fullLesson()
+  const blocks = input.objectives.flatMap((objective) => {
+    const body =
+      objective.scope.depth === 'concept'
+        ? [full.blocks[0], full.blocks.find((block) => block.type === 'example')]
+        : full.blocks
+    return body.map((block) => ({ ...block, objective: objective.id, pages: objective.pages }))
+  })
+  const exam = input.objectives.find((o) => o.scope.depth !== 'concept')
+  return {
+    blocks,
+    summary: full.summary,
+    ...(exam
+      ? {
+          workedExample: {
+            objective: exam.id,
+            pages: exam.pages,
+            title: 'Un altro esempio',
+            text: 'Revoca il permesso alla fine del compito.',
+          },
+        }
+      : {}),
+  }
+}
+
+function generatedItem(input, s) {
+  const en = input.language === 'en'
+  const other = s.objective === 'Defense in depth'
+  const scope =
+    input.course.startsWith('Scope') &&
+    !other &&
+    s.purpose === 'inline' &&
+    !s.scope.excluded.includes('codes')
+  const variant = s.purpose === 'reserve' && input.avoid.some((q) => q.includes('fattura'))
+  const basic = {
+    type: s.type,
+    slot: s.slot,
+    objective: s.objectiveId,
+    pages: s.pages,
+    lang: input.language,
+    knowledge: scope
+      ? 'Memorizzare il numero della norma ISO'
+      : en
+        ? 'Recognise the purpose'
+        : 'Riconoscere lo scopo',
+    details: scope ? ['codes'] : [],
+    hint: en ? 'Think about the task.' : 'Pensa al minimo.',
+    explanation: en ? 'Grant only what is needed.' : 'Bastano i permessi necessari.',
+    ...(s.skill === 'apply'
+      ? { context: en ? 'An auditor needs short access.' : 'Un revisore deve consultare un documento.' }
+      : {}),
+  }
+  const options = (right, wrong, extra) => [
+    { text: right, correct: true, why: en ? 'Only the required access.' : 'È il minimo necessario.' },
+    { text: wrong, correct: false, why: en ? 'Too many rights.' : 'Concedi più di quanto serve.' },
+    { text: extra, correct: false, why: en ? 'The task ends today.' : 'Il permesso deve scadere.' },
+  ]
+  function choice() {
+    if (scope)
+      return {
+        question: 'Quale norma definisce i requisiti di un ISMS?',
+        options: options('ISO 27001', 'ISO 27002', 'ISO 27005'),
+      }
+    if (other && !en && s.purpose === 'core' && s.seconds === 60)
+      return {
+        question: 'Perché usare più barriere?',
+        options: options(
+          'Limitare i danni di un guasto',
+          'Evitare ogni verifica',
+          'Condividere tutti i permessi',
+        ),
+      }
+    if (!en && !other) {
+      if (s.purpose === 'inline') return bodies.choice
+      if (s.purpose === 'reserve')
+        return variant
+          ? {
+              question: 'Quale autorizzazione serve al medico di turno?',
+              options: options(
+                'Lettura della cartella durante il turno',
+                'Scrittura su tutte le cartelle',
+                'Amministrazione del reparto',
+              ),
+            }
+          : {
+              question: 'Un collega verifica una fattura oggi. Quale permesso scegli?',
+              options: options(
+                'Lettura della fattura fino a stasera',
+                'Modifica della fattura fino a stasera',
+                'Lettura senza scadenza',
+              ),
+            }
+      if (s.purpose === 'consolidation')
+        return {
+          question: 'Come chiudi una collaborazione?',
+          options: options(
+            'Revoca dei permessi',
+            'Conservazione degli accessi',
+            'Condivisione della password',
+          ),
+        }
+      if (s.type === 'choiceJustify')
+        return {
+          question: 'Quale accesso dai al revisore? Motiva in una frase.',
+          options: options(
+            'Lettura temporanea del registro',
+            'Modifica del registro',
+            'Lettura permanente del registro',
+          ),
+        }
+      if (s.seconds === 60)
+        return {
+          question: 'A cosa serve il privilegio minimo?',
+          options: options('Limitare i danni', 'Aumentare le password', 'Duplicare i dati'),
+        }
+      return {
+        question: 'Quale accesso riduce i rischi?',
+        options: options(
+          'Accesso al solo file richiesto',
+          'Accesso a tutto il server',
+          'Accesso in scrittura',
+        ),
+      }
+    }
+    const example = {
+      inline: en ? 'report' : 'documento',
+      core: s.difficulty === 3 ? (en ? 'record' : 'registro') : en ? 'file' : 'archivio',
+      consolidation: en ? 'invoice' : 'fattura',
+      reserve: en ? 'contract' : 'contratto',
+    }[s.purpose]
+    return en
+      ? {
+          question: other
+            ? 'How do you protect the ' + example + '?'
+            : 'How do you grant access to the ' + example + '?',
+          options: other
+            ? options(
+                'Independent controls on the ' + example,
+                'No controls on the ' + example,
+                'One shared control on the ' + example,
+              )
+            : options(
+                'Read the ' + example + ' today',
+                'Edit the ' + example,
+                'Read the ' + example + ' forever',
+              ),
+        }
+      : {
+          question: 'Come difendi il ' + example + '?',
+          options: options(
+            'Controlli indipendenti sul ' + example,
+            'Un solo controllo sul ' + example,
+            'Nessun controllo sul ' + example,
+          ),
+        }
+  }
+  const written = en
+    ? {
+        model: 'I would give read-only access until the end of the day.',
+        criteria: ['Read-only access', 'Limit the time'],
+      }
+    : { model: bodies.case.model, criteria: bodies.case.criteria }
+  let body
+  if (s.type === 'choice' || s.type === 'choiceJustify')
+    body = { ...choice(), ...(s.type === 'choiceJustify' ? written : {}) }
+  else if (s.purpose === 'joint')
+    body = {
+      question: en
+        ? 'How do independent layers support least privilege?'
+        : 'Come colleghi privilegi minimi e controlli indipendenti?',
+      ...written,
+      connection: 2,
+      criteria: [
+        written.criteria[0],
+        en
+          ? 'Connect permission limits to independent layers'
+          : 'Collega i permessi limitati ai diversi livelli di controllo',
+      ],
+    }
+  else if (s.type === 'case')
+    body = {
+      ...written,
+      context: en ? 'Marta has to read one report today.' : 'Marta deve leggere un report oggi.',
+      question: other
+        ? en
+          ? 'What safeguards do you choose?'
+          : 'Quali controlli scegli per Marta?'
+        : en
+          ? 'Which permissions do you give Marta?'
+          : bodies.case.question,
+    }
+  else if (en && s.type === 'cloze')
+    body = {
+      question: 'Complete the sentence.',
+      text: 'Minimum access is called least ___.',
+      gaps: [{ answer: 'privilege', accept: [] }],
+    }
+  else if (en && s.type === 'match')
+    body = {
+      question: 'Match the terms.',
+      pairs: [
+        { left: 'Least privilege', right: 'Minimum access' },
+        { left: 'Defense in depth', right: 'Several layers' },
+        { left: 'Fail secure', right: 'Block on failure' },
+      ],
+    }
+  else body = structuredClone(bodies[s.type])
+  if (s.objective.startsWith('Tema ') || s.objective.startsWith('Zero Trust')) {
+    body.question += ' ' + s.objective
+    if (body.options) body.options = body.options.map((o) => ({ ...o, text: o.text + ' ' + s.objective }))
+    if (body.gaps) body.gaps = [{ answer: s.objective, accept: [] }]
+  }
+  const item = { ...basic, ...body }
+  return rules.alter ? rules.alter(item, s, input) : item
+}
+
 export async function reply(body) {
   const message = body.input[0].content
   const images = Array.isArray(message) ? message.filter((c) => c.type === 'input_image').length : 0
@@ -233,6 +434,10 @@ export async function reply(body) {
     return new Response('', { status: 500 })
   const output =
     rules.breakFirst === kind && !repair ? '{"blocks":[' : JSON.stringify(outputs[kind](input, body))
+  Object.assign(
+    seen.find((s) => s.input === input),
+    { bytes: Buffer.byteLength(output), output },
+  )
   const event = (value) => 'data: ' + JSON.stringify(value) + '\n\n'
   return new Response(
     event({ type: 'response.output_text.delta', delta: output }) + event({ type: 'response.completed' }),

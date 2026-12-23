@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { localDay } from '../lib/dates'
 import { message, request, RequestError, type Actions, type Screen } from '../lib/client'
+import { resumeBlock } from '../lib/session'
 import { reconcileClocks } from '../lib/lesson-clock'
 import type { Workspace, Ref, Activity, Session } from '../lib/types'
 import { Settings, type Accounts } from '../components/Account'
@@ -277,7 +278,7 @@ export default function Home() {
     go,
     start,
     resume: () => {
-      if (book.place?.paused) update({ place: { ...book.place, paused: false } })
+      if (book.place?.paused) update({ place: resumeBlock(book.place) })
       else if (book.session?.paused) update({ session: { ...book.session, paused: false } })
       go(book.course.guided ? 'Percorso' : 'Study')
     },

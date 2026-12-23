@@ -16,6 +16,7 @@ import {
   makeSkeleton,
   readContents,
   readPath,
+  replaceQuestion,
   savedImages,
   startJob,
 } from '../../../lib/generate'
@@ -32,6 +33,7 @@ const action = z.discriminatedUnion('action', [
     action: z.literal('settings'),
     book,
     lang: z.enum(['it', 'en']).optional(),
+    answerLang: z.enum(['it', 'en']).optional(),
     models: z.object({ teach: model, exercises: model, grade: model }).optional(),
     efforts: z.object({ teach: effort, exercises: effort, grade: effort }).optional(),
   }),
@@ -42,7 +44,16 @@ const action = z.discriminatedUnion('action', [
     book,
     modules: z.array(z.object({ id, title: z.string().trim().min(1).max(140) })).min(1),
   }),
-  z.object({ action: z.literal('generate'), book, module: id, lang: z.enum(['it', 'en']).optional() }),
+  z
+    .object({
+      action: z.literal('generate'),
+      book,
+      module: id,
+      lang: z.enum(['it', 'en']).optional(),
+      replace: id.optional(),
+      replenish: id.optional(),
+    })
+    .refine((body) => !body.replace || !body.replenish),
   z.object({ action: z.literal('dequeue'), book, module: id }),
   z.object({ action: z.literal('clarify'), book, exercise: id, input: followUp }),
   z.object({
@@ -52,6 +63,7 @@ const action = z.discriminatedUnion('action', [
     answer: z.string().trim().min(1).max(8000),
     lang: z.enum(['it', 'en']),
     truth: z.boolean().optional(),
+    selected: z.number().int().nonnegative().optional(),
   }),
 ])
 
@@ -92,6 +104,7 @@ export async function POST(req: Request) {
       editPath(body.book, (p) => ({
         ...p,
         lang: body.lang ?? p.lang,
+        answerLang: body.answerLang ?? p.answerLang,
         models: body.models ?? p.models,
         efforts: body.efforts ?? p.efforts,
       }))
@@ -126,11 +139,30 @@ export async function POST(req: Request) {
       if (body.action === 'clarify')
         return reply(await clarifyAnswer(body.book, exercise, body.input, req.signal))
       if (!isReasoned(exercise)) return fail('Esercizio non trovato. Ricarica la pagina.', 404)
-      return reply(await gradeReasoned(body.book, exercise, body.answer, body.lang, body.truth, req.signal))
+      return reply(
+        await gradeReasoned(
+          body.book,
+          exercise,
+          body.answer,
+          body.lang,
+          body.truth,
+          req.signal,
+          body.selected,
+        ),
+      )
     }
     if (body.action === 'skeleton' || body.action === 'generate') {
       const { book } = body
       courseOf(book)
+      if (
+        body.action === 'generate' &&
+        jobsOf(book).jobs.some((j) => j.kind === 'skeleton' || j.module === body.module)
+      )
+        return fail('Questo modulo è già in preparazione.', 409)
+      const generation =
+        body.action === 'generate' && !(body.replace || body.replenish)
+          ? captureGeneration(book, body.module, body.lang)
+          : undefined
       const done =
         body.action === 'skeleton'
           ? startJob(book, { kind: 'skeleton', label: 'Leggo le slide e preparo i moduli' }, () =>
@@ -141,10 +173,13 @@ export async function POST(req: Request) {
               {
                 kind: 'module',
                 module: body.module,
-                generation: captureGeneration(book, body.module, body.lang),
+                generation,
                 label: 'Preparo il modulo',
               },
-              (progress) => makeModule(book, body.module, progress),
+              (progress) =>
+                body.replace || body.replenish
+                  ? replaceQuestion(book, body.module, (body.replace ?? body.replenish)!, !!body.replenish)
+                  : makeModule(book, body.module, progress, generation),
             )
       after(() => done)
     }

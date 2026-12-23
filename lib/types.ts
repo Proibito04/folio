@@ -92,6 +92,7 @@ export interface Attempt {
   gap?: string
   review?: Review
   response?: Response
+  reasonText?: string
 }
 /** Selected option indexes, gap texts, matched right sides, or ordered steps. */
 export interface Response {
@@ -186,6 +187,11 @@ export interface Place {
   minutes?: number
   startedAt?: number
   deadline?: number
+  breakAt?: number
+  breakUntil?: number
+  /** Elapsed time in earlier blocks, excluding explicit exits. */
+  elapsedBefore?: number
+  exitedAt?: number
   quick?: boolean
   verification?: { day: string; objectiveId: string; latestId: string; due: string }
   timing?: Record<string, number>

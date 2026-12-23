@@ -34,7 +34,7 @@ import {
 } from '../lib/path'
 import { scopedContents, missingObjectives } from '../lib/scope'
 import { Depth, UndoScope } from './Depth'
-import { startPlace } from '../lib/session'
+import { buildPlan, estimatePlan, pendingRecaps, startPlace } from '../lib/session'
 import { drawPages } from '../lib/pdf'
 import { statusFor } from '../lib/planner'
 import type { Place, Ref } from '../lib/types'
@@ -114,7 +114,9 @@ function useNext(actions: Actions, data?: Snapshot) {
   const { book, today, update, go } = actions
   const contents = scopedContents(book.course, data?.contents ?? {})
   const start = (place: Place, remaining = false) => {
-    update({ place: startPlace(place, contents, book.course, place.parts.length * partMinutes, remaining) })
+    update({
+      place: startPlace(place, contents, book.course, place.parts.length === 2 ? 90 : partMinutes, remaining),
+    })
     go('Percorso')
   }
   const parts = data?.path.modules.flatMap((m) => m.parts.map((p) => ({ module: m, part: p }))) ?? []
@@ -196,6 +198,9 @@ export function NextCard({
   const job = data.jobs.find((j) => j.module === module.id)
   const left = total - done
   const needsItem = missingObjectives(course, part, contents).length > 0
+  const estimate = contents[part.id]
+    ? estimatePlan(buildPlan([part.id], 50, contents, course.attempts, done > 0))
+    : partMinutes
   const ready = !!contents[part.id] && !(needsItem && left === 0)
   const label =
     needsItem && !job
@@ -211,7 +216,7 @@ export function NextCard({
         {hero ? <h1>Prossima lezione</h1> : <small>Prossima lezione</small>}
         <strong>{part.title}</strong>
         <small>
-          {module.title} · {partMinutes} min
+          {module.title} · {estimate || partMinutes} min
         </small>
       </span>
       <button
@@ -237,8 +242,36 @@ export function NextCard({
   )
 }
 
+function Recaps({ actions, data }: { actions: Actions; data: Snapshot }) {
+  const { contents, start } = useNext(actions, data)
+  const recaps = pendingRecaps(actions.book, contents)
+  return recaps.map((step) => (
+    <div key={step.id} className={'inset ' + styles.notice}>
+      <span>
+        <strong>Riepilogo da completare</strong>
+        <small>{actions.book.course.objectives.find((o) => o.id === step.objectiveId)?.title}</small>
+      </span>
+      <button
+        className="secondary"
+        onClick={() => {
+          const now = Date.now()
+          start({
+            ...newPlace('study', step.part ? [step.part] : []),
+            plan: [step],
+            minutes: step.seconds / 60,
+            startedAt: now,
+            deadline: now + step.seconds * 1000,
+          })
+        }}
+      >
+        Riprendi il riepilogo · {step.seconds / 60} min
+      </button>
+    </div>
+  ))
+}
+
 export function PathToday(actions: Actions) {
-  const { book, today, go } = actions
+  const { book, today } = actions
   const { data, error } = usePath(book.id)
   const { contents, start, parts, missing, next, review, due, startReview } = useNext(actions, data)
   const { course, place } = book
@@ -246,7 +279,7 @@ export function PathToday(actions: Actions) {
     ? Math.round((Date.parse(course.examDate) - Date.parse(today)) / 86400000)
     : undefined
   const rate = days && days > 0 ? Math.ceil(missing.length / days) : 0
-  const ready = next && contents[next.part.id]
+
   const upcoming = course.objectives
     .filter((o) => o.guided)
     .map((o) => ({ o, status: dueDate(actions, o.id) }))
@@ -276,6 +309,7 @@ export function PathToday(actions: Actions) {
               Ripassa · {due.length} argomenti <RefreshCw size={17} />
             </button>
           )}
+          {data && !place && <Recaps actions={actions} data={data} />}
           <Gaps actions={actions} />
           {upcoming.length > 0 && (
             <p className="small">
@@ -304,11 +338,10 @@ export function PathToday(actions: Actions) {
                   ? 'Manca un giorno.'
                   : 'Mancano ' + days + ' giorni.'}
               {rate > 0 &&
-                ' Per finire in tempo ' +
-                  (missing.length < days
-                    ? 'basta meno di una mezz’ora al giorno, più i ripassi.'
-                    : (rate === 1 ? 'serve una mezz’ora' : 'servono ' + rate + ' mezz’ore') +
-                      ' al giorno, più i ripassi.')}
+                ' Per finire in tempo prevedi ' +
+                  rate +
+                  (rate === 1 ? ' parte' : ' parti') +
+                  ' al giorno, più i ripassi.'}
             </p>
           )}
           <div className="row wrap">
@@ -451,7 +484,7 @@ export function PathPage(actions: Actions) {
       setPreparing('Preparo le pagine…')
       try {
         await prepare(module.parts.flatMap((p) => p.objectives.flatMap((o) => o.refs)))
-        await act({ action: 'generate', module: module.id })
+        await act({ action: 'generate', module: module.id, lang: module.generation?.lang ?? path.lang })
       } finally {
         setPreparing('')
         setDrawing((ids) => ids.filter((id) => id !== module.id))
@@ -476,7 +509,7 @@ export function PathPage(actions: Actions) {
         {path.modules.length > 0 && (
           <p>
             {path.modules.length} {path.modules.length === 1 ? 'modulo' : 'moduli'} ·{' '}
-            {path.modules.flatMap((m) => m.parts).length} mezz’ore di studio
+            {path.modules.flatMap((m) => m.parts).length} parti · 50 min per parte, 90 min per modulo completo
           </p>
         )}
       </div>
@@ -624,6 +657,7 @@ export function PathPage(actions: Actions) {
         </div>
       )}
       <UndoScope actions={actions} contents={data.contents} />
+      <Recaps actions={actions} data={data} />
       {!draft && !editing && (
         <NextCard
           actions={actions}
@@ -738,6 +772,9 @@ export function PathPage(actions: Actions) {
                   <div className="eyebrow">Modulo {i + 1}</div>
                   <h3>{m.title}</h3>
                   <p className="small">{m.goal}</p>
+                  {m.generation && (
+                    <small>Esercizi in {m.generation.lang === 'en' ? 'inglese' : 'italiano'}</small>
+                  )}
                 </div>
                 <div className={styles.parts}>
                   {m.parts.map((p) => {
@@ -781,10 +818,13 @@ export function PathPage(actions: Actions) {
                         {contents[p.id] && !draft && (
                           <button
                             className="secondary"
-                            aria-label={(progress.complete ? 'Rifai ' : 'Studia ') + p.title}
+                            aria-label={(progress.done ? 'Rifai ' : 'Studia ') + p.title}
                             onClick={() => start(newPlace('study', [p.id]))}
                           >
-                            {progress.complete ? 'Rifai' : partMinutes + ' min'}
+                            {progress.done
+                              ? 'Rifai'
+                              : estimatePlan(buildPlan([p.id], partMinutes, contents, course.attempts)) +
+                                ' min'}
                           </button>
                         )}
                       </div>
@@ -798,6 +838,23 @@ export function PathPage(actions: Actions) {
                 )}
                 {!draft && (
                   <div className="row wrap">
+                    {!m.generation && ready.length < m.parts.length && (
+                      <label className="small">
+                        Lingua degli esercizi
+                        <select
+                          value={path.lang}
+                          disabled={pending || !!job}
+                          onChange={(ev) => {
+                            const lang = ev.target.value as StudyPath['lang']
+                            setData((d) => d && { ...d, path: { ...d.path, lang } })
+                            void act({ action: 'settings', lang })
+                          }}
+                        >
+                          <option value="it">Italiano</option>
+                          <option value="en">English</option>
+                        </select>
+                      </label>
+                    )}
                     {ready.length < m.parts.length && (
                       <button
                         className="primary"
@@ -837,7 +894,7 @@ export function PathPage(actions: Actions) {
                         }
                       >
                         <Clock3 size={16} />
-                        Un’ora intera: prima le due letture, poi gli esercizi
+                        Modulo intero · 90 min con 10 min di pausa
                       </button>
                     )}
                   </div>

@@ -5,7 +5,7 @@ import { clock, shift } from '../lib/dates'
 import { finishPatch } from '../lib/lesson-clock'
 import { partMinutes, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
-import { checkpointPlace, itemIdentity, visibleSteps } from '../lib/session'
+import { boundary, checkpointPlace, itemIdentity, visibleSteps } from '../lib/session'
 import { Specific, UndoScope } from './Depth'
 import { compatible, effectiveScope, optionalBlocks } from '../lib/scope'
 import { statusFor } from '../lib/planner'
@@ -45,8 +45,10 @@ export function Player({
   const initialSeconds = useRef(place.seconds)
   const stepStarted = place.stepStarted ?? initialSeconds.current
   const all = Object.values(contents).flatMap((c) => c.exercises)
-  const steps: (Step | { kind: 'pending' } | undefined)[] = place.plan
+  const steps: (Step | { kind: 'pending' } | { kind: 'oral' } | { kind: 'break' } | undefined)[] = place.plan
     ? visibleSteps(place.plan).map((s) => {
+        if (s.phase === 'break') return { kind: 'break' }
+        if (s.phase === 'oral') return { kind: 'oral' }
         if (s.phase === 'pending') return { kind: 'pending' }
         if (s.phase === 'read' && s.part && contents[s.part]) return { kind: 'read', part: s.part }
         const exercise = all.find((e) => e.id === s.exerciseId)
@@ -61,7 +63,20 @@ export function Player({
   const index = Math.min(place.step, steps.length - 1)
   const step = steps[index]
   const last = index === steps.length - 1
-  const timer = useLessonClock(actions, 'place', !!step)
+  const [now, setNow] = useState(Date.now)
+  const { rest, pause: resting, expired, canResume } = boundary(place, now)
+  const meta = place.plan && visibleSteps(place.plan)[index]
+  const timer = useLessonClock(actions, 'place', !!step && !resting && !expired)
+  useEffect(() => {
+    if (!place.deadline) return
+    const tick = () => setNow(Date.now())
+    const handle = setInterval(tick, 1000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(handle)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [place.deadline])
 
   const patch = (change: Partial<Place>) => {
     update(({ place: current }) =>
@@ -74,6 +89,41 @@ export function Player({
     window.scrollTo({ top: 0 })
   }, [index])
 
+  useEffect(() => {
+    if (resting && index < rest) moveTo(rest)
+  }, [resting, rest, index])
+  if (expired || resting)
+    return (
+      <section className="panel studyBox center stack" lang="it">
+        <Clock3 size={28} />
+        <h1>{expired ? 'Tempo terminato' : 'Pausa · 10 minuti'}</h1>
+        <p>
+          {expired
+            ? 'Puoi riprendere dal punto in cui sei arrivato. Le risposte mancanti restano da completare.'
+            : 'Il lavoro della parte A è conservato. La parte B si apre dal minuto 50.'}
+        </p>
+        {!expired && !canResume && (
+          <strong role="timer">{clock(Math.ceil(((place.breakUntil ?? now) - now) / 1000))}</strong>
+        )}
+        {!expired && (
+          <button className="primary" disabled={!canResume} onClick={() => moveTo(rest + 1)}>
+            Inizia la parte B
+          </button>
+        )}
+        <button
+          className={expired ? 'primary' : 'secondary'}
+          onClick={() => {
+            pause(true)
+            actions.go('Today')
+          }}
+        >
+          Salva ed esci
+        </button>
+        <button className="link" onClick={interrupt}>
+          Chiudi la sessione
+        </button>
+      </section>
+    )
   if (!step)
     return (
       <div className="panel empty">
@@ -128,7 +178,8 @@ export function Player({
         objectiveId: e.objectiveId,
         day: today,
         skill: e.skill,
-        question: value.review?.lang === 'en' && 'questionEn' in e ? e.questionEn : e.question,
+        question:
+          value.review?.lang === 'en' && 'questionEn' in e ? (e.questionEn ?? e.question) : e.question,
         refs: e.refs,
         variation:
           course.attempts.some((a) => a.objectiveId === e.objectiveId) &&
@@ -159,10 +210,10 @@ export function Player({
         attempt={attemptFor(e.id)}
         online={actions.ai}
         consent={!!path.consent}
-        lang={path.lang}
+        lang={path.answerLang ?? (e.lang ? 'it' : path.lang)}
         setLang={(lang: Lang) => {
-          setPath({ lang })
-          void request('path', { action: 'settings', book: book.id, lang }).catch(() => {})
+          setPath({ answerLang: lang })
+          void request('path', { action: 'settings', book: book.id, answerLang: lang }).catch(() => {})
         }}
         input={
           step.kind === 'read'
@@ -211,8 +262,8 @@ export function Player({
     />
   )
   // The path then shows the paused lesson, with the button to resume it.
-  function pause() {
-    patch({ paused: true, stepStarted })
+  function pause(exit = false) {
+    patch({ paused: true, stepStarted, exitedAt: exit && place.kind === 'study' ? Date.now() : undefined })
     activity.abort()
   }
   function interrupt() {
@@ -253,7 +304,7 @@ export function Player({
     step.kind === 'exercise'
       ? book.course.objectives.find((o) => o.id === step.exercise.objectiveId)
       : undefined
-  const minutes = place.kind === 'study' ? place.parts.length * partMinutes : 0
+  const minutes = place.minutes ?? (place.kind === 'study' ? place.parts.length * 30 : 0)
   return (
     <div className={styles.player} lang="it">
       <div className="spread wrap">
@@ -261,7 +312,7 @@ export function Player({
           className="link"
           autoFocus={place.paused === false}
           onClick={() => {
-            pause()
+            pause(true)
             actions.go('Today')
           }}
         >
@@ -271,7 +322,9 @@ export function Player({
         <span className="row muted small" role="timer">
           <Clock3 size={16} />
           {clock(timer.seconds)}
-          {minutes > 0 && ' di circa ' + minutes + ' min'}
+          {place.deadline
+            ? ' attivi · ' + clock(Math.ceil((place.deadline - now) / 1000)) + ' rimasti'
+            : minutes > 0 && ' di circa ' + minutes + ' min'}
         </span>
       </div>
       <UndoScope actions={actions} contents={raw} />
@@ -283,7 +336,7 @@ export function Player({
       <article className={'panel ' + styles.sheet} key={index}>
         {step.kind === 'read' ? (
           <>
-            <div className="eyebrow">Lettura · circa 15 min</div>
+            <div className="eyebrow">Lettura · fino a {meta ? Math.round(meta.seconds / 60) : 15} min</div>
             <h1>{part?.title}</h1>
             <LessonView
               optionalBlocks={part ? optionalBlocks(book.course, part, contents[step.part]) : undefined}
@@ -311,7 +364,12 @@ export function Player({
             />
             {sources(uniqueRefs(part?.objectives.flatMap((o) => o.refs) ?? []))}
           </>
-        ) : step.kind === 'pending' ? (
+        ) : step.kind === 'oral' ? (
+          <div className="stack">
+            <h2>Riepilogo orale facoltativo</h2>
+            <p>Spiega a voce lo scopo di ogni concetto e fai un esempio. Non è prevista una valutazione.</p>
+          </div>
+        ) : step.kind === 'break' ? null : step.kind === 'pending' ? (
           <div className="stack">
             <h2>Verifica in attesa</h2>
             <p>
@@ -321,6 +379,11 @@ export function Player({
           </div>
         ) : (
           <>
+            {meta?.phase === 'recap' && (
+              <div className="eyebrow">
+                {meta.reason} · {meta.seconds / 60} min
+              </div>
+            )}
             {objective && <p className="small">{objective.title}</p>}
             {card(step.exercise)}
             {sources(step.exercise.refs)}
@@ -328,7 +391,7 @@ export function Player({
         )}
         <hr />
         <div className="spread wrap">
-          {index > 0 ? (
+          {index > 0 && index !== rest + 1 ? (
             <button className="link" onClick={() => moveTo(index - 1)}>
               <ArrowLeft size={16} />
               Indietro

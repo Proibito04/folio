@@ -42,6 +42,7 @@ export interface StudyPath {
   /** How long the model reasons. Without a level, OpenAI uses the model's default. */
   efforts: Partial<Record<Role, Effort>>
   lang: Lang
+  answerLang?: Lang
   exam: string
   covered: string[]
   skipped: { refs: Ref[]; reason: string }[]
@@ -70,8 +71,7 @@ export interface JobError {
   message: string
 }
 
-/** Half an hour each: a lesson of about 15 minutes and 15 minutes of exercises. */
-export const partMinutes = 30
+export const partMinutes = 50
 
 export const pathObjectives = (path: StudyPath) =>
   path.modules.flatMap((m) => m.parts.flatMap((p) => p.objectives.map((o) => ({ ...o, module: m, part: p }))))
@@ -105,7 +105,7 @@ export function approve(course: Course, path: StudyPath): Course {
 
 export const isReasoned = (e: Exercise): e is ReasonedExercise => 'criteria' in e
 
-/** The order in which a student sees things: read first, then practise. */
+/** Legacy cursor order. New sessions use the frozen buildPlan result. */
 export type Step = { kind: 'read'; part: string } | { kind: 'exercise'; exercise: Exercise }
 export function stepsFor(parts: string[], contents: Contents): Step[] {
   const ready = parts.filter((id) => contents[id])
@@ -259,17 +259,21 @@ export function autoGrade(e: Exercise, response: Response): { result: Result; ri
 
 // The model judges each criterion. The verdict follows from those judgements,
 // so the same evaluation always gives the same result.
-export function verdict(e: ReasonedExercise, grade: GradeOutput, truth?: boolean): Result {
+export function verdict(e: ReasonedExercise, grade: GradeOutput, truth?: boolean, selected?: number): Result {
+  if (e.type === 'choiceJustify' && (selected === undefined || !e.options[selected]?.correct))
+    return 'incorrect'
   if (e.type === 'truefalse' && truth !== e.answer) return 'incorrect'
   if (!grade.gradable) return 'ungraded'
   const met = e.criteria.map((_, i) => grade.criteria.find((c) => c.id === 'C' + (i + 1))?.met ?? 'no')
   const score = met.reduce((sum, m) => sum + (m === 'yes' ? 1 : m === 'partial' ? 0.5 : 0), 0) / met.length
   if (score === 1) return 'correct'
-  return score >= 0.3 || e.type === 'truefalse' ? 'partial' : 'incorrect'
+  return score >= 0.3 || e.type === 'truefalse' || e.type === 'choiceJustify' ? 'partial' : 'incorrect'
 }
 
 /** The answer as text, for history and for the model. */
 export function answerText(e: Exercise, response: Response, draft: string) {
+  if (e.type === 'choiceJustify')
+    return [e.options[response.selected?.[0] ?? -1]?.text, draft.trim()].filter(Boolean).join(' · ')
   if (e.type === 'choice') return (response.selected ?? []).map((i) => e.options[i].text).join(' · ')
   if (e.type === 'match')
     return e.pairs.map((p, i) => p.left + ' → ' + (response.texts?.[i] || '—')).join('\n')
