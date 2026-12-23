@@ -1,0 +1,22 @@
+# Folio · verifica del percorso
+
+Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs/Folio_Milestones.md) contiene i criteri di accettazione. Tutto il lavoro avviene sul branch locale `feat/folio-learning`, separato dalla copia di partenza. Nessuna pubblicazione automatica.
+
+## Registro di implementazione
+
+- [ ] M0 · Piano stabile, prove, tempi per fase, salvataggi e compatibilità.
+- [ ] M1 · Ordine delle opzioni, soluzione accessibile, prossima lezione.
+- [ ] M1.1 · Profondità, esclusioni, sostituzioni e rivalutazione delle prove.
+- [ ] M2 · Sessioni da 50 e 90 minuti, lingua, esercizi e varianti.
+- [ ] M3 · Ripassi separati e verifica rapida con vincolo giornaliero.
+- [ ] M4 · Correzione inglese indipendente, modelli e gestione degli errori.
+- [ ] M5 · Evidenziazioni e note su testo, lezioni e PDF.
+- [ ] M6 · Conversazioni ancorate e verifica del contesto.
+- [ ] M7 · Statistiche di ritenzione e accesso alle attività.
+- [ ] M8 · Pilota, regressioni, verifica visiva e rapporto.
+
+## Verifiche e problemi aperti
+
+- Base pulita, nessun cambiamento rispetto alla roadmap. Node 24.18.0, npm ci, controllo TypeScript riuscito e 94 test di partenza superati.
+- SQLite isolato, provider simulato, verifica browser e build di produzione da eseguire dopo l'integrazione.
+- Il pilota sulle prime dieci sessioni reali richiede l'uso da parte dello studente. Le prove sintetiche non misurano il guadagno didattico.
