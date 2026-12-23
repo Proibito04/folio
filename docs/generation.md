@@ -38,3 +38,17 @@ Una sola lingua ha risparmiato 680 byte. Le due riserve ne hanno aggiunti 1.206.
 Per una risposta inglese identica, la richiesta combinata precedente conteneva 2.485 byte di istruzioni e dati e produceva 416 byte di risposta. Le due richieste indipendenti sommate usano 3.395 e 405 byte rispettivamente. Abbiamo introdotto ritardi artificiali per verificare il tempo di disponibilità del giudizio nei due ordini di arrivo. La richiesta combinata con ritardo di 120 ms è terminata a 121,5 ms. Con ritardi di 40 ms per il giudizio e 120 ms per l'inglese, il giudizio era disponibile a 40,6 ms e la coppia a 120,1 ms. Invertendo i ritardi, entrambi erano disponibili a 121,0 ms. I valori delle richieste parallele sono mediane di cinque prove per ordine.
 
 Questi dati descrivono il simulatore. Tempi di inferenza, token effettivi, impatto della scelta dei modelli e costi richiedono misure su un account autorizzato.
+
+## Pilota nei ripassi
+
+Le nuove code di ripasso ordinario attivano `Place.optionsPilot`. Su circa una scelta multipla ogni cinque, Folio invita a formulare mentalmente la risposta prima di premere **Mostra opzioni**. L'assegnazione dipende dagli identificatori della sessione e della domanda. La riapertura di una sessione conserva la stessa assegnazione e le alternative già mostrate. Restano esclusi lo studio, le domande lampo, le verifiche rapide, le motivazioni scritte e i ripassi iniziati prima del pilota.
+
+Il pulsante non registra una risposta né modifica il calendario. Alla prima consegna, `Attempt.choiceDisplay` vale `recall-first` per il gruppo con invito al richiamo e `immediate` per il confronto. Nel primo gruppo `beforeOptions` indica i secondi attivi dall'ultimo ingresso nel passaggio alla rivelazione, anche quando sono zero. Il tempo è già compreso nell'attività. I nuovi tentativi sulla stessa domanda non ricevono un'altra assegnazione. Confrontare conteggi e risultati a distanza per argomento, abilità e assistenza simili. Il clic non dimostra che lo studente abbia ricordato la risposta.
+
+Senza account abilitato o senza consenso del corso, le risposte scritte si possono salvare localmente. La parte scritta resta senza voto e non parte alcuna richiesta di correzione. Una scelta errata nella domanda con motivazione resta valutabile localmente.
+
+## Integrità della richiesta
+
+Prima e dopo l’invio si ricontrollano l’autorizzazione originale e i dati necessari all’operazione. Alcuni esempi sono la disponibilità dell’esercizio per la correzione, la revisione della profondità e le pagine del modulo in generazione. La revoca seguita da una nuova autorizzazione non riattiva le richieste precedenti. Una copia dello stesso esame con identificativo o impronta corrispondente resta esclusa. Le pagine e le domande con testo identico dopo normalizzazione sono escluse anche se l’impronta del file è diversa.
+
+Il salvataggio del tempo attivo usa i singoli passaggi, inclusi i controlli durante la lettura. Il limite di 50 o 90 minuti è distinto dalla durata stimata del piano. In caso di uscita anticipata dalla parte A è possibile concludere e aprire la parte B in un’altra sessione. Nel modulo intero la parte B si apre dal minuto 50. Una bozza della parte A rimasta senza invio è recuperabile anche dopo aver chiuso la parte B.

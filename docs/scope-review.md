@@ -21,3 +21,7 @@ Gli intervalli iniziali sono 1, 3, 7 e 14 giorni. Per la conferma servono almeno
 Il passaggio ad **Approfondito** richiede prove preparate per quel livello. Se aggiungi un esito obbligatorio, vengono riutilizzati solo esercizi che lo coprono. Se manca una verifica adeguata, **Genera una sostituzione** chiede una sola domanda per l’argomento interessato. Quando nessuna prova precedente è sufficiente, **Verifica di partenza** apre la nuova domanda in un minuto. Annullando la modifica, la sostituzione resta nello storico e non aggiunge una consegna ai requisiti originali.
 
 Il ripasso privilegia prima la competenza mancante e poi una variante inedita. Nella stessa sessione viene evitata una seconda domanda con testo o alternative equivalenti. Una variante aggiunta mentre rispondi non sposta la bozza. Sono previste al massimo una risposta estesa e una motivazione breve.
+
+Se una domanda non è più adatta alla lezione aperta, **Verifica in attesa** permette di richiedere la sostituzione direttamente nella sessione. L’arrivo della nuova domanda mantiene la scadenza, le altre risposte e la possibilità di annullare il cambio di profondità. La stessa scelta resta disponibile in Percorso dopo la chiusura.
+
+Dopo un suggerimento o la consultazione delle fonti, saltare e riaprire la stessa domanda nello stesso giorno conserva l’aiuto. Saltare non aggiunge una valutazione. Una domanda visualizzata in una sessione precedente resta esclusa dalle varianti inedite.

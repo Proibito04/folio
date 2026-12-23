@@ -13,12 +13,12 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - [x] M5 · Evidenziazioni e note su testo, lezioni e PDF.
 - [x] M6 · Conversazioni ancorate e verifica del contesto.
 - [x] M7 · Statistiche di ritenzione e accesso alle attività.
-- [ ] M8 · Pilota, regressioni, verifica visiva e rapporto.
+- [x] M8 · Pilota, regressioni, verifica visiva e rapporto.
 
 ## Verifiche e problemi aperti
 
 - Base pulita, nessun cambiamento rispetto alla roadmap. Node 24.18.0, npm ci, controllo TypeScript riuscito e 94 test di partenza superati.
-- SQLite isolato, provider simulato, verifica browser e build di produzione da eseguire dopo l'integrazione.
+- SQLite isolato e provider simulato. Build di produzione e verifiche browser completate dopo l’integrazione.
 - Il pilota sulle prime dieci sessioni reali richiede l'uso da parte dello studente. Le prove sintetiche non misurano il guadagno didattico.
 - M0. Test dedicati per piano salvato, risposte indicizzate, attribuzione del tempo, chiusura e conflitti di revisione. Aggiunte verifiche browser per pausa e interruzione.
 - M0 verificata sulla copia in staging. TypeScript e 98 test superati.
@@ -32,3 +32,5 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - M6. TypeScript e 147 test superati. Verificati in browser contesto, indizio, collegamento alla fonte e approvazione della domanda. La verifica integrata preliminare ha superato 46 scenari Playwright. Corrette anche le incompatibilità con le varianti e il cambio di profondità rilevate nella revisione.
 - M7. TypeScript e 167 test superati. Playwright su desktop e 375 px verifica scelta del periodo, risultati a distanza, riepiloghi e accesso diretto al ripasso della singola abilità. Rivisti inclusione degli obiettivi guidati, conteggio dei recuperi e classificazione dei ripassi autonomi.
 - M8, revisione di sicurezza e compatibilità. Ricontrollati il consenso originale e la disponibilità di pagine, corsi e domande prima e dopo le chiamate. Una copia riconoscibile di un esame riservato resta esclusa. Le prove concettuali non certificano un nuovo requisito da esame. Verificati anche la revoca di una proposta scartata e il collegamento alle scansioni. Suite intermedia su dati temporanei con 195 test superati.
+- M8, verifica finale del codice `0a8074b`. Superati `npm run check`, `npm test` (198 su 198), `npm run build` e `npm run test:e2e` (58 su 58, 2,2 minuti). Verificati uscita anticipata da A, recupero della bozza dopo B, sostituzione durante lo studio, esperimento «Mostra opzioni», conflitti di salvataggio e ripristino SQLite. Controllo interattivo fino a 320 px. Nessun errore aperto nella suite.
+- [Rapporto finale con nove schermate, misure e limiti](docs/VERIFICA.md). La strumentazione è attiva. Restano da misurare l’uso reale dei modelli e gli esiti delle prime dieci sessioni con i successivi ripassi. Nessun dato di produzione utilizzato.
