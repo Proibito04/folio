@@ -1,4 +1,4 @@
-import type { Notebook, Workspace } from './types'
+import type { Completion, Notebook, Workspace } from './types'
 
 export type LessonKind = 'place' | 'session'
 export const checkpointSeconds = 30
@@ -44,19 +44,35 @@ export function timePatch(book: Notebook, kind: LessonKind, id: string, seconds:
     return { session: { ...session, elapsed: seconds } }
 }
 
+/** Close a finished lesson and keep its duration, in one save. Once it is closed, repeating this changes nothing. */
+export function finishPatch(
+  book: Notebook,
+  kind: LessonKind,
+  done: Pick<Completion, 'id' | 'title' | 'day' | 'seconds'>,
+): Partial<Notebook> | undefined {
+  const { place, studied = 0, completions = [] } = book
+  if (book[kind]?.id !== done.id) return
+  return {
+    ...(kind === 'place' ? { place: undefined } : { session: undefined }),
+    studied: studied + done.seconds,
+    completions: [...completions, { ...done, kind: kind === 'place' ? place!.kind : 'session' }],
+  }
+}
+
 // Only used after a revision conflict. A checkpoint can be safely replayed on top
 // of an edit, but conflicting edits still need Folio's normal reload prompt.
 function withoutTimes(workspace: Workspace) {
   return JSON.stringify({
     ...workspace,
     // SQLite's progress patch can reorder these fields.
-    books: workspace.books.map(({ session, place, mock, time, studied, ...book }) => ({
+    books: workspace.books.map(({ session, place, mock, time, studied, completions, ...book }) => ({
       ...book,
       session: session && { ...session, elapsed: 0 },
       place: place && { ...place, seconds: 0 },
       mock,
       time,
       studied,
+      completions,
     })),
   })
 }

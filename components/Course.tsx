@@ -174,7 +174,7 @@ export function CourseForm({
 }
 
 export function History({ actions, close }: { actions: Actions; close: () => void }) {
-  const { course } = actions.book
+  const { course, completions } = actions.book
   const attempts = course.attempts.filter((a) => !a.id.startsWith('demo-'))
   const later = attempts.filter(
     (a) =>
@@ -208,6 +208,26 @@ export function History({ actions, close }: { actions: Actions; close: () => voi
             after at least 3 days
           </p>
         </div>
+        {!!completions?.length && (
+          <details>
+            <summary>
+              <strong>Completed lessons</strong> · {completions.length}
+            </summary>
+            <ul className="stack" style={{ paddingLeft: 18 }}>
+              {completions
+                .slice()
+                .reverse()
+                .map((c) => (
+                  <li key={c.id}>
+                    {c.title || (c.kind === 'review' ? 'Review' : 'Study session')}
+                    <small>
+                      {formatDate(c.day)} · {clock(c.seconds)} studied
+                    </small>
+                  </li>
+                ))}
+            </ul>
+          </details>
+        )}
         {!course.attempts.length && <p>Your answers and feedback will appear here after you study.</p>}
         {course.attempts
           .slice()

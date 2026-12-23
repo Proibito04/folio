@@ -4,7 +4,7 @@ import { lookup, message, request } from '../lib/client'
 import type { Actions } from '../lib/client'
 import { clock } from '../lib/dates'
 import { useLessonClock } from './useLessonClock'
-import type { Ref } from '../lib/types'
+import type { Place, Ref } from '../lib/types'
 
 export function Modal({
   title,
@@ -74,14 +74,54 @@ export function References({ actions, refs }: { actions: Actions; refs: Ref[] })
 
 /** Drop the open lesson and go back to the path. Corrected answers and studied time stay. */
 export function leaveLesson({ book, update, go }: Actions, seconds: number) {
-  const { id, draft, inputs = {} } = book.place!
-  const written = [draft, ...Object.values(inputs).map((i) => i.draft)].some((text) => text?.trim())
-  if (written && !confirm('La risposta che stai scrivendo andrà persa. Vuoi interrompere?')) return false
+  const { id } = book.place!
   update(({ place, studied = 0 }) =>
     place?.id === id ? { place: undefined, studied: studied + seconds } : undefined,
   )
   go('Percorso')
-  return true
+}
+
+export const interruptLabel = (place: Place) =>
+  place.kind === 'review' ? 'Interrompi il ripasso' : 'Interrompi la lezione'
+
+export function ConfirmInterrupt({
+  place,
+  close,
+  interrupt,
+  pause,
+}: {
+  place: Place
+  close: () => void
+  interrupt: () => void
+  /** Missing when the lesson is already paused. */
+  pause?: () => void
+}) {
+  const drafts = [place.draft, ...Object.values(place.inputs ?? {}).map((i) => i.draft)]
+  return (
+    <Modal
+      title={'Vuoi davvero interrompere ' + (place.kind === 'review' ? 'il ripasso?' : 'la lezione?')}
+      close={close}
+    >
+      <p lang="it">
+        Le risposte già corrette restano salvate, ma la prossima volta ricomincerai dall’inizio.
+        {drafts.some((text) => text?.trim()) && ' La risposta che stai scrivendo andrà persa.'}
+      </p>
+      <div className="row end wrap" lang="it">
+        <button className="secondary" onClick={interrupt}>
+          Sì
+        </button>
+        <button className={pause ? 'secondary' : 'primary'} onClick={close}>
+          No
+        </button>
+        {pause && (
+          <button className="primary" onClick={pause}>
+            <Pause size={17} />
+            Metti in pausa
+          </button>
+        )}
+      </div>
+    </Modal>
+  )
 }
 
 export function Paused({ actions }: { actions: Actions }) {
@@ -90,48 +130,58 @@ export function Paused({ actions }: { actions: Actions }) {
   const review = place?.kind === 'review'
   // The saved time replaces this tab's snapshot, which can be ahead if another device interrupted.
   const { seconds } = useLessonClock(actions, place ? 'place' : 'session', false)
+  const [confirming, setConfirming] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   return (
-    <section className="panel studyBox center stack" lang={place ? 'it' : 'en'}>
-      <h2 ref={heading} tabIndex={-1}>
-        {place ? (review ? 'Ripasso in pausa' : 'Lezione in pausa') : 'Session paused'}
-      </h2>
-      <p>
-        {place
-          ? 'Passaggio ' + (place.step + 1) + ' · ' + clock(seconds) + ' di studio'
-          : 'Activity ' + (session!.index + 1) + ' · ' + clock(seconds) + ' studied'}
-      </p>
-      <p role="status">
-        {place
-          ? {
-              saving: 'Salvataggio in corso…',
-              saved: 'Progressi salvati.',
-              error: 'Salvataggio non riuscito. Riprova prima di chiudere.',
-            }[saveStatus]
-          : {
-              saving: 'Saving progress…',
-              saved: 'Progress saved.',
-              error: 'Could not save. Retry before closing.',
-            }[saveStatus]}
-      </p>
-      <button className="primary" disabled={saveStatus !== 'saved'} onClick={resume}>
-        <Play size={18} />
-        {place ? (review ? 'Riprendi ripasso' : 'Riprendi lezione') : 'Resume'}
-      </button>
-      {place && (
-        <>
-          <button className="secondary" onClick={() => leaveLesson(actions, seconds)}>
-            <X size={17} />
-            {review ? 'Interrompi ripasso' : 'Interrompi lezione'}
-          </button>
-          <button className="link" onClick={() => go('Today')}>
-            <ArrowLeft size={17} />
-            Torna a Oggi
-          </button>
-        </>
+    <>
+      <section className="panel studyBox center stack" lang={place ? 'it' : 'en'}>
+        <h2 ref={heading} tabIndex={-1}>
+          {place ? (review ? 'Ripasso in pausa' : 'Lezione in pausa') : 'Session paused'}
+        </h2>
+        <p>
+          {place
+            ? 'Passaggio ' + (place.step + 1) + ' · ' + clock(seconds) + ' di studio'
+            : 'Activity ' + (session!.index + 1) + ' · ' + clock(seconds) + ' studied'}
+        </p>
+        <p role="status">
+          {place
+            ? {
+                saving: 'Salvataggio in corso…',
+                saved: 'Progressi salvati.',
+                error: 'Salvataggio non riuscito. Riprova prima di chiudere.',
+              }[saveStatus]
+            : {
+                saving: 'Saving progress…',
+                saved: 'Progress saved.',
+                error: 'Could not save. Retry before closing.',
+              }[saveStatus]}
+        </p>
+        <button className="primary" disabled={saveStatus !== 'saved'} onClick={resume}>
+          <Play size={18} />
+          {place ? (review ? 'Riprendi ripasso' : 'Riprendi lezione') : 'Resume'}
+        </button>
+        {place && (
+          <>
+            <button className="secondary" onClick={() => setConfirming(true)}>
+              <X size={17} />
+              {interruptLabel(place)}
+            </button>
+            <button className="link" onClick={() => go('Today')}>
+              <ArrowLeft size={17} />
+              Torna a Oggi
+            </button>
+          </>
+        )}
+      </section>
+      {place && confirming && (
+        <ConfirmInterrupt
+          place={place}
+          close={() => setConfirming(false)}
+          interrupt={() => leaveLesson(actions, seconds)}
+        />
       )}
-    </section>
+    </>
   )
 }
 

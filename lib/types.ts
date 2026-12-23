@@ -167,6 +167,17 @@ export interface Place {
   inputs?: Record<string, ExerciseInput>
   consulted?: boolean
 }
+/** A lesson, review or session that was finished, not interrupted. Those finished
+ * before durations were saved have no entry, only their attempts. */
+export interface Completion {
+  /** The id of the place or session, which its attempts keep as sessionId. */
+  id: string
+  kind: Place['kind'] | 'session'
+  title?: string
+  day: string
+  /** Active seconds, without pauses. */
+  seconds: number
+}
 export interface Notebook {
   id: string
   course: Course
@@ -176,6 +187,7 @@ export interface Notebook {
   sample?: boolean
   time?: { day: string; minutes: number }
   studied?: number
+  completions?: Completion[]
 }
 export interface Workspace {
   current: string

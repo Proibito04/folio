@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, X } from 'lucide-react'
 import { request, type Actions } from '../lib/client'
 import { clock, shift } from '../lib/dates'
+import { finishPatch } from '../lib/lesson-clock'
 import { partMinutes, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
 import { statusFor } from '../lib/planner'
 import type { Attempt, Notebook, Place, Ref } from '../lib/types'
-import { leaveLesson, References } from './Common'
+import { ConfirmInterrupt, interruptLabel, leaveLesson, References } from './Common'
 import { ExerciseCard, verdicts, type Answered } from './Exercise'
 import { LessonView } from './Lesson'
 import { useLessonClock } from './useLessonClock'
@@ -35,6 +36,7 @@ export function Player({
   const { book, today, update } = actions
   const place = book.place!
   const [activity] = useState(() => new AbortController())
+  const [confirming, setConfirming] = useState(false)
   const initialSeconds = useRef(place.seconds)
   const stepStarted = place.stepStarted ?? initialSeconds.current
   const all = Object.values(contents).flatMap((c) => c.exercises)
@@ -146,13 +148,14 @@ export function Player({
       refs={refs}
     />
   )
-  function saveAndExit() {
+  // The path then shows the paused lesson, with the button to resume it.
+  function pause() {
     patch({ paused: true, stepStarted })
     activity.abort()
-    actions.go('Today')
   }
   function interrupt() {
-    if (leaveLesson(actions, timer.read())) activity.abort()
+    leaveLesson(actions, timer.read())
+    activity.abort()
   }
   function moveTo(step: number) {
     patch({ step, stepStarted: timer.read(), draft: undefined, inputs: undefined, consulted: undefined })
@@ -160,7 +163,8 @@ export function Player({
   function advance() {
     if (last) {
       const seconds = timer.read()
-      update({ place: undefined, studied: (book.studied || 0) + seconds })
+      const title = place.parts.flatMap((id) => partOf(id)?.title ?? []).join(' · ') || undefined
+      update((latest) => finishPatch(latest, 'place', { id: place.id, title, day: today, seconds }))
       finished({ ...place, seconds })
     } else moveTo(index + 1)
   }
@@ -175,7 +179,14 @@ export function Player({
   return (
     <div className={styles.player} lang="it">
       <div className="spread wrap">
-        <button className="link" autoFocus={place.paused === false} onClick={saveAndExit}>
+        <button
+          className="link"
+          autoFocus={place.paused === false}
+          onClick={() => {
+            pause()
+            actions.go('Today')
+          }}
+        >
           <ArrowLeft size={17} />
           Salva ed esci
         </button>
@@ -184,10 +195,6 @@ export function Player({
           {clock(timer.seconds)}
           {minutes > 0 && ' di circa ' + minutes + ' min'}
         </span>
-        <button className="secondary" onClick={interrupt}>
-          <X size={17} />
-          {place.kind === 'review' ? 'Interrompi ripasso' : 'Interrompi lezione'}
-        </button>
       </div>
       <div className="steps">
         {steps.map((s, i) => (
@@ -245,6 +252,20 @@ export function Player({
           </button>
         </div>
       </article>
+      <div className="row center">
+        <button className="secondary" onClick={() => setConfirming(true)}>
+          <X size={17} />
+          {interruptLabel(place)}
+        </button>
+      </div>
+      {confirming && (
+        <ConfirmInterrupt
+          place={place}
+          close={() => setConfirming(false)}
+          interrupt={interrupt}
+          pause={pause}
+        />
+      )}
     </div>
   )
 }

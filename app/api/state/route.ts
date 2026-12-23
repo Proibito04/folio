@@ -24,7 +24,7 @@ export function GET(req: Request) {
 interface Save {
   rev: number
   workspace?: Workspace
-  progress?: Pick<Notebook, 'session' | 'place' | 'mock' | 'time' | 'studied'>
+  progress?: Pick<Notebook, 'session' | 'place' | 'mock' | 'time' | 'studied' | 'completions'>
   id?: string
   index?: number
 }
@@ -46,6 +46,17 @@ const checkpoint = z.object({
       draft: z.string().optional(),
     })
     .optional(),
+  completions: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        kind: z.enum(['study', 'review', 'session']),
+        title: z.string().optional(),
+        day: z.string(),
+        seconds,
+      }),
+    )
+    .optional(),
 })
 
 export async function POST(req: Request) {
@@ -64,6 +75,8 @@ export async function POST(req: Request) {
       mock: progress.mock ?? null,
       time: progress.time ?? null,
       studied: progress.studied ?? null,
+      // Only sent when a lesson is finished. Otherwise the saved ones stay.
+      completions: progress.completions,
     })
     changed = db
       .prepare(

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LessonClock, reconcileClocks, timePatch } from '../lib/lesson-clock'
+import { finishPatch, LessonClock, reconcileClocks, timePatch } from '../lib/lesson-clock'
 import type { Place, Workspace } from '../lib/types'
 
 test('a late callback reads all elapsed time and repeated hide/show events preserve fractions', () => {
@@ -90,4 +90,43 @@ test('an interruption keeps its time against a late checkpoint and survives a lo
   assert.deepEqual(reconcileClocks(base, interrupted, workspace({ seconds: 5 })), interrupted)
   const saved = workspace({ seconds: 13, paused: true })
   assert.equal(reconcileClocks(base, interrupted, saved), saved)
+})
+
+test('finishing saves the duration once, next to completions that came before', () => {
+  const [open] = workspace({ seconds: 13 }).books
+  const done = { id: 'lesson', title: 'Part', day: '2026-12-23', seconds: 20 }
+  const first = { ...open, ...finishPatch(open, 'place', done) }
+  assert.equal(first.place, undefined)
+  assert.equal(first.studied, 20)
+  assert.deepEqual(first.completions, [{ ...done, kind: 'study' }])
+  // A second click, a resumed copy or another lesson cannot add to it.
+  assert.equal(finishPatch(first, 'place', { ...done, seconds: 90 }), undefined)
+  assert.equal(finishPatch({ ...first, place: { ...open.place!, id: 'next' } }, 'place', done), undefined)
+
+  const next = { ...first, place: { ...open.place!, id: 'next', kind: 'review' as const } }
+  const second = finishPatch(next, 'place', { id: 'next', day: '2026-12-24', seconds: 5 })
+  assert.equal(second?.studied, 25)
+  assert.deepEqual(
+    second?.completions?.map((c) => [c.id, c.kind, c.seconds]),
+    [
+      ['lesson', 'study', 20],
+      ['next', 'review', 5],
+    ],
+  )
+})
+
+test('a completion whose response was lost is not repeated, and one from another device wins', () => {
+  const base = workspace()
+  const finish = (seconds: number): Workspace => {
+    const [book] = base.books
+    const patch = finishPatch(book, 'place', { id: 'lesson', day: '2026-12-23', seconds })
+    return { ...base, books: [{ ...book, ...patch }] }
+  }
+  const saved: Workspace = JSON.parse(JSON.stringify(finish(20)))
+  // SQLite's progress patch can reorder these fields.
+  const { completions, ...rest } = saved.books[0]
+  saved.books[0] = { completions, ...rest }
+  assert.equal(reconcileClocks(base, finish(20), saved), saved)
+  assert.equal(reconcileClocks(base, finish(45), saved), undefined)
+  assert.equal(reconcileClocks(base, workspace({ seconds: 45 }), saved), saved)
 })

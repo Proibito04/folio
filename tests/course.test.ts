@@ -136,6 +136,25 @@ test('invalid pause flags and elapsed times leave the last saved lesson intact',
   assert.deepEqual(saved(), workspace)
 })
 
+test('completions are saved with the closed lesson, kept by other saves and optional in older courses', async () => {
+  const [book, other] = saved().books
+  const completions = [{ id: 'p', kind: 'study', title: 'Part', day: '2026-12-23', seconds: 20 }]
+  const save = { id: book.id, index: 0, rev: 7, progress: { studied: 44, completions } }
+  for (const seconds of [-1, '20', undefined]) {
+    const progress = { ...save.progress, completions: [{ ...completions[0], seconds }] }
+    assert.equal((await post({ ...save, progress }, 'state')).status, 400)
+  }
+  assert.equal((await post(save, 'state')).status, 200)
+  const { place, ...rest } = book
+  const finished = { ...rest, studied: 44, completions }
+  assert.deepEqual(saved().books, [finished, other])
+  // The same request again is refused, and a save that leaves completions out keeps them.
+  assert.equal((await post(save, 'state')).status, 409)
+  const next = { ...place!, id: 'q' }
+  assert.equal((await post({ ...save, rev: 8, progress: { place: next, studied: 44 } }, 'state')).status, 200)
+  assert.deepEqual(saved().books, [{ ...finished, place: next }, other])
+})
+
 test('starting over keeps settings, materials and permission but nothing studied or generated', async () => {
   const other = saved().books[1]
   const res = await post({ action: 'reset', book: 'one', rev: 7 })

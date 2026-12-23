@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { clock, formatDate } from '../lib/dates'
 import { excerpt, type Actions } from '../lib/client'
+import { finishPatch } from '../lib/lesson-clock'
 import { lessonFor, gradeAnswer } from '../lib/tutor'
 import { planSession, statusFor } from '../lib/planner'
 import type { Session, Lesson, Feedback, Attempt } from '../lib/types'
@@ -157,7 +158,7 @@ export function Study(actions: Actions) {
   }
   function finish() {
     const seconds = timer.read()
-    update({ session: undefined, studied: (book.studied || 0) + seconds })
+    update((latest) => finishPatch(latest, 'session', { id: session.id, day: today, seconds }))
     setSummary({ id: session.id, seconds })
   }
   function advance() {

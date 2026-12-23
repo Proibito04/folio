@@ -475,6 +475,15 @@ test('standalone pause freezes an unfinished answer and Today resumes the same a
   await page.getByRole('button', { name: 'Check answer' }).click()
   await page.getByRole('button', { name: 'Finish session' }).click()
   await saved(page, name, (b) => !b.session && b.studied === 3 && b.course.attempts.length === 1)
+  await saved(
+    page,
+    name,
+    (b) =>
+      b.completions?.length === 1 &&
+      b.completions[0].kind === 'session' &&
+      b.completions[0].seconds === 3 &&
+      b.completions[0].id === b.course.attempts[0].sessionId,
+  )
 })
 
 test('a short day exposes at-risk topics and allows a briefer plan and early finish', async ({ page }) => {

@@ -103,6 +103,7 @@ test('pausing a lesson keeps the current step, help and active time through relo
   await expect.poll(async () => (await course(page)).place).toBeUndefined()
   const finished = await course(page)
   expect(finished.studied).toBe(20)
+  expect(finished.completions).toMatchObject([{ id: paused.place!.id, seconds: 20 }])
   expect(finished.course.attempts).toHaveLength(2)
   expect(finished.course.attempts[1]).toMatchObject({
     sessionId: paused.place!.id,
@@ -161,7 +162,7 @@ test('interrupting a lesson returns to the path and keeps only corrected answers
   await page.clock.install()
   await prepareLesson(page)
   const start = page.getByRole('button', { name: 'Studia Limitare i privilegi' })
-  const interrupt = page.getByRole('button', { name: 'Interrompi lezione' })
+  const interrupt = page.getByRole('button', { name: 'Interrompi la lezione' })
   const answer = page.getByLabel('La tua risposta')
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000)
   await start.click()
@@ -177,13 +178,16 @@ test('interrupting a lesson returns to the path and keeps only corrected answers
   const grading = page.waitForRequest('**/api/path')
   await page.getByRole('button', { name: 'Correggi' }).click()
   const pending = await grading
-  page.once('dialog', (dialog) => dialog.dismiss())
+  const confirmation = page.getByRole('dialog', { name: 'Vuoi davvero interrompere la lezione?' })
   await interrupt.click()
+  await expect(confirmation).toContainText('La risposta che stai scrivendo andrà persa.')
+  await confirmation.getByRole('button', { name: 'No' }).click()
+  await expect(confirmation).toBeHidden()
   await expect(answer).toHaveValue('Accesso in sola lettura')
   expect(pending.failure()).toBeNull()
   const cancelled = page.waitForEvent('requestfailed', { predicate: (req) => req === pending })
-  page.once('dialog', (dialog) => dialog.accept())
   await interrupt.click()
+  await confirmation.getByRole('button', { name: 'Sì' }).click()
   await cancelled
   await expect(start).toBeVisible()
   await expect(page).toHaveURL(/#percorso$/)
@@ -191,10 +195,11 @@ test('interrupting a lesson returns to the path and keeps only corrected answers
   await expect.poll(async () => (await course(page)).place).toBeUndefined()
   const left = await course(page)
   expect(left.studied).toBe(5)
+  expect(left.completions).toBeUndefined()
   expect(left.course.attempts).toHaveLength(1)
   await page.reload()
 
-  // It starts again from the reading. A paused lesson can be interrupted too, with nothing to confirm.
+  // It starts again from the reading. A paused lesson can be interrupted too.
   await start.click()
   await expect(page.getByRole('timer')).toContainText('00:00')
   await expect(page.getByRole('button', { name: 'Passa agli esercizi' })).toBeVisible()
@@ -202,11 +207,101 @@ test('interrupting a lesson returns to the path and keeps only corrected answers
   await page.getByRole('button', { name: 'Salva ed esci' }).click()
   await page.getByRole('navigation').getByRole('button', { name: 'Percorso' }).click()
   await interrupt.click()
+  await expect(confirmation.getByRole('button', { name: 'Metti in pausa' })).toHaveCount(0)
+  await confirmation.getByRole('button', { name: 'Sì' }).click()
   await expect(start).toBeVisible()
   await expect.poll(async () => (await course(page)).studied).toBe(8)
   expect((await course(page)).place).toBeUndefined()
   await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
   await expect(page.getByRole('button', { name: 'Continua' })).toHaveCount(0)
+})
+
+test('interrupting asks first: No goes on, the pause can be resumed and its time is left out', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.clock.install()
+  await prepareLesson(page)
+  const start = page.getByRole('button', { name: 'Studia Limitare i privilegi' })
+  const interrupt = page.getByRole('button', { name: 'Interrompi la lezione' })
+  const confirmation = page.getByRole('dialog', { name: 'Vuoi davvero interrompere la lezione?' })
+  const timer = page.getByRole('timer')
+  const resume = page.getByRole('button', { name: 'Riprendi lezione' })
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000)
+  await start.click()
+  // The button is the last thing on the page.
+  const next = page.getByRole('button', { name: 'Passa agli esercizi' })
+  expect((await interrupt.boundingBox())!.y).toBeGreaterThan((await next.boundingBox())!.y)
+  await page.clock.runFor(4000)
+  await next.click()
+  await page.getByLabel('Spazio 1').fill('privilege')
+
+  // No, or closing the question, changes nothing and the lesson goes on.
+  await interrupt.click()
+  await expect(confirmation.getByRole('button')).toHaveText(['', 'Sì', 'No', 'Metti in pausa'])
+  await confirmation.getByRole('button', { name: 'No' }).click()
+  await expect(confirmation).toBeHidden()
+  await interrupt.click()
+  await page.keyboard.press('Escape')
+  await expect(confirmation).toBeHidden()
+  await expect(page.getByLabel('Spazio 1')).toHaveValue('privilege')
+  await page.clock.runFor(3000)
+  await expect(timer).toContainText('00:07')
+
+  // Two pauses, one of them through a reload, do not count.
+  for (const seconds of [7, 9]) {
+    await interrupt.click()
+    await confirmation.getByRole('button', { name: 'Metti in pausa' }).click()
+    await expect(page.getByRole('heading', { name: 'Lezione in pausa' })).toBeFocused()
+    await expect(resume).toBeEnabled()
+    const { place, completions, studied } = await course(page)
+    expect(place).toMatchObject({ paused: true, step: 1, seconds })
+    expect([completions, studied]).toEqual([undefined, undefined])
+    await page.clock.runFor(600000)
+    if (seconds === 9) await page.reload()
+    await resume.click()
+    await expect(page.getByLabel('Spazio 1')).toHaveValue('privilege')
+    await expect(timer).toContainText('00:0' + seconds)
+    await page.clock.runFor(2000)
+  }
+  const { id } = (await course(page)).place!
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+
+  // The completion is saved, but its answer is lost. Trying again must not count it twice.
+  await page.route(
+    '**/api/state',
+    async (route) => {
+      await route.fetch()
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: 'Salta e termina' }).dblclick()
+  await expect(page.getByText('00:11 di studio')).toBeVisible()
+  await page.clock.runFor(60000)
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
+  const finished = await course(page)
+  expect(finished.studied).toBe(11)
+  expect(finished.place).toBeUndefined()
+  const paused = { id, kind: 'study', title: 'Limitare i privilegi', seconds: 11 }
+  expect(finished.completions).toMatchObject([paused])
+
+  // The same lesson again, without pauses.
+  await page.getByRole('button', { name: 'Torna al percorso' }).click()
+  await start.click()
+  await page.clock.runFor(6000)
+  await next.click()
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  await page.getByRole('button', { name: 'Salta e termina' }).click()
+  await expect.poll(async () => (await course(page)).studied).toBe(17)
+  expect((await course(page)).completions).toMatchObject([paused, { kind: 'study', seconds: 6 }])
+  await page.reload()
+  await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
+  await page.getByRole('button', { name: 'Storico delle risposte' }).click()
+  const history = page.getByRole('dialog', { name: 'Study history' })
+  await history.getByText('Completed lessons').click()
+  await expect(history.getByRole('listitem')).toContainText(['00:06 studied', '00:11 studied'])
 })
 
 test('guided lesson clock saves the last seconds on exit, step changes and completion', async ({ page }) => {
@@ -410,7 +505,11 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await page.getByRole('button', { name: 'Continua' }).click()
   await expect(page.getByText('Which permissions do you give Marta?')).toBeVisible()
   await expect.poll(async () => (await course(page)).place).toEqual({ ...review, paused: false })
-  await page.getByRole('button', { name: 'Interrompi ripasso' }).click()
+  await page.getByRole('button', { name: 'Interrompi il ripasso' }).click()
+  await page
+    .getByRole('dialog', { name: 'Vuoi davvero interrompere il ripasso?' })
+    .getByRole('button', { name: 'Sì' })
+    .click()
   await expect(row).toContainText('Da ripassare oggi')
   await expect.poll(async () => (await course(page)).place).toBeUndefined()
 })
@@ -457,6 +556,22 @@ test('completing a lesson keeps earlier English errors and a due review takes pr
   await expect(complete).toHaveCSS('background-color', 'rgb(233, 244, 233)')
   await expect(page.getByRole('button', { name: 'Errori di inglese · 1' })).toBeVisible()
   await expect.poll(async () => (await course(page)).place).toBeUndefined()
+
+  // A lesson finished before durations were saved still shows as completed, with its answers.
+  const { workspace, rev } = await (await page.request.get('/api/state')).json()
+  delete workspace.books.find((b: Notebook) => b.id === workspace.current).completions
+  const headers = { origin: new URL(page.url()).origin }
+  expect((await page.request.post('/api/state', { data: { workspace, rev }, headers })).ok()).toBe(true)
+  await page.reload()
+  await expect(complete).toContainText('Completata')
+  await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
+  await page.getByRole('button', { name: 'Storico delle risposte' }).click()
+  const history = page.getByRole('dialog', { name: 'Study history' })
+  await expect(history).toContainText('5 personal attempts')
+  await expect(history.getByText('Completed lessons')).toHaveCount(0)
+  await history.getByRole('button', { name: 'Close dialog' }).click()
+  await page.getByRole('navigation').getByRole('button', { name: 'Percorso' }).click()
+
   await page.clock.setFixedTime(new Date(Date.now() + 86400000))
   await page.reload()
   await expect(page.locator('[data-state="review"]')).toContainText('Completata · Da ripassare oggi')

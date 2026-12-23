@@ -147,6 +147,9 @@ export default function Home() {
                 mock: book.mock,
                 time: book.time,
                 studied: book.studied,
+                // This list grows, and a small save can still be sent while the page closes.
+                completions:
+                  book.completions === saved.books[index].completions ? undefined : book.completions,
               },
             }
           : { workspace: next }
