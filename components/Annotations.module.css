@@ -28,6 +28,8 @@
   box-shadow: 0 5px 25px #0f292229;
   border-radius: 17px;
   max-width: 92vw;
+  width: max-content;
+  flex-wrap: wrap;
 }
 .toolbar button {
   padding: 0 12px;
@@ -143,4 +145,13 @@
 }
 .layer[data-main-rotation='270'] {
   transform: rotate(270deg) translateX(-100%);
+}
+.chat > p,
+.chat > button,
+.chat > small {
+  margin-bottom: 12px;
+}
+.chat [role='log'] {
+  max-height: 36dvh;
+  overflow: auto;
 }

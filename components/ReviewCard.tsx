@@ -89,6 +89,7 @@ export function ReviewCard({ actions, contents, start, replenish }: ReviewProps)
             (e) =>
               e.objectiveId === id &&
               e.purpose === 'reserve' &&
+              e.skill === status.nextSkill &&
               compatible(course, e) &&
               !course.attempts.some((a) => a.exerciseId === e.id),
           )

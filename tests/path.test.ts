@@ -10,7 +10,6 @@ import {
   gapMatches,
   needsApproval,
   openGaps,
-  reviewExercises,
   shuffled,
   stepsFor,
   verdict,
@@ -19,6 +18,7 @@ import type { Exercise, GradeOutput, ReasonedExercise } from '../lib/path-schema
 import type { Attempt, Course } from '../lib/types'
 import { connect, install, rules, seen } from './fake-openai.mjs'
 import { changeScope, scopedContents } from '../lib/scope'
+import { planReview } from '../lib/review'
 import { planGeneration } from '../lib/generation-plan'
 
 const data = mkdtempSync(join(tmpdir(), 'folio-path-test-'))
@@ -214,6 +214,13 @@ test('a module gets lessons and exercises from the models chosen for each role',
     ).map((s) => (s.kind === 'read' ? 'read' : s.exercise.difficulty)),
     ['read', 'read', 2, 2, 3, 3, 2, 2, 3, 3],
   )
+  for (const step of stepsFor(
+    module.parts.map((p) => p.id),
+    contents,
+  )) {
+    if (step.kind === 'exercise')
+      assert.ok(!['reserve', 'joint', 'consolidation'].includes(step.exercise.purpose ?? ''))
+  }
   // Generating again only fills what is missing.
   seen.length = 0
   await generate.makeModule('b', module.id, () => {})
@@ -610,7 +617,7 @@ test('gaps stay open after a later success elsewhere, and confident mistakes com
   assert.equal(openGaps(studied, '2026-12-22')[1].gap, 'durata')
   assert.equal(dueObjectives(studied, '2026-12-22').length, 0)
   const exercise = (id: string, objectiveId: string) =>
-    ({ ...base, id, objectiveId, type: 'order', steps: ['1', '2', '3'] }) as Exercise
+    ({ ...base, id, objectiveId, question: 'Sort ' + id, type: 'order', steps: [id, '2', '3'] }) as Exercise
   const contents = {
     p: {
       images: 0,
@@ -620,13 +627,13 @@ test('gaps stay open after a later success elsewhere, and confident mistakes com
         exercise('e1', 'unsure'),
         exercise('e3', 'sure'),
         exercise('e4', 'fine'),
-        exercise('new', 'fine'),
+        { ...exercise('new', 'fine'), purpose: 'reserve' as const },
       ],
     },
   }
   assert.deepEqual(
-    reviewExercises(studied, contents, '2026-12-23').map((e) => e.id),
-    ['e3', 'e1', 'e2', 'new', 'e4'],
+    planReview(studied, contents, '2026-12-23', 10).map((e) => e.id),
+    ['e3', 'e1', 'new', 'e2', 'e4'],
   )
 })
 
@@ -1100,3 +1107,61 @@ for (const later of ['grade', 'english'])
     assert.equal(grade.reply.english, undefined)
     assert.equal(english.reply.gradable, undefined)
   })
+
+test('each application objective can independently earn explanation and application evidence', async () => {
+  await generate.makeSkeleton('b', false)
+  const [base] = generate.readPath('b').modules
+  const p = base.parts[0]
+  const objectives = Array.from({ length: 3 }, (_, i) => ({
+    ...p.objectives[0],
+    id: 'skill' + i,
+    title: 'Tema ' + i,
+    apply: true,
+  }))
+  const module = { ...base, parts: [{ ...p, objectives }] }
+  const path = generate.editPath('b', (current) => ({ ...current, modules: [module] }))
+  saveCourse(approve(course, path))
+  await generate.makeModule('b', module.id, () => {})
+  const { exercises } = generate.readContents('b')[p.id]
+  for (const objective of objectives) {
+    const own = exercises.filter((e) => e.objectiveId === objective.id)
+    assert.ok(own.some((e) => e.skill === 'explain'))
+    assert.ok(own.some((e) => e.skill === 'apply' && e.purpose === 'core'))
+    assert.ok(own.some((e) => e.skill === 'apply' && e.purpose === 'reserve'))
+  }
+})
+
+test('light polling reports only ready IDs and queue status, excluding drafts, plans and keys', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  rules.dropExercise = 'cloze'
+  await assert.rejects(
+    generate.makeModule('b', module.id, () => {}),
+    /essenziali/,
+  )
+  const generation = generate.captureGeneration('b', module.id)
+  let release!: () => void
+  const job = generate.startJob(
+    'b',
+    { kind: 'module', label: 'Retry', module: module.id, generation },
+    () =>
+      new Promise<void>((done) => {
+        release = done
+      }),
+  )
+  try {
+    const response = route.GET(
+      new Request(origin + '/api/path?book=b&light=1', { headers: { host: '127.0.0.1:3177' } }),
+    )
+    assert.equal(response.status, 200)
+    const result = await response.json()
+    assert.deepEqual(Object.keys(result).sort(), ['jobErrors', 'jobs', 'ready'])
+    assert.deepEqual(result.ready, [module.parts[1].id])
+    assert.equal(result.jobs[0].generation.lang, generation.lang)
+    assert.equal(result.jobs[0].generation.slots, undefined)
+    assert.deepEqual(generate.jobsOf('b').jobs[0].generation?.slots, generation.slots)
+  } finally {
+    release()
+    await job
+  }
+})

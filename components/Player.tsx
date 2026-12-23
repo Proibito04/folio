@@ -184,6 +184,7 @@ export function Player({
         retryOf: previous?.id,
         previousAssistance: !!previous || value.assisted,
         knowledge: e.knowledge,
+        previewed:e.previewed,
         depth: e.depth,
         requiredOutcome: effectiveScope(course, e.objectiveId).required,
         details: e.details,

@@ -246,6 +246,14 @@ test('server guard validates local day, source item, latest evidence, assistance
   assert.ok(valid(before, after()))
   assert.ok(valid(workspace(c.attempts), after()))
   assert.ok(valid(after(), after()))
+  assert.equal(valid(after(), workspace([...c.attempts, answer, answer], place)), false)
+  assert.equal(valid(after(), workspace(c.attempts, place)), false)
+  assert.equal(valid(after(), after({ ...answer, response: { selected: [1] } })), false)
+  const consulted = workspace(c.attempts, { ...place, inputs: { 'check-o': { consulted: true } } })
+  assert.equal(valid(consulted, after()), false)
+  assert.equal(valid(consulted, after({ ...answer, assisted: true })), true)
+  const legacy = workspace([{ ...c.attempts[0], origin: undefined }], undefined)
+  assert.equal(valid(legacy, workspace([{ ...c.attempts[0], origin: 'review' }])), true)
   assert.equal(valid(before, after(), '2026-03-30'), false)
   assert.equal(valid(workspace([...c.attempts, attempt('o', { id: 'late' })], place), after()), false)
   assert.equal(valid(before, workspace([...c.attempts, answer, { ...answer, id: 'twice' }], place)), false)
@@ -257,4 +265,42 @@ test('server guard validates local day, source item, latest evidence, assistance
   const hint = workspace(c.attempts, { ...place, inputs: { 'check-o': { hint: true } } })
   assert.equal(valid(hint, after()), false)
   assert.equal(valid(hint, after({ ...answer, assisted: true })), true)
+})
+
+test('review does not count shuffled copies twice, prefers unexposed prompts, and limits long answers', () => {
+  const c = course('a', 'b')
+  const fresh = question('new', 'a')
+  const preview = { ...question('preview', 'a'), previewed: true }
+  const content = items(preview, fresh, { ...fresh, id: 'copy' })
+  assert.equal(quickPlace(c, content, today, 'a')?.exercises[0], fresh.id)
+  assert.deepEqual(
+    planReview(c, content, today, 10).map((s) => s.id),
+    ['new', 'preview'],
+  )
+  const open = (id: string): Exercise => ({
+    ...question('written-' + id, id),
+    purpose: 'core',
+    required: true,
+    seconds: 360,
+    type: 'open',
+    criteria: ['Explain'],
+    model: 'Answer',
+  })
+  c.attempts[0].exerciseId = 'written-a'
+  c.attempts[1].exerciseId = 'written-b'
+  assert.equal(planReview(c, items(open('a'), open('b')), today, 15).length, 1)
+})
+
+test('appending a reserve to an open quick check does not move an in-progress answer', () => {
+  const c = course('o')
+  const original = question('old-o', 'o')
+  const place = quickPlace(c, items(original), today, 'o')!
+  const answer = check('o', { sessionId: place.id, exerciseId: original.id })
+  const workspace = (attempts: Attempt[]): Workspace => ({
+    current: 'b',
+    books: [{ id: 'b', place, course: { ...c, attempts } }],
+  })
+  const updated = items(original, question('new', 'o'))
+  assert.deepEqual(quickPlace(c, updated, today, 'o')?.exercises, ['new'])
+  assert.ok(validQuickSave(workspace(c.attempts), workspace([...c.attempts, answer]), today, () => updated))
 })

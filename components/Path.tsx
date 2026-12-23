@@ -67,6 +67,9 @@ export function usePath(book: string) {
   }, [url])
   useEffect(() => {
     void refresh()
+    const changed=()=>void refresh()
+    window.addEventListener('folio-reserve-added',changed)
+    return ()=>window.removeEventListener('folio-reserve-added',changed)
   }, [refresh])
   const known = useRef(0)
   known.current = data?.ready.length ?? 0

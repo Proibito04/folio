@@ -29,6 +29,7 @@ export interface Passage {
   text: string
   refs?: Ref[]
   partRefs?: Ref[]
+  objectiveId?: string
 }
 
 // This fingerprint only detects edits. Always check the offsets, text and
@@ -81,7 +82,7 @@ const plain = (value: string) =>
 
 export function lessonPassages(part: PathPart, lesson: LessonContent): Passage[] {
   const partRefs = part.objectives.flatMap((o) => o.refs)
-  const passage = (key: string, text: string, refs?: Ref[]): Passage => ({
+  const passage = (key: string, text: string, refs?: Ref[], objectiveId?: string): Passage => ({
     key,
     label:
       part.title +
@@ -95,6 +96,7 @@ export function lessonPassages(part: PathPart, lesson: LessonContent): Passage[]
     text,
     refs,
     partRefs,
+    objectiveId,
   })
   const blocks = lesson.blocks.flatMap((block, i) => {
     if (block.type === 'check') return []
@@ -118,10 +120,13 @@ export function lessonPassages(part: PathPart, lesson: LessonContent): Passage[]
               ? [...block.nodes.map((n) => n.label), ...block.edges.map((e) => e.label)]
               : [...block.actors.map((a) => a.label), ...block.messages.map((m) => m.text)]
     const text = [title, block.beyond && 'Oltre le slide', ...body].filter(Boolean).join('\n')
-    return [passage(String(i), text, block.refs)]
+    return [passage(String(i), text, block.refs, block.objectiveId)]
   })
   const example = lesson.workedExample
-  if (example) blocks.push(passage('example', example.title + '\n' + plain(example.text), example.refs))
+  if (example)
+    blocks.push(
+      passage('example', example.title + '\n' + plain(example.text), example.refs, example.objectiveId),
+    )
   return [...blocks, passage('summary', ['Da ricordare', ...lesson.summary.map(plain)].join('\n'))]
 }
 

@@ -15,6 +15,7 @@ import {
   reportError,
   requiresApplication,
   scopedContents,
+  scopeSignature,
   standardScope,
   suggestDepth,
   suggestedDetail,
@@ -272,4 +273,41 @@ test('only positive, attributed evidence from approved sources can suggest a lev
     suggestDepth({ ...active, sources: [exam, { ...exam, id: 'mock', heldOut: true }] }, iso),
     undefined,
   )
+})
+
+test('raising depth or adding a required outcome reopens gaps and accepts only aligned evidence. Undo restores the original denominator', () => {
+  const mastered = { ...course, attempts: [outcome(choice, '2026-03-20'), outcome(scenario, '2026-03-21')] }
+  const today = '2026-03-25'
+  assert.equal(statusFor(mastered, iso.id, today).confirmed, true)
+  const advanced = changeScope(mastered, contents, iso, { ...standardScope, depth: 'advanced' })
+  assert.equal(statusFor(advanced, iso.id, today).attempted, false)
+  assert.deepEqual(missingObjectives(advanced, part, contents), [iso])
+  const required = 'Spiegare lo scopo di ISO 27001'
+  const extra = changeScope(mastered, contents, iso, { ...limited, required })
+  assert.equal(statusFor(extra, iso.id, today).attempted, false)
+  assert.equal(compatible(extra, scenario), false)
+  const replacement: Exercise = {
+    ...choice,
+    id: 'replacement',
+    purpose: 'core',
+    skill: 'apply',
+    focus: required,
+    depth: 'exam',
+    knowledge: required,
+    context: 'ISO 27001 sets out requirements. What would an ISMS add?',
+    replacementFor: scopeSignature(extra, iso.id),
+  }
+  const added = { a: { ...contents.a, exercises: [...contents.a.exercises, replacement] } }
+  assert.deepEqual(missingObjectives(extra, part, added), [])
+  assert.equal(compatible(extra, { ...scenario, focus: required, criteria: [required] }), true)
+  const evidence = { ...outcome(replacement, today), requiredOutcome: required }
+  assert.equal(compatibleAttempt(extra, evidence), true)
+  assert.equal(compatibleAttempt(advanced, evidence), false)
+  assert.equal(compatibleAttempt(advanced, { ...evidence, depth: 'advanced' }), true)
+  const original = undoScope(extra)
+  assert.equal(statusFor(original, iso.id, today).confirmed, true)
+  assert.deepEqual(scopedContents(original, added).a.exercises, contents.a.exercises)
+  const error = reportError(original, choice, 'Factual error.')
+  assert.ok(scopeState.safeParse(error.scopes).success)
+  assert.notEqual(scopeSignature(error, iso.id), scopeSignature(original, iso.id))
 })

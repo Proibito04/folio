@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react'
-import { Highlighter, NotebookPen, Pencil, Trash2, X } from 'lucide-react'
+import { Highlighter, NotebookPen, Pencil, Sparkles, Trash2, X } from 'lucide-react'
 import { lookup, message, request, type Actions } from '../lib/client'
 import {
   anchorAt,
@@ -15,6 +15,8 @@ import {
 import type { Contents, StudyPath } from '../lib/path'
 import { paintNotes, selected } from './annotation-ranges'
 import { Modal } from './Common'
+import { SelectionChat } from './SelectionChat'
+import { selectionPage } from '../lib/selection'
 import styles from './Annotations.module.css'
 
 type Selection = { passage: Passage; anchor: Anchor }
@@ -253,6 +255,20 @@ function jump(range: Range) {
   const disclosure = element?.closest('details')
   if (disclosure) disclosure.open = true
   element?.scrollIntoView({ block: 'center', inline: 'center' })
+  // A paragraph or a zoomed PDF run can be wider/taller than its viewport.
+  // Align the first line itself in each scrollable ancestor.
+  for (let box = element; box; box = box.parentElement) {
+    const rect = range.getClientRects()[0]
+    if (!rect) break
+    const bounds = box.getBoundingClientRect()
+    const style = getComputedStyle(box)
+    if (box.scrollWidth > box.clientWidth && /scroll|auto/.test(style.overflowX))
+      box.scrollLeft += rect.x - bounds.x - box.clientWidth / 3
+    if (box.scrollHeight > box.clientHeight && /scroll|auto/.test(style.overflowY))
+      box.scrollTop += rect.y - bounds.y - box.clientHeight / 3
+  }
+  const first = range.getClientRects()[0]
+  if (first && !element?.closest('dialog')) window.scrollBy(0, first.y - window.innerHeight / 3)
   const selection = document.getSelection()
   selection?.removeAllRanges()
   selection?.addRange(range)
@@ -272,6 +288,7 @@ export function Annotatable({
   const root = useRef<HTMLDivElement>(null)
   const [selection, setSelection] = useState<Selection>()
   const [edit, setEdit] = useState<Selection>()
+  const [chat, setChat] = useState<Selection>()
   const [keyboard, setKeyboard] = useState(false)
   const [picked, setPicked] = useState<Selection>()
   const [error, setError] = useState('')
@@ -291,7 +308,11 @@ export function Annotatable({
       ranges.current = painted.ranges
       const range = pending.current && ranges.current.get(pending.current)
       if (range) {
-        pending.current = undefined
+        const target = notes?.find((n) => n.id === pending.current)
+        const waitingForPdf =
+          target?.anchor.location.surface === 'pdf' &&
+          !range.startContainer.parentElement?.closest('[data-passage="pdf"]')
+        if (!waitingForPdf) pending.current = undefined
         jump(range)
       }
     }
@@ -356,7 +377,7 @@ export function Annotatable({
       />
       {error && <p role="alert">{error}</p>}
       <div ref={root}>{children}</div>
-      {active && !edit && !keyboard && (
+      {active && !edit && !chat && !keyboard && (
         <div
           className={styles.toolbar}
           onMouseDown={(e) => e.preventDefault()}
@@ -377,6 +398,18 @@ export function Annotatable({
               >
                 <Highlighter size={15} /> Evidenzia
               </button>
+              {(active.anchor.location.surface === 'lesson' ||
+                selectionPage(actions.book.course, active.anchor.location)) && (
+                <button
+                  className="secondary"
+                  onClick={() => {
+                    setChat(active)
+                    dismiss()
+                  }}
+                >
+                  <Sparkles size={15} /> Chiedi
+                </button>
+              )}
             </>
           )}
           <button className="icon" aria-label="Annulla selezione" onClick={dismiss}>
@@ -385,6 +418,7 @@ export function Annotatable({
         </div>
       )}
       {keyboard && <KeyboardSelect passages={texts} pick={choose} close={() => setKeyboard(false)} />}
+      {chat && <SelectionChat actions={actions} selection={chat} close={() => setChat(undefined)} />}
       {edit && <Editor actions={actions} selection={edit} close={() => setEdit(undefined)} />}
     </div>
   )

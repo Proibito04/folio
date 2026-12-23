@@ -19,7 +19,9 @@ const settings = z.strictObject({
     }),
   ),
   parts: z.record(id, scope),
-  reports: z.array(z.strictObject({ exerciseId: id, note: z.string().min(1).max(400) })),
+  reports: z.array(
+    z.strictObject({ exerciseId: id, objectiveId: id.optional(), note: z.string().min(1).max(400) }),
+  ),
 })
 
 export const scopeState: z.ZodType<ScopeState> = settings.extend({

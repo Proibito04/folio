@@ -167,6 +167,17 @@ const independent = (item: z.infer<typeof choiceSchema>) =>
   )
 const positionMessage = 'Never refer to option labels or relative positions'
 
+export const reserveBody = choiceSchema
+  .extend({
+    type: z.literal('choice'),
+    skill: z.enum(['explain', 'apply']),
+    lang: exerciseEvidence.shape.lang,
+    details: exerciseEvidence.shape.details,
+    knowledge: exerciseEvidence.shape.knowledge,
+  })
+  .refine(independent, positionMessage)
+  .refine((item) => item.skill !== 'apply' || !!item.context, 'An application question requires a scenario')
+
 export const exerciseBody = z.discriminatedUnion('type', [
   choiceSchema.extend({ type: z.literal('choice') }).refine(independent, positionMessage),
   z
@@ -262,6 +273,8 @@ export interface Slot {
   details?: Detail[]
   depth?: DepthLevel
   scopeRevision?: number
+  replacementFor?: string
+  previewed?: boolean
   linkedObjectiveId?: string
   linkedRevision?: number
   connection?: number

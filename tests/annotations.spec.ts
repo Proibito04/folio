@@ -13,7 +13,7 @@ async function current(page: Page) {
   return workspace.books.find((b) => b.id === workspace.current)!
 }
 
-async function prepare(page: Page) {
+async function prepare(page: Page, guided = false) {
   await page.goto('/')
   await page.locator('header').getByRole('button', { expanded: false }).click()
   await page.getByRole('button', { name: 'New course' }).click()
@@ -23,7 +23,7 @@ async function prepare(page: Page) {
   await page.getByRole('button', { name: 'Add source' }).click()
   const add = page.getByRole('dialog', { name: 'Add material' })
   const doc = await PDFDocument.create()
-  for (const text of [line, line, '']) {
+  for (const text of [line, line, guided ? 'Defense in depth is the use of several layers.' : '']) {
     const sheet = doc.addPage([420, 180])
     if (text) sheet.drawText(text, { x: 15, y: 90, size: 12 })
   }
@@ -154,5 +154,91 @@ test('repeated passages in PDF and text keep separate private comments and colou
   await expect
     .poll(async () => (await current(page)).course.annotations?.map((n) => n.note))
     .toEqual(['Rivisto', 'Controlla figura'])
+  await dialog.getByRole('button', { name: 'Close dialog' }).click()
+  await page.getByText('Annotazioni (2)').click()
+  await page.getByRole('button', { name: 'Vai al passaggio' }).click()
+  await expect(dialog.getByLabel('Source page', { exact: true })).toHaveValue('2')
+  await expect.poll(async () => page.evaluate(() => document.getSelection()?.toString())).toBe(quote)
   expect(ai).toEqual([])
+})
+
+test('lesson highlight, hint-only conversation and verified page navigation survive a reload', async ({
+  page,
+}) => {
+  await prepare(page, true)
+  const { id } = await current(page)
+  const settings = await page.request.post('/api/path', {
+    headers: { origin: new URL(page.url()).origin },
+    data: { book: id, action: 'settings', models: { selection: 'small' }, efforts: { selection: 'low' } },
+  })
+  expect(settings.ok()).toBe(true)
+  await page.getByRole('navigation').getByRole('button', { name: 'Percorso' }).click()
+  for (const name of [
+    'Autorizza',
+    'Proponi i moduli',
+    'Conferma il percorso',
+    'Genera il modulo',
+    'Studia Limitare i privilegi',
+  ])
+    await page.getByRole('button', { name, exact: true }).click()
+  const paragraph = '[data-passage="0"] p strong'
+  await select(page, paragraph, 'privilege')
+  await page.getByRole('button', { name: 'Evidenzia', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: 'Evidenzia' })
+  await editor.getByLabel('Nota privata').fill('Appunto locale')
+  await editor.getByRole('button', { name: 'Salva annotazione' }).click()
+  await expect.poll(async () => (await current(page)).course.annotations?.[0]?.note).toBe('Appunto locale')
+  await page.reload()
+  await expect(page.locator(paragraph)).toBeVisible()
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        Array.from(CSS.highlights.get('folio-yellow') ?? []).map((range) => range.toString()),
+      ),
+    )
+    .toEqual(['privilege'])
+  await select(page, paragraph, 'privilege')
+  const menu = page.getByRole('group', { name: 'Testo selezionato' })
+  expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.getByRole('button', { name: 'Chiedi', exact: true }).click()
+  const chat = page.getByRole('dialog', { name: 'Chiedi sul passaggio' })
+  await expect(chat.locator('blockquote')).toHaveText('privilege')
+  await expect(chat.getByLabel('Pagina citata dal blocco')).toContainText('Appunti.pdf · p. 2')
+  await chat.getByRole('button', { name: 'Più semplice' }).click()
+  await expect(chat.getByRole('log')).toContainText('Risposta al testo selezionato · small · privilege')
+  await expect(chat.getByText('Indizio registrato come aiuto.')).toBeVisible()
+  await chat.getByLabel('Domanda sul passaggio').fill('Perché?')
+  const sent = page.waitForRequest('**/api/selection')
+  await chat.getByRole('button', { name: 'Invia domanda' }).click()
+  const body = (await sent).postDataJSON()
+  expect(body.history).toHaveLength(1)
+  expect(JSON.stringify(body)).not.toContain('Appunto locale')
+  await expect(chat.getByRole('log')).toContainText('Perché?')
+  await chat.getByRole('button', { name: 'Appunti.pdf · p. 2' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Appunti.pdf' })
+  await expect(dialog.getByLabel('Source page', { exact: true })).toHaveValue('2')
+  await dialog.getByRole('button', { name: 'Close dialog' }).click()
+  await page.getByRole('button', { name: /Sola lettura sul report/ }).click()
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await expect.poll(async () => (await current(page)).course.attempts[0]?.assisted).toBe(true)
+  // After submitting the original inline check a new variant can be proposed, then approved separately.
+  const snapshot = async () => {
+    const data: { contents: import('../lib/path').Contents } = await (
+      await page.request.get('/api/path?book=' + id)
+    ).json()
+    return Object.values(data.contents)
+      .flatMap((c) => c.exercises)
+      .filter((e) => e.previewed)
+  }
+  await select(page, paragraph, 'privilege')
+  await page.getByRole('button', { name: 'Chiedi', exact: true }).click()
+  await chat.getByText('Interrogami su questo · sperimentale').click()
+  await chat.getByRole('button', { name: 'Proponi una domanda' }).click()
+  await expect(chat.getByText('Che cosa succede ai permessi al termine del compito?')).toBeVisible()
+  expect(await snapshot()).toHaveLength(0)
+  await chat.getByRole('button', { name: 'Approva per il ripasso' }).click()
+  await expect(chat.getByText('Domanda salvata per un prossimo ripasso.')).toBeVisible()
+  await page.reload()
+  expect(await snapshot()).toMatchObject([{ purpose: 'reserve', required: false }])
+  expect((await current(page)).course.attempts).toHaveLength(1)
 })

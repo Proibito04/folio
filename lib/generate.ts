@@ -4,10 +4,12 @@ import { z } from 'zod'
 import { infer, InferError } from './auth'
 import { database } from './local'
 import { shuffleOptions } from './choices'
-import { compatible, effectiveScope, missingObjectives } from './scope'
+import { compatible, effectiveScope, missingObjectives, scopeSignature } from './scope'
 import { planGeneration, plannedSlot, unchangedScope } from './generation-plan'
 import { itemIdentity } from './session'
 import { repairSymbols } from './materials'
+import { statusFor } from './planner'
+import { localDay } from './dates'
 import {
   clarificationPrompt,
   englishPrompt,
@@ -21,6 +23,7 @@ import {
   clarification,
   exerciseBody,
   exerciseEvidence,
+  reserveBody,
   gradeOutput,
   lessonOutput,
   skeletonOutput,
@@ -73,6 +76,14 @@ export function editPath(book: string, change: (path: StudyPath) => StudyPath) {
     .prepare('INSERT INTO paths VALUES(?,?) ON CONFLICT(book) DO UPDATE SET data=excluded.data')
     .run(book, JSON.stringify(next))
   return next
+}
+// The browser polls for readiness every 2.5 seconds while jobs run. Keep
+// full JSON documents in SQLite until the set of ready parts changes.
+export function readyParts(book: string): string[] {
+  return database()
+    .prepare("SELECT part FROM contents WHERE book=? AND json_extract(data, '$.pending') IS NOT 1")
+    .all(book)
+    .map((row) => row.part as string)
 }
 export function readContents(book: string): Contents {
   const rows = database().prepare('SELECT part,data FROM contents WHERE book=?').all(book)
@@ -522,7 +533,7 @@ async function makeExercises(
         continue
       const data = body.data
       if ('criteria' in data && (data.questionEn || data.contextEn || data.modelEn)) continue
-      if (slot.skill === 'apply' && !data.context) continue
+      if ((slot.skill === 'apply' || slot.depth === 'advanced') && !data.context) continue
       if (
         slot.purpose === 'joint' &&
         (!('criteria' in data) ||
@@ -640,18 +651,8 @@ export async function replaceQuestion(book: string, moduleId: string, objectiveI
   if (!module || !part || !objective || !contents[part.id]) throw Error('Parte non disponibile.')
   const content = contents[part.id]
   const course = courseOf(book)
-  if (
-    reserve
-      ? content.exercises.some(
-          (e) =>
-            e.objectiveId === objective.id &&
-            e.purpose === 'reserve' &&
-            compatible(course, e) &&
-            !course.attempts.some((a) => a.exerciseId === e.id),
-        )
-      : !missingObjectives(course, part, contents).some((o) => o.id === objectiveId)
-  )
-    return
+  const status = statusFor(course, objective.id, localDay())
+  const application = !reserve || !status.attempted || status.nextSkill === 'apply'
   const slot = plannedSlot(
     course,
     objective,
@@ -659,16 +660,101 @@ export async function replaceQuestion(book: string, moduleId: string, objectiveI
     reserve ? 'reserve' : 'core',
     'choice',
     60,
-    true,
+    application,
   )
+  if (
+    reserve
+      ? content.exercises.some(
+          (e) =>
+            e.objectiveId === objective.id &&
+            e.purpose === 'reserve' &&
+            e.skill === slot.skill &&
+            compatible(course, e) &&
+            !course.attempts.some((a) => a.exerciseId === e.id),
+        )
+      : !missingObjectives(course, part, contents).some((o) => o.id === objectiveId)
+  )
+    return
+  if (!reserve) slot.replacementFor = scopeSignature(course, objective.id)
   const [exercise] = await makeExercises(book, module, part, content, [slot])
   checkCurrent(book, module, [slot])
   if (!exercise) throw Error('Nessuna nuova variante disponibile. Riprova.')
-  savePart(book, part.id, {
+  appendQuestion(book, part.id, exercise, slot)
+}
+
+/** Re-read at the point of insertion. A queued replacement and a question
+ * approved from a passage can finish in either order. Never overwrite the
+ * other's new item with a stale copy of the part. */
+function checkAddition(book: string, partId: string, exercise: Exercise) {
+  const path = readPath(book)
+  const part = path.modules.flatMap((m) => m.parts).find((p) => p.id === partId)
+  const objective = part?.objectives.find((o) => o.id === exercise.objectiveId)
+  const course = courseOf(book)
+  const content = readContents(book)[partId]
+  const { label, refs } = citations(course)
+  if (
+    !path.consent ||
+    !content ||
+    !objective ||
+    !exercise.refs.length ||
+    exercise.refs.some(
+      (r) => !refs([label(r)]).length || !objective.refs.some((o) => label(o) === label(r)),
+    ) ||
+    !unchangedScope(course, exercise) ||
+    !compatible(course, exercise)
+  )
+    throw Error('Fonte o profondità modificata. Verifica di nuovo la domanda.')
+  if (duplicate(exercise, content.exercises)) throw Error('Questa domanda è già disponibile.')
+  return content
+}
+
+function appendQuestion(book: string, partId: string, exercise: Exercise, slot?: Slot) {
+  const content = checkAddition(book, partId, exercise)
+  savePart(book, partId, {
     ...content,
-    lesson: { ...content.lesson, practice: [...content.lesson.practice, slot] },
+    lesson: slot ? { ...content.lesson, practice: [...content.lesson.practice, slot] } : content.lesson,
     exercises: [...content.exercises, exercise],
   })
+}
+
+/** Only server-owned proposals can reach appendReserve. A preview is already
+ * an exposure for the delayed-retention metric, even before an answer. */
+export function offerReserve(
+  book: string,
+  partId: string,
+  objectiveId: string,
+  body: unknown,
+  ref: Ref,
+): Exercise {
+  const path = readPath(book)
+  const part = path.modules.flatMap((m) => m.parts).find((p) => p.id === partId)
+  const objective = part?.objectives.find((o) => o.id === objectiveId)
+  if (!objective) throw Error('Obiettivo non trovato.')
+  const course = courseOf(book)
+  const content = readContents(book)[partId]
+  const lang = content?.generation?.lang ?? path.lang
+  const proposed = reserveBody.parse(body)
+  const slot = plannedSlot(course, objective, lang, 'reserve', 'choice', 60, true)
+  if (
+    proposed.lang !== lang ||
+    proposed.skill !== slot.skill ||
+    (slot.depth === 'advanced' && !proposed.context)
+  )
+    throw Error('La domanda non rispetta la lingua o la competenza richiesta.')
+  const exercise: Exercise = {
+    ...slot,
+    ...proposed,
+    previewed: true,
+    refs: [ref],
+    options: shuffleOptions(proposed.options),
+  }
+  checkAddition(book, partId, exercise)
+  return exercise
+}
+
+export function appendReserve(book: string, partId: string, exercise: Exercise) {
+  if (exercise.purpose !== 'reserve' || !exercise.previewed) throw Error('Domanda non approvabile.')
+  appendQuestion(book, partId, exercise)
 }
 
 function exercisePages(book: string, exercise: Exercise) {

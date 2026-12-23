@@ -29,7 +29,7 @@ interface Preference extends Scope {
 interface Settings {
   objectives: Record<string, Preference>
   parts: Record<string, Scope>
-  reports: { exerciseId: string; note: string }[]
+  reports: { exerciseId: string; objectiveId?: string; note: string }[]
 }
 export interface ScopeState extends Settings {
   version: 1
@@ -49,6 +49,15 @@ export function effectiveScope(course: Course, objectiveId: string) {
     excluded: depth === 'concept' ? details : excluded,
     revision: course.scopes?.revisions[objectiveId] ?? 0,
   }
+}
+
+// The replacement remains part of history after undo. Remember the
+// requirement it satisfied, independently of the monotonic revision.
+export function scopeSignature(course: Course, id: string) {
+  const { depth, excluded, required } = effectiveScope(course, id)
+  const flags = course.scopes?.objectives[id]?.flagged ?? []
+  const reported = course.scopes?.reports.filter((r) => r.objectiveId === id).map((r) => r.exerciseId) ?? []
+  return JSON.stringify([depth, [...excluded].sort(), required, flags, reported])
 }
 
 export function requiresApplication(course: Course, id: string) {
@@ -73,6 +82,13 @@ const prompts: Record<Detail, RegExp> = {
     /\b(?:how many|exact (?:value|date|number)|quant[ei]|valore esatto|numero esatto|in che anno)\b|\d+\s*(?:%|bit\b|bytes?\b|[KMGT]B\b)/i,
 }
 
+// A number already provided to identify the topic is contextual. A prompt
+// asking for the number, a mapping or an exception still takes precedence.
+const purposeOnly = (text: string) =>
+  /\b(?:purpose|function|a cosa serve|scopo|funzione|obiettivo|why|perché)\b/i.test(text) &&
+  !prompts.codes.test(text) &&
+  !/\b(?:memorize|recall|remember|citare|memorizzare|ricordare)\b/i.test(text)
+const reliesOnCode = (text: string) => code.test(text) && !purposeOnly(text)
 function dependencies(e: Exercise) {
   const key =
     'options' in e
@@ -99,9 +115,9 @@ function dependencies(e: Exercise) {
   for (const d of details) if (requirements.some((s) => prompts[d].test(s))) found.add(d)
   if (
     key.some((s) => code.test(s)) ||
-    rubric.some((s) => code.test(s)) ||
-    feedback.some((s) => code.test(s)) ||
-    code.test(e.explanation) ||
+    rubric.some(reliesOnCode) ||
+    feedback.some(reliesOnCode) ||
+    reliesOnCode(e.explanation) ||
     (e.type === 'error' && code.test([e.context, e.contextEn, e.question].join(' '))) ||
     (e.type === 'truefalse' && code.test(e.question)) ||
     (e.type === 'cloze' && /\b(?:ISO(?:\s*\/\s*IEC)?|IEC|RFC|IEEE)\s*_{3,}/i.test(e.text))
@@ -125,6 +141,16 @@ function accepts(course: Course, id: string, exercise: Exercise, needs: Set<Deta
   if (!pref && !exercise.knowledge) return true
   const scope = effectiveScope(course, id)
   if (scope.excluded.some((d) => needs.has(d))) return false
+  // Skill and difficulty cannot establish an advanced outcome. The slot
+  // records the exact approved target used when the item was requested.
+  if (exercise.linkedObjectiveId === id) {
+    if ((scope.depth === 'advanced' || scope.required) && exercise.linkedRevision !== scope.revision)
+      return false
+  } else {
+    if (scope.depth === 'advanced' && exercise.depth !== 'advanced') return false
+    if (scope.required && exercise.focus !== scope.required && !exercise.knowledge?.includes(scope.required))
+      return false
+  }
   if (scope.depth === 'concept') {
     if (exercise.skill !== 'explain' || (exercise.seconds ?? 60) > 60) return false
     if (exercise.type !== 'choice' && !(exercise.type === 'cloze' && exercise.gaps.length === 1)) return false
@@ -171,6 +197,13 @@ export function compatibleAttempt(course: Course, attempt: Attempt) {
   if (id && pref.retired.includes(id)) return false
   const scope = effectiveScope(course, attempt.objectiveId)
   if (scope.depth === 'concept' && attempt.skill !== 'explain') return false
+  if (scope.depth === 'advanced' && attempt.depth !== 'advanced') return false
+  if (
+    scope.required &&
+    attempt.requiredOutcome !== scope.required &&
+    !attempt.knowledge?.includes(scope.required)
+  )
+    return false
   // For old data whose exercise record is no longer available, judge what
   // was requested, never an optional detail the learner happened to include.
   const text = [
@@ -183,7 +216,7 @@ export function compatibleAttempt(course: Course, attempt: Attempt) {
     (d) =>
       attempt.details?.includes(d) ||
       prompts[d].test(text) ||
-      (d === 'codes' && code.test(text) && !attempt.knowledge),
+      (d === 'codes' && reliesOnCode(text) && !attempt.knowledge),
   )
 }
 
@@ -247,7 +280,10 @@ export function changeScope(
 
 export function reportError(course: Course, exercise: Exercise, note: string) {
   const settings = snapshot(course)
-  settings.reports = [...settings.reports, { exerciseId: exercise.id, note: note.trim().slice(0, 400) }]
+  settings.reports = [
+    ...settings.reports,
+    { exerciseId: exercise.id, objectiveId: exercise.objectiveId, note: note.trim().slice(0, 400) },
+  ]
   return revised(course, settings, [exercise.objectiveId], 'Segnalazione salvata sul dispositivo')
 }
 
@@ -262,8 +298,25 @@ export function scopedContents(course: Course, contents: Contents): Contents {
   return Object.fromEntries(
     Object.entries(contents).map(([id, content]) => {
       const allowed = content.exercises.filter((e) => compatible(course, e))
+      const covered = new Set(
+        allowed
+          .filter(
+            (e) =>
+              !e.replacementFor &&
+              (!e.purpose || e.purpose === 'core' || e.purpose === 'inline') &&
+              (e.required ?? !e.quick) &&
+              (!requiresApplication(course, e.objectiveId) || e.skill === 'apply'),
+          )
+          .map((e) => e.objectiveId),
+      )
       const selected = new Set<string>()
       const exercises = allowed.flatMap((e) => {
+        if (
+          e.replacementFor &&
+          covered.has(e.objectiveId) &&
+          e.replacementFor !== scopeSignature(course, e.objectiveId)
+        )
+          return []
         if (e.purpose === 'reserve' || effectiveScope(course, e.objectiveId).depth !== 'concept') return [e]
         if (selected.has(e.objectiveId)) return []
         selected.add(e.objectiveId)

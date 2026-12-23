@@ -212,3 +212,80 @@ test('offline quick failure stays due, clean success advances three days, timed 
   expect((await state(page)).book.course.attempts).toHaveLength(4)
   expect(sent).toEqual([])
 })
+
+test('advanced scope persists, requests only the missing requirement, and opens a short baseline', async ({
+  page,
+}) => {
+  const { path, contents } = await prepare(page, 'Review')
+  const [a, b] = path.modules[0].parts
+  const { workspace, book, rev } = await state(page)
+  const id = a.objectives[0].id
+  book.course.attempts = contents[a.id].exercises
+    .filter((e) => e.purpose === 'core' || e.purpose === 'inline')
+    .map((e, i) => ({
+      id: randomUUID(),
+      sessionId: 'old',
+      objectiveId: e.objectiveId,
+      exerciseId: e.id,
+      skill: e.skill,
+      result: 'correct',
+      day: shift(localDay(), i - 10),
+      question: e.question,
+      firstSubmission: true,
+      origin: e.quick ? 'inline' : 'practice',
+      assisted: false,
+      seconds: 30,
+      answer: 'Previous',
+      feedback: e.explanation,
+    }))
+  const originalCount = book.course.attempts.length
+  expect(statusFor(book.course, id, localDay()).confirmed).toBe(true)
+  await post(page, 'state', { rev, workspace })
+  await page.reload()
+  const depth = page.getByRole('button', { name: 'Profondità Least privilege · Da esame' })
+  await depth.click()
+  const modal = page.getByRole('dialog', { name: 'Profondità' })
+  await modal.getByLabel('Livello').selectOption('advanced')
+  await modal
+    .getByLabel('Obiettivo o eccezione facoltativa')
+    .fill('motivare una scelta di accesso nei casi limite')
+  await modal.getByRole('button', { name: 'Applica' }).click()
+  await expect.poll(async () => (await state(page)).book.course.scopes?.objectives[id].depth).toBe('advanced')
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Profondità Least privilege · Approfondito' })).toBeVisible()
+  expect(statusFor((await state(page)).book.course, id, localDay()).attempted).toBe(false)
+  const calls: string[] = []
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      request.url().endsWith('/api/path') &&
+      request.postDataJSON().action === 'generate'
+    )
+      calls.push(request.postDataJSON().replace)
+  })
+  await page.getByRole('button', { name: 'Genera una sostituzione' }).click()
+  const baseline = page.getByRole('button', { name: 'Verifica di partenza · 1 min' })
+  await expect(baseline).toBeVisible()
+  expect(calls).toEqual([id])
+  const refreshed: { contents: Contents } = await (await page.request.get('/api/path?book=' + book.id)).json()
+  expect(refreshed.contents[b.id]).toEqual(contents[b.id])
+  expect(refreshed.contents[a.id].exercises).toHaveLength(contents[a.id].exercises.length + 1)
+  await baseline.click()
+  const question = refreshed.contents[a.id].exercises.at(-1)!
+  expect(question.depth).toBe('advanced')
+  expect(question.focus).toBe('motivare una scelta di accesso nei casi limite')
+  if (question.type !== 'choice') throw Error('Expected a local baseline')
+  await page.getByRole('button', { name: new RegExp(question.options.find((o) => o.correct)!.text) }).click()
+  await page.getByRole('button', { name: 'Correggi', exact: true }).click()
+  await expect.poll(async () => (await state(page)).book.course.attempts.length).toBe(originalCount + 1)
+  const checked = (await state(page)).book.course
+  expect(statusFor(checked, id, localDay()).attempted).toBe(true)
+  expect(statusFor(checked, id, localDay()).confirmed).toBe(false)
+  await page.getByRole('button', { name: 'Termina', exact: true }).click()
+  await expect.poll(async () => (await state(page)).book.place).toBeUndefined()
+  await page.reload()
+  await page.getByRole('button', { name: 'Annulla', exact: true }).click()
+  await expect(depth).toBeVisible()
+  await expect.poll(async () => (await state(page)).book.course.scopes?.objectives[id]).toBeUndefined()
+  expect(statusFor((await state(page)).book.course, id, localDay()).confirmed).toBe(true)
+})

@@ -166,3 +166,5 @@ Start a **5, 10 or 15 minute review** separately. “Già ripassato?” uses a s
 **Impostazioni IA** supports distinct English and selection models. Written English answers start two concurrent checks. The grade is available independently. When language feedback fails or was interrupted, choose **Riprova solo inglese** on the answer or in history. See the [synthetic benchmark and its limits](docs/generation.md).
 
 Select text in a lesson, extracted material or the PDF viewer to highlight, annotate and return to it later. Notes stay separate from the pages used for generation. See [using annotations](docs/annotations.md).
+
+**Chiedi** previews the selected passage before sending authorized context. **Interrogami su questo** creates one question for explicit approval. It enters the reserve as already previewed. No note or question adds mastery by itself. See [context, limits and consent](docs/annotations.md).

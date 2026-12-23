@@ -15,3 +15,9 @@ In **Today** o **Percorso** scegli 5, 10 o 15 minuti. Il numero accanto al tempo
 **Già ripassato?** usa una domanda breve già salvata sull’abilità necessaria. Al primo tentativo corretto senza aiuti la data avanza se non restano lacune. Errori, aiuti e risposte parziali mantengono la scadenza. Saltare non aggiunge una risposta. Dopo una verifica valutata occorre aspettare il giorno successivo per ritentare la scorciatoia. Il ripasso ordinario rimane disponibile. Le date oltre l’esame possono essere anticipate.
 
 Gli intervalli iniziali sono 1, 3, 7 e 14 giorni. Per la conferma servono almeno due giorni distinti ed entrambe le abilità quando l’obiettivo lo richiede. Gli intervalli sono parametri per il pilota personale. Il server ricontrolla la data locale, il tentativo più recente, gli aiuti già salvati e la chiave della domanda prima di accettare una verifica.
+
+## Cambiare il livello durante il corso
+
+Il passaggio ad **Approfondito** richiede prove preparate per quel livello. Se aggiungi un esito obbligatorio, vengono riutilizzati solo esercizi che lo coprono. Se manca una verifica adeguata, **Genera una sostituzione** chiede una sola domanda per l’argomento interessato. Quando nessuna prova precedente è sufficiente, **Verifica di partenza** apre la nuova domanda in un minuto. Annullando la modifica, la sostituzione resta nello storico e non aggiunge una consegna ai requisiti originali.
+
+Il ripasso privilegia prima la competenza mancante e poi una variante inedita. Nella stessa sessione viene evitata una seconda domanda con testo o alternative equivalenti. Una variante aggiunta mentre rispondi non sposta la bozza. Sono previste al massimo una risposta estesa e una motivazione breve.

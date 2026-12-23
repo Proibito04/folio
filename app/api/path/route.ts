@@ -17,6 +17,7 @@ import {
   makeSkeleton,
   readContents,
   readPath,
+  readyParts,
   replaceQuestion,
   savedImages,
   startJob,
@@ -93,12 +94,28 @@ const action = z.discriminatedUnion('action', [
 
 const reply = (data: unknown) => Response.json(data, { headers: { 'Cache-Control': 'no-store' } })
 function snapshot(book: string, light = false) {
+  if (light) {
+    const { jobs, jobErrors } = jobsOf(book)
+    return {
+      jobs: jobs.map(({ generation, ...job }) => ({
+        ...job,
+        generation: generation && {
+          version: generation.version,
+          lang: generation.lang,
+          parts: generation.parts,
+        },
+      })),
+      jobErrors,
+      ready: readyParts(book),
+    }
+  }
   const contents = readContents(book)
   return {
     path: readPath(book),
     ...jobsOf(book),
     ready: Object.keys(contents),
-    ...(light ? {} : { contents, images: savedImages(courseOf(book)) }),
+    contents,
+    images: savedImages(courseOf(book)),
   }
 }
 

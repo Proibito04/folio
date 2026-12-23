@@ -68,6 +68,45 @@ const outputs = {
       .filter((s) => s.type !== rules.dropExercise && s.purpose !== rules.dropExercise)
       .map((s) => generatedItem(input, s)),
   }),
+  interrogate: (input) => {
+    const lang = input.lang ?? input.language ?? 'it'
+    const skill = input.skill ?? 'explain'
+    const en = lang === 'en'
+    return {
+      lang,
+      skill,
+      type: 'choice',
+      details: [],
+      knowledge: en
+        ? 'Recognise the purpose of limiting access'
+        : 'Riconoscere lo scopo dei permessi limitati',
+      question: en
+        ? 'What should happen to access when the task ends?'
+        : 'Che cosa succede ai permessi al termine del compito?',
+      context: en ? 'The audit just ended.' : 'La verifica del registro è terminata.',
+      hint: en ? 'Consider the duration of the job.' : 'Pensa alla durata del lavoro.',
+      explanation: en
+        ? 'Access is unnecessary once the task is over.'
+        : 'L’accesso non serve più dopo la verifica.',
+      options: [
+        {
+          text: en ? 'Revoke access' : 'Revocare l’accesso',
+          correct: true,
+          why: en ? 'The task is over.' : 'Il compito è finito.',
+        },
+        {
+          text: en ? 'Extend access' : 'Prolungare l’accesso',
+          correct: false,
+          why: en ? 'More time is unnecessary.' : 'Altro tempo non serve.',
+        },
+        {
+          text: en ? 'Share access' : 'Condividere l’accesso',
+          correct: false,
+          why: en ? 'Nobody else needs it.' : 'Altri utenti non ne hanno bisogno.',
+        },
+      ],
+    }
+  },
   selection: (input, body) => ({
     reply: 'Risposta al testo selezionato · ' + body.model + ' · ' + input.quote.slice(0, 300),
   }),
@@ -237,7 +276,7 @@ function generatedItem(input, s) {
     details: scope ? ['codes'] : [],
     hint: en ? 'Think about the task.' : 'Pensa al minimo.',
     explanation: en ? 'Grant only what is needed.' : 'Bastano i permessi necessari.',
-    ...(s.skill === 'apply'
+    ...(s.skill === 'apply' || s.scope.depth === 'advanced'
       ? { context: en ? 'An auditor needs short access.' : 'Un revisore deve consultare un documento.' }
       : {}),
   }
@@ -247,6 +286,13 @@ function generatedItem(input, s) {
     { text: extra, correct: false, why: en ? 'The task ends today.' : 'Il permesso deve scadere.' },
   ]
   function choice() {
+    if (s.purpose === 'reserve' && s.skill === 'explain' && s.scope.depth !== 'concept')
+      return {
+        question: en ? 'Why limit authorizations?' : 'Perché limitare le autorizzazioni?',
+        options: en
+          ? options('Reduce potential damage', 'Speed up downloads', 'Remove audits')
+          : options('Ridurre i danni possibili', 'Velocizzare i trasferimenti', 'Eliminare i controlli'),
+      }
     if (scope)
       return {
         question: 'Quale norma definisce i requisiti di un ISMS?',

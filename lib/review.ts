@@ -105,7 +105,7 @@ function rank(course: Course, all: Exercise[], topic: Topic, today: string, skil
     .sort(
       (a, b) =>
         Number(b.e.skill === target) - Number(a.e.skill === target) ||
-        Number(a.seen >= 0) - Number(b.seen >= 0) ||
+        Number(a.seen >= 0 || !!a.e.previewed) - Number(b.seen >= 0 || !!b.e.previewed) ||
         a.seen - b.seen ||
         Number(b.e.purpose === 'reserve') - Number(a.e.purpose === 'reserve') ||
         estimate(a.e) - estimate(b.e),
@@ -144,12 +144,30 @@ export function planReview(
     .map((topic) => ({ topic, items: rank(course, all, topic, today, filter.skill) }))
   let left = minutes * 60
   const plan: PlanStep[] = []
+  const selected = new Set<string>()
+  let extended = false
+  let justification = false
   // Round-robin: an inexpensive second item must not displace a due topic.
   for (let turn = 0; turn < 2; turn++)
     for (const { topic, items } of queues) {
       if (turn && effectiveScope(course, topic.objective.id).depth === 'concept') continue
-      const next = items.find((e) => estimate(e) <= left && !plan.some((s) => s.exerciseId === e.id))
+      const next = items.find((e) => {
+        if (estimate(e) > left || (e.type === 'choiceJustify' ? justification : 'criteria' in e && extended))
+          return false
+        const { fingerprint, answerSet } = itemIdentity(e)
+        return (
+          !selected.has(e.id) &&
+          !selected.has('stem:' + fingerprint) &&
+          !(answerSet && selected.has('answers:' + answerSet))
+        )
+      })
       if (!next) continue
+      if (next.type === 'choiceJustify') justification = true
+      else if ('criteria' in next) extended = true
+      const { fingerprint, answerSet } = itemIdentity(next)
+      selected.add(next.id)
+      selected.add('stem:' + fingerprint)
+      if (answerSet) selected.add('answers:' + answerSet)
       const selection = step(topic, next, today)
       plan.push(selection)
       left -= selection.seconds
@@ -191,13 +209,13 @@ export function quickUsed(course: Course, today: string, id: string) {
   )
 }
 
-function quickCandidate(course: Course, contents: Contents, today: string, id: string) {
+function quickCandidate(course: Course, contents: Contents, today: string, id: string, selectedId?: string) {
   if (quickUsed(course, today, id)) return
   const objective = course.objectives.find((o) => o.id === id && o.guided)
   const status = statusFor(course, id, today)
   if (!objective || !status.attempted || !status.due || status.due > today) return
   const topic = { objective, status }
-  const [e] = rank(
+  const eligible = rank(
     course,
     Object.values(contents).flatMap((c) => c.exercises),
     topic,
@@ -205,6 +223,9 @@ function quickCandidate(course: Course, contents: Contents, today: string, id: s
     undefined,
     true,
   )
+  // A variant generated in another tab must not invalidate an eligible
+  // question already being answered. Recheck the same id against today's rules.
+  const e = selectedId ? eligible.find((e) => e.id === selectedId) : eligible[0]
   const latest = course.attempts.findLast((a) => a.objectiveId === id && a.day <= today)
   if (e && latest) return { topic, e, latest }
 }
@@ -234,15 +255,24 @@ export function validQuickSave(
   contentsFor: (book: string) => Contents,
 ) {
   for (const book of after.books) {
+    if (!Array.isArray(book.course?.attempts)) return false
     const previous = before.books.find((b) => b.id === book.id)
     const old = new Map(previous?.course.attempts.map((a) => [a.id, a]))
     const awarded = new Set<string>()
+    const quickIds = new Set<string>()
     for (const a of book.course.attempts) {
+      if (!a) return false
+      if (a.origin === 'quick') {
+        if (!a.id || quickIds.has(a.id)) return false
+        quickIds.add(a.id)
+      }
       const prior = old.get(a.id)
       if (prior) {
         if (a.origin === 'quick' || prior.origin === 'quick') {
           if (
             a.origin !== prior.origin ||
+            a.sessionId !== prior.sessionId ||
+            JSON.stringify(a.response) !== JSON.stringify(prior.response) ||
             a.result !== prior.result ||
             a.day !== prior.day ||
             a.assisted !== prior.assisted ||
@@ -288,7 +318,13 @@ export function validQuickSave(
         a.retryOf
       )
         return false
-      const candidate = quickCandidate(previous.course, contentsFor(book.id), today, a.objectiveId)
+      const candidate = quickCandidate(
+        previous.course,
+        contentsFor(book.id),
+        today,
+        a.objectiveId,
+        previous.place?.exercises[0],
+      )
       if (
         !candidate ||
         (guard && (candidate.latest.id !== guard.latestId || guard.due !== candidate.topic.status.due)) ||
@@ -316,6 +352,9 @@ export function validQuickSave(
       if (autoGrade(candidate.e, a.response).result !== a.result) return false
       awarded.add(a.objectiveId)
     }
+    // A normal full save cannot erase the daily guard. Explicit course
+    // restart and deletion use the separate course transaction.
+    for (const prior of old.values()) if (prior.origin === 'quick' && !quickIds.has(prior.id)) return false
   }
   return true
 }

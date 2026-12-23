@@ -113,7 +113,7 @@ export function stepsFor(parts: string[], contents: Contents): Step[] {
     ...ready.map((part): Step => ({ kind: 'read', part })),
     ...ready.flatMap((part) =>
       contents[part].exercises
-        .filter((e) => !e.quick)
+        .filter((e) => !e.quick && !['reserve', 'joint', 'consolidation'].includes(e.purpose ?? ''))
         .map((exercise): Step => ({ kind: 'exercise', exercise })),
     ),
   ]
@@ -140,8 +140,7 @@ export function partReviewDay(part: PathPart, course: Course, today: string) {
     .at(0)
 }
 
-// Review dates come from the planner. This only picks which stored exercises
-// to use: missed ones first, then new ones, then those not seen for longest.
+// Today, the path and the budgeted review planner use the same ordering.
 export function dueObjectives(course: Course, today: string) {
   return course.objectives
     .filter((o) => o.guided)
@@ -152,27 +151,6 @@ export function dueObjectives(course: Course, today: string) {
         reviewPriority(a.status) - reviewPriority(b.status) || a.status.due.localeCompare(b.status.due),
     )
 }
-export function reviewExercises(course: Course, contents: Contents, today: string, limit = 10): Exercise[] {
-  const all = Object.values(contents).flatMap((c) => c.exercises)
-  const last = new Map<string, { attempt: Attempt; index: number }>()
-  course.attempts.forEach((attempt, index) => {
-    if (attempt.exerciseId) last.set(attempt.exerciseId, { attempt, index })
-  })
-  const rank = (e: Exercise) => {
-    const seen = last.get(e.id)
-    if (!seen) return e.quick ? 2 : 1
-    return seen.attempt.result === 'correct' ? 3 : 0
-  }
-  return dueObjectives(course, today)
-    .flatMap(({ objective }) =>
-      all
-        .filter((e) => e.objectiveId === objective.id)
-        .sort((a, b) => rank(a) - rank(b) || (last.get(a.id)?.index ?? 0) - (last.get(b.id)?.index ?? 0))
-        .slice(0, 2),
-    )
-    .slice(0, limit)
-}
-
 /** The latest unresolved mistake for each objective. */
 export function openGaps(course: Course, today: string) {
   return course.objectives

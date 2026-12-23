@@ -9,3 +9,19 @@ Le note sono salvate nel campo facoltativo `course.annotations` nel documento SQ
 Ogni citazione conserva origine, pagina o blocco, versione del testo, estremi UTF-16 e contesto vicino. Se il passaggio cambia, la nota resta disponibile per il ricollegamento. Ricominciare il corso mantiene le note e i materiali. Le annotazioni delle lezioni rimosse si possono ricollegare ai nuovi testi. Eliminare il corso elimina anche i suoi appunti.
 
 I colori nel testo usano CSS Custom Highlight. Con un browser privo di questa API, la lista delle citazioni e la selezione del passaggio rimangono disponibili. Il livello di testo di PDF.js segue il ridimensionamento e lo zoom insieme alla pagina.
+
+## Chiedi sul passaggio
+
+Con il corso autorizzato in **Percorso**, seleziona il testo e apri **Chiedi**. Controlla la citazione, poi fai una domanda, chiedi una spiegazione più semplice o un esempio. Il modello si sceglie in **Impostazioni IA**. Il collegamento alla fonte riapre la pagina consultata.
+
+Il server ricostruisce il passaggio dal corso attivo. Accetta dispense, soluzioni e programma, esclude gli esami tenuti da parte e ricontrolla l’autorizzazione prima dell’invio. Una pagina lunga viene limitata a 6.000 caratteri attorno alla selezione. Per una lezione viene usato il blocco e, se presente, una sua pagina verificata. Se la vecchia lezione non indica una fonte esatta, si può aggiungere una pagina della parte, identificata come tale.
+
+La conversazione rimane aperta fino alla chiusura del dialogo. Per le domande successive Folio invia al massimo quattro scambi precedenti dello stesso dialogo. Non include le note, le risposte degli esercizi o le griglie di correzione. Quando un esercizio è ancora da risolvere, chiede soltanto un indizio e registra l’assistenza sulla domanda interessata.
+
+## Interrogami su questo · sperimentale
+
+Da **Chiedi**, apri **Interrogami su questo** e seleziona l’argomento guidato collegato alla pagina. Per una vecchia lezione scegli prima una pagina. Per generare una domanda servono il modulo pronto e un esercizio in corso già risolto o concluso.
+
+**Proponi una domanda** genera una sola variante breve a scelta multipla con il modello della selezione, nella lingua del modulo. Vengono ricontrollati pagina, consenso e profondità prima della generazione e all’approvazione. La proposta in attesa resta in memoria al massimo dieci minuti e scade se ne viene creata un’altra per il corso.
+
+Solo **Approva per il ripasso** aggiunge la domanda alle varianti disponibili per il ripasso. L’anteprima non mostra la soluzione. La domanda viene contrassegnata come già vista per il calcolo della ritenzione. La generazione e il salvataggio non danno credito, non completano la lezione e non cambiano la prossima scadenza.

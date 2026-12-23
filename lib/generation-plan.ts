@@ -69,8 +69,12 @@ function planPart(course: Course, module: PathModule, part: PathPart, lang: Lang
       const o = structured ?? scenario
       slots.push(plannedSlot(course, o, lang, 'core', first ? 'cloze' : 'match', 150, !!structured))
     }
-    if (recognition || !concepts.length)
-      slots.push(plannedSlot(course, recognition ?? scenario, lang, 'core', 'choice', 90, !!recognition))
+    if (recognition || !concepts.length) {
+      // If two objectives require application, use the short recognition
+      // question for the one that did not already get an inline check.
+      const owner = recognition ?? (structured?.apply ? structured : scenario)
+      slots.push(plannedSlot(course, owner, lang, 'core', 'choice', 90, !!recognition))
+    }
     if (last) slots.push(plannedSlot(course, last, lang, 'core', 'choice', 90, true))
     slots.push(plannedSlot(course, scenario, lang, 'core', first ? 'choiceJustify' : 'choice', 210, true))
   }
@@ -108,7 +112,13 @@ function planPart(course: Course, module: PathModule, part: PathPart, lang: Lang
         })
     }
   }
-  slots.push(...part.objectives.map((o) => plannedSlot(course, o, lang, 'reserve', 'choice', 60, true)))
+  for (const objective of part.objectives) {
+    slots.push(plannedSlot(course, objective, lang, 'reserve', 'choice', 60, true))
+    // Preserve the fresh application variant. If the nine-minute core
+    // couldn't also test explanation, a short review must make it possible.
+    if (!slots.some((s) => s.objectiveId === objective.id && s.skill === 'explain'))
+      slots.push(plannedSlot(course, objective, lang, 'reserve', 'choice', 60))
+  }
   return slots
 }
 
