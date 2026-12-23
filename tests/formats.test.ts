@@ -1,6 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { boundary, buildPlan, estimatePlan, pendingRecaps, resumeBlock, startPlace } from '../lib/session'
+import {
+  buildPlan,
+  closeRun,
+  estimatePlan,
+  pendingRecaps,
+  restoreDrafts,
+  resumeBlock,
+  reviewDeadline,
+  startPlace,
+} from '../lib/session'
 import { verdict, type Contents } from '../lib/path'
 import type { Course, Notebook, Place } from '../lib/types'
 import type { ReasonedExercise } from '../lib/path-schema'
@@ -67,56 +76,56 @@ test('same nine minute core in each mode, one recap, one justification and no re
   assert.equal(overview.at(-1)?.phase, 'oral')
   assert.ok(estimatePlan(overview) < 50)
 })
-test('part B can start at any point in the optional break, but the module deadline is fixed', () => {
-  const start = 200000
-  const ready = startPlace(place, contents(), course, 90, false, start)
-  const tick = (minute: number) => boundary(JSON.parse(JSON.stringify(ready)), start + minute * 60000)
-  assert.equal(tick(39).pause, false)
-  assert.equal(tick(40).pause, true)
-  assert.equal(tick(40).canResume, true)
-  assert.equal(tick(49).canResume, true)
-  assert.equal(tick(50).canResume, true)
-  assert.equal(tick(90).expired, true)
-  assert.equal(tick(90).canResume, false)
-  const inB = { ...ready, step: tick(40).rest + 1 }
-  for (const minute of [30, 40, 45, 50]) {
-    const state = boundary(inB, start + minute * 60000)
-    assert.equal(state.pause, false)
-    assert.equal(state.expired, false)
+test('lesson estimates do not impose a deadline or schedule a break', () => {
+  for (const minutes of [50, 90]) {
+    const parts = minutes === 50 ? ['a'] : ['a', 'b']
+    const ready = startPlace({ ...place, parts }, contents(), course, minutes)
+    assert.equal(ready.minutes, minutes)
+    assert.equal(ready.deadline, undefined)
+    assert.equal(ready.breakAt, undefined)
+    assert.equal(ready.breakUntil, undefined)
   }
-  assert.equal(boundary(inB, ready.deadline!).expired, true)
-  const later = resumeBlock(
-    { ...ready, step: 6, draft: 'test', paused: true, exitedAt: start + 60 * 60000 },
-    start + 100 * 60000,
-  )
-  assert.equal(later.deadline, start + 140 * 60000)
-  assert.equal(later.draft, 'test')
-  const recap = ready.plan!.at(-1)!
-  const book = { runs: [{ steps: [recap], missed: [recap.id] }], course } as unknown as Notebook
-  assert.deepEqual(pendingRecaps(book, contents()), [recap])
 })
-test('early breaks can be skipped after a reload or a saved exit without restoring the wait to minute 50', () => {
+
+test('resuming a saved lesson counts overtime, excludes time away and ignores a legacy deadline', () => {
   const minute = 60000
-  const start = minute
-  const ready = startPlace(place, contents(), course, 90, false, start)
-  const step = boundary(ready, start).rest
-  const early = { ...ready, step }
-  const at15 = boundary(early, start + 15 * minute)
-  assert.equal(at15.canResume, true)
-  assert.equal(at15.breakUntil, start + 25 * minute)
-  const restored = JSON.parse(JSON.stringify({ ...early, breakUntil: at15.breakUntil }))
-  const at20 = boundary(restored, start + 20 * minute)
-  assert.equal(at20.breakUntil, at15.breakUntil)
-  assert.equal(at20.canResume, true)
-  assert.equal(restored.deadline, ready.deadline)
-  for (const when of [22, 30]) {
-    const now = start + when * minute
-    const resumed = resumeBlock({ ...restored, paused: true, exitedAt: start + 20 * minute }, now)
-    assert.equal(resumed.breakUntil, at15.breakUntil)
-    assert.equal(resumed.deadline, Math.max(at15.breakUntil!, now) + 40 * minute)
-    assert.equal(boundary(resumed, now).canResume, true)
+  const ready = startPlace(place, contents(), course, 90, false, 0)
+  const saved = {
+    ...ready,
+    deadline: 90 * minute,
+    breakAt: 40 * minute,
+    breakUntil: 50 * minute,
+    step: 1,
+    draft: 'test',
+    paused: true,
+    exitedAt: 100 * minute,
   }
+  assert.equal(reviewDeadline(saved), undefined)
+  const resumed = resumeBlock(saved, 120 * minute)
+  assert.equal(resumed.deadline, undefined)
+  assert.equal(resumed.step, saved.step)
+  assert.equal(resumed.draft, saved.draft)
+  assert.equal(resumed.paused, false)
+  const run = closeRun(resumed, [], '2026-03-30', 105 * 60, 'finished', 125 * minute)
+  assert.equal(run.elapsed, 105 * 60)
+  assert.equal(run.planned, 90 * 60)
 })
+
+test('separate timed reviews retain their limit when resumed', () => {
+  const review = {
+    ...place,
+    kind: 'review' as const,
+    minutes: 5,
+    startedAt: 0,
+    deadline: 300000,
+    paused: true,
+  }
+  assert.equal(reviewDeadline(resumeBlock(review, 120000)), review.deadline)
+  const later = resumeBlock(review, 400000)
+  assert.equal(later.elapsedBefore, 300000)
+  assert.equal(reviewDeadline(later), 700000)
+})
+
 test('justification is never correct on a wrong selection or incomplete reason', () => {
   const e = {
     type: 'choiceJustify',
@@ -129,8 +138,6 @@ test('justification is never correct on a wrong selection or incomplete reason',
   assert.equal(verdict(e, { ...grade, criteria: [] }, undefined, 0), 'partial')
   assert.equal(verdict(e, { ...grade, gradable: false }, undefined, 0), 'ungraded')
 })
-
-import { closeRun, restoreDrafts } from '../lib/session'
 
 test('after closing B, the new block for A restores its missed selection, hint and written draft', () => {
   const raw = contents()

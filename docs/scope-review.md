@@ -22,6 +22,6 @@ Il passaggio ad **Approfondito** richiede prove preparate per quel livello. Se a
 
 Il ripasso privilegia prima la competenza mancante e poi una variante inedita. Nella stessa sessione viene evitata una seconda domanda con testo o alternative equivalenti. Una variante aggiunta mentre rispondi non sposta la bozza. Sono previste al massimo una risposta estesa e una motivazione breve.
 
-Se una domanda non è più adatta alla lezione aperta, **Verifica in attesa** permette di richiedere la sostituzione direttamente nella sessione. L’arrivo della nuova domanda mantiene la scadenza, le altre risposte e la possibilità di annullare il cambio di profondità. La stessa scelta resta disponibile in Percorso dopo la chiusura.
+Se una domanda non è più adatta alla lezione aperta, **Verifica in attesa** permette di richiedere la sostituzione direttamente nella sessione. L’arrivo della nuova domanda mantiene il tempo di studio, le altre risposte e la possibilità di annullare il cambio di profondità. La stessa scelta resta disponibile in Percorso dopo la chiusura.
 
 Dopo un suggerimento o la consultazione delle fonti, saltare e riaprire la stessa domanda nello stesso giorno conserva l’aiuto. Saltare non aggiunge una valutazione. Una domanda visualizzata in una sessione precedente resta esclusa dalle varianti inedite.

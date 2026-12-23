@@ -95,9 +95,10 @@ async function startModule(page: Page) {
   await expect.poll(async () => (await state(page)).book.place?.minutes).toBe(90)
   const place = (await state(page)).book.place!
   expect(place.parts).toEqual([data.a.id, data.b.id])
-  expect(place.breakAt).toBe(place.startedAt! + 40 * minute)
-  expect(place.breakUntil).toBe(place.startedAt! + 50 * minute)
-  expect(place.deadline).toBe(place.startedAt! + 90 * minute)
+  expect(place.breakAt).toBeUndefined()
+  expect(place.breakUntil).toBeUndefined()
+  expect(place.deadline).toBeUndefined()
+  await expect(page.getByRole('timer')).toHaveText('00:00 attivi')
   return { ...data, place }
 }
 
@@ -157,9 +158,9 @@ test('complete 90-minute module retains an optional break through reload and rec
   await correct(page)
   await button(page, 'Avanti').click()
   await correct(page, 'Revoca dei permessi', 4)
-  await page.clock.fastForward(12 * minute - 1000)
-  await expect(button(page, 'Avanti')).toBeVisible()
-  await page.clock.runFor(1000)
+  await page.clock.fastForward(12 * minute)
+  await expect(page.getByRole('timer')).toHaveText('40:00 attivi')
+  await button(page, 'Avanti').click()
   const begin = button(page, 'Inizia la parte B')
   await expect(begin).toBeEnabled()
   await expect(page.getByRole('timer')).toHaveText('10:00')
@@ -174,9 +175,7 @@ test('complete 90-minute module retains an optional break through reload and rec
     step: 5,
     seconds: 40 * 60,
     startedAt: place.startedAt,
-    breakAt: place.breakAt,
-    breakUntil: place.breakUntil,
-    deadline: place.deadline,
+    breakUntil: place.startedAt! + 50 * minute,
   })
   await page.clock.fastForward(5 * minute - 1000)
   await expect(page.getByRole('timer')).toHaveText('00:01')
@@ -185,7 +184,7 @@ test('complete 90-minute module retains an optional break through reload and rec
   await begin.press('Enter')
   await expect(page.getByRole('heading', { name: b.title })).toBeVisible()
   await expect(button(page, 'Indietro')).toHaveCount(0)
-  await expect(page.getByRole('timer')).toHaveText('40:00 attivi · 40:00 rimasti')
+  await expect(page.getByRole('timer')).toHaveText('40:00 attivi')
   await page.clock.fastForward(28 * minute)
   await answerBThroughMatch(page)
   await correct(page, 'Controlli indipendenti sul archivio', 3)
@@ -199,7 +198,8 @@ test('complete 90-minute module retains an optional break through reload and rec
   await page
     .getByLabel('La tua risposta')
     .fill('Sola lettura per un giorno e controlli indipendenti per limitare il rischio nel tempo.')
-  await page.clock.fastForward(11 * minute)
+  await page.clock.fastForward(23 * minute)
+  await expect(page.getByRole('timer')).toHaveText('91:00 attivi')
   await correct(page)
   await button(page, 'Termina').click()
   await expect(page.getByRole('heading', { name: 'Sessione completata' })).toBeVisible()
@@ -213,16 +213,16 @@ test('complete 90-minute module retains an optional break through reload and rec
       id: place.id,
       status: 'finished',
       planned: 90 * 60,
-      seconds: 79 * 60,
-      elapsed: 89 * 60,
+      seconds: 91 * 60,
+      elapsed: 101 * 60,
       steps: plan,
       missed: [],
     },
   ])
-  expect(book.completions).toMatchObject([{ id: place.id, seconds: 79 * 60 }])
+  expect(book.completions).toMatchObject([{ id: place.id, seconds: 91 * 60 }])
   const timing = book.runs![0].timing
   expect(timing.break).toBeUndefined()
-  expect(Object.values(timing).reduce((n, s) => n + s, 0)).toBe(79 * 60)
+  expect(Object.values(timing).reduce((n, s) => n + s, 0)).toBe(91 * 60)
   const attempts = book.course.attempts
   expect(attempts.map((t) => t.exerciseId)).toEqual(plan.flatMap((s) => s.exerciseId ?? []))
   expect(attempts).toHaveLength(10)
@@ -233,13 +233,14 @@ test('complete 90-minute module retains an optional break through reload and rec
   expect(attempts.filter((t) => t.origin === 'recap')).toMatchObject([
     {
       exerciseId: contents[b.id].exercises.find((e) => e.purpose === 'joint')!.id,
+      seconds: 23 * 60,
       objectiveId: b.objectives[0].id,
       linkedObjectiveId: a.objectives[0].id,
     },
   ])
 })
 
-test('the minute-40 cutoff keeps a late grade on A, and the minute-90 deadline preserves the draft on B', async ({
+test('studying past 40 and 90 minutes keeps a late grade on A and an editable draft on B', async ({
   page,
 }) => {
   const { a, b, contents, place } = await startModule(page)
@@ -262,11 +263,14 @@ test('the minute-40 cutoff keeps a late grade on A, and the minute-90 deadline p
   expect(submission).toMatchObject({ action: 'grade', exercise: scenario.id, answer: reason })
   await page.clock.runFor(1000)
   const begin = button(page, 'Inizia la parte B')
-  await expect(begin).toBeEnabled()
+  await expect(page.getByRole('timer')).toHaveText('40:00 attivi')
+  await expect(begin).toHaveCount(0)
+  await button(page, 'Salta').click()
+  await button(page, 'Salta').click()
   await expect.poll(async () => (await state(page)).book.place?.inputs?.[scenario.id]?.draft).toBe(reason)
   await begin.click()
   await expect(page.getByRole('heading', { name: b.title })).toBeVisible()
-  await expect(page.getByRole('timer')).toHaveText('40:00 attivi · 50:00 rimasti')
+  await expect(page.getByRole('timer')).toHaveText('40:00 attivi')
   await button(page, 'Passa agli esercizi').click()
   for (let i = 0; i < 3; i++) await button(page, 'Salta').click()
   const draft = 'Le barriere indipendenti proteggono'
@@ -287,29 +291,30 @@ test('the minute-40 cutoff keeps a late grade on A, and the minute-90 deadline p
       response: { selected: [submission.selected] },
     })
   await expect(answer).toHaveValue(draft)
-  await page.clock.fastForward(50 * minute - 1000)
+  await page.clock.fastForward(51 * minute)
+  await expect(page.getByRole('timer')).toHaveText('91:00 attivi')
   await expect(answer).toBeEditable()
-  await page.clock.runFor(1000)
-  await expect(page.getByRole('heading', { name: 'Tempo terminato' })).toBeVisible()
-  await expect(button(page, 'Correggi')).toHaveCount(0)
+  await expect(button(page, 'Correggi')).toBeEnabled()
   await button(page, 'Salva ed esci').click()
   await expect(button(page, 'Continua')).toBeEnabled()
   const saved = (await state(page)).book
-  expect(saved.place).toMatchObject({ id: place.id, draft, paused: true, seconds: 90 * 60, plan: place.plan })
+  expect(saved.place).toMatchObject({ id: place.id, draft, paused: true, seconds: 91 * 60, plan: place.plan })
   expect(saved.place?.inputs?.[scenario.id]).toBeUndefined()
   expect(saved.course.attempts).toHaveLength(4)
   expect(saved.completions).toBeUndefined()
   await page.reload()
   await button(page, 'Continua').click()
   await expect(answer).toHaveValue(draft)
-  await expect(page.getByRole('timer')).toHaveText('90:00 attivi · 40:00 rimasti')
-  await expect.poll(async () => (await state(page)).book.place?.deadline).toBe(place.deadline! + 40 * minute)
+  await expect(page.getByRole('timer')).toHaveText('91:00 attivi')
+  await page.clock.fastForward(minute)
+  await expect.poll(async () => (await state(page)).book.place?.seconds).toBe(92 * 60)
   expect((await state(page)).book.course.attempts).toEqual(saved.course.attempts)
 })
 
 test('single-part completion offers B beside a due review, and interrupting B returns to unfinished work', async ({
   page,
 }) => {
+  await page.clock.install()
   await page.setViewportSize({ width: 375, height: 812 })
   const { a, b, contents } = await prepare(page)
   const { book, workspace, rev } = await state(page)
@@ -338,11 +343,12 @@ test('single-part completion offers B beside a due review, and interrupting B re
   const start = next.getByRole('button', { name: 'Inizia la lezione' })
   await expect(next).toContainText(a.title)
   await expect(review).toContainText('1 argomento in scadenza')
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + minute)
   await start.click()
   await expect(page.getByText('Un altro esempio')).toBeVisible()
   await expect.poll(async () => (await state(page)).book.place?.minutes).toBe(50)
   const place = (await state(page)).book.place!
-  expect(place.deadline).toBe(place.startedAt! + 50 * minute)
+  expect(place.deadline).toBeUndefined()
   expect(place.breakAt).toBeUndefined()
   expect(place.plan!.map((s) => s.phase)).toEqual([
     'read',
@@ -355,6 +361,8 @@ test('single-part completion offers B beside a due review, and interrupting B re
   expect(place.plan![0].seconds).toBe(35 * 60)
   expect(place.plan!.slice(1).reduce((n, s) => n + s.seconds, 0)).toBe(15 * 60)
   await answerAThroughScenario(page)
+  await page.clock.fastForward(51 * minute)
+  await expect(page.getByRole('timer')).toHaveText('51:00 attivi')
   await correct(page)
   await button(page, 'Avanti').click()
   await expect(page.getByText('Riepilogo della parte · 6 min')).toBeVisible()
@@ -387,7 +395,7 @@ test('single-part completion offers B beside a due review, and interrupting B re
     { id: place.id, status: 'finished', missed: [] },
     { status: 'interrupted', missed: [scenario.id, recap.id] },
   ])
-  expect(saved.completions).toMatchObject([{ id: place.id }])
+  expect(saved.completions).toMatchObject([{ id: place.id, seconds: 51 * 60 }])
   await page.reload()
   await expect(remaining).toBeVisible()
   await button(page, 'Today').click()
@@ -404,6 +412,8 @@ test('single-part completion offers B beside a due review, and interrupting B re
   await button(page, 'Riprendi il riepilogo · 6 min').click()
   await expect(page.getByText('Quali controlli scegli per Marta?')).toBeVisible()
   await page.getByLabel('La tua risposta').fill(reason)
+  await page.clock.fastForward(7 * minute)
+  await expect(page.getByRole('timer')).toHaveText('07:00 attivi')
   await correct(page)
   await button(page, 'Termina').click()
   await expect(completed).toBeVisible()
@@ -669,17 +679,32 @@ test('a paused bilingual course keeps its old cursor, selections, feedback and o
   }
 })
 
-test('closing after part B preserves the unfinished selection and reason from A, even on a delayed tick', async ({
+test('old lesson deadlines cannot interrupt part A or lose its unfinished selection and reason', async ({
   page,
 }) => {
-  const { a, contents } = await startModule(page)
+  const { a, contents, place } = await startModule(page)
+  const { workspace, rev, book } = await state(page)
+  book.place = {
+    ...place,
+    breakAt: place.startedAt! + 40 * minute,
+    breakUntil: place.startedAt! + 50 * minute,
+    deadline: place.startedAt! + 90 * minute,
+  }
+  await save(page, workspace, rev)
+  await page.reload()
   await answerAThroughScenario(page)
   const scenario = contents[a.id].exercises.find((e) => e.type === 'choiceJustify')!
-  await page.clock.fastForward(43 * minute)
-  await expect(page.getByRole('timer')).toHaveText('07:00')
+  await page.clock.fastForward(93 * minute)
+  await expect(page.getByRole('timer')).toHaveText('93:00 attivi')
+  await expect.poll(async () => (await state(page)).book.place?.seconds).toBe(93 * 60)
+  await page.reload()
+  await expect(page.getByLabel('La tua risposta')).toHaveValue(reason)
+  await button(page, 'Salta').click()
+  await button(page, 'Salta').click()
+  await expect(page.getByRole('timer')).toHaveText('10:00')
   await page.clock.fastForward(7 * minute)
   await button(page, 'Inizia la parte B').click()
-  await expect(page.getByRole('timer')).toHaveText('40:00 attivi · 40:00 rimasti')
+  await expect(page.getByRole('timer')).toHaveText('93:00 attivi')
   await button(page, 'Passa agli esercizi').click()
   for (let i = 0; i < 3; i++) await button(page, 'Salta').click()
   await button(page, 'Salta e termina').click()
@@ -702,7 +727,7 @@ async function finishAEarly(page: Page) {
   await button(page, 'Avanti').click()
   await correct(page, 'Revoca dei permessi', 4)
   await button(page, 'Avanti').click()
-  await expect(page.getByRole('heading', { name: 'Hai finito la parte A in anticipo' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Parte B pronta' })).toBeVisible()
   await expect(button(page, 'Inizia la parte B')).toBeEnabled()
   await expect(page.getByRole('timer')).toHaveText('10:00')
   return data
@@ -727,11 +752,11 @@ test('an early break is optional after reload and cannot interrupt B later at mi
   await expect(page.getByRole('timer')).toHaveText('08:00')
   await button(page, 'Inizia la parte B').press('Enter')
   await expect(page.getByRole('heading', { name: b.title })).toBeVisible()
-  await expect(page.getByRole('timer')).toHaveText('00:00 attivi · 88:00 rimasti')
+  await expect(page.getByRole('timer')).toHaveText('00:00 attivi')
   await page.clock.fastForward(40 * minute)
-  await expect(page.getByRole('timer')).toHaveText('40:00 attivi · 48:00 rimasti')
+  await expect(page.getByRole('timer')).toHaveText('40:00 attivi')
   await expect(page.getByRole('heading', { name: b.title })).toBeVisible()
-  await expect.poll(async () => (await state(page)).book.place?.deadline).toBe(place.deadline)
+  await expect.poll(async () => (await state(page)).book.place?.seconds).toBe(40 * 60)
 })
 
 test('mobile choice set saves an out-of-order draft and counts a partial 2/3 as one exercise', async ({

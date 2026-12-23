@@ -6,7 +6,7 @@ import { finishPatch } from '../lib/lesson-clock'
 import { choiceQuestion, quickView, selectedText } from '../lib/choices'
 import { dueObjectives, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
-import { boundary, checkpointPlace, itemIdentity, previouslyHelped, visibleSteps } from '../lib/session'
+import { checkpointPlace, itemIdentity, previouslyHelped, reviewDeadline, visibleSteps } from '../lib/session'
 import { Specific, UndoScope } from './Depth'
 import { compatible, effectiveScope, optionalBlocks, reviewEligible } from '../lib/scope'
 import { reviewPlace } from '../lib/review'
@@ -57,9 +57,12 @@ export function Player({
         : Object.values(contents).flatMap((c) => c.exercises),
     [contents, raw, book.course, place.kind],
   )
-  const steps: (Step | { kind: 'pending' } | { kind: 'oral' } | { kind: 'break' } | undefined)[] = place.plan
-    ? visibleSteps(place.plan).map((s) => {
-        if (s.phase === 'break') return { kind: 'break' }
+  const plan = place.plan && visibleSteps(place.plan)
+  const steps: (
+    Step | { kind: 'pending' } | { kind: 'oral' } | { kind: 'break'; seconds: number } | undefined
+  )[] = plan
+    ? plan.map((s) => {
+        if (s.phase === 'break') return { kind: 'break', seconds: s.seconds }
         if (s.phase === 'oral') return { kind: 'oral' }
         if (s.phase === 'pending') return { kind: 'pending' }
         if (s.phase === 'read' && s.part && contents[s.part]) return { kind: 'read', part: s.part }
@@ -78,24 +81,23 @@ export function Player({
   const step = steps[index]
   const last = index === steps.length - 1
   const [now, setNow] = useState(Date.now)
-  const { rest, pause: resting, expired, canResume, breakUntil } = boundary(place, now)
-  const meta = place.plan && visibleSteps(place.plan)[index]
-  const timer = useLessonClock(
-    actions,
-    'place',
-    !!step && !resting && !expired,
-    rest >= 0 && index < rest ? place.breakAt : place.deadline,
-  )
+  const meta = plan?.[index]
+  const resting = step?.kind === 'break'
+  const breakUntil = resting ? place.breakUntil : undefined
+  const deadline = reviewDeadline(place)
+  const expired = deadline !== undefined && now >= deadline
+  const timer = useLessonClock(actions, 'place', !!step && !resting && !expired, deadline)
   useEffect(() => {
-    if (!place.deadline) return
+    if (deadline === undefined && breakUntil === undefined) return
     const tick = () => setNow(Date.now())
+    tick()
     const handle = setInterval(tick, 1000)
     document.addEventListener('visibilitychange', tick)
     return () => {
       clearInterval(handle)
       document.removeEventListener('visibilitychange', tick)
     }
-  }, [place.deadline])
+  }, [deadline, breakUntil])
 
   const patch = (change: Partial<Place>) => {
     update(({ place: current }) =>
@@ -108,11 +110,6 @@ export function Player({
     window.scrollTo({ top: 0 })
   }, [index])
 
-  useEffect(() => {
-    if (resting && index < rest) moveTo(rest)
-    // Older checkpoints scheduled B at minute 50 even when A finished early.
-    else if (resting && breakUntil !== place.breakUntil) patch({ breakUntil })
-  }, [resting, rest, index, breakUntil, place.breakUntil])
   const staleQuick = place.verification && place.verification.day !== localDay(new Date(now))
   if (staleQuick)
     return (
@@ -123,30 +120,27 @@ export function Player({
         </button>
       </div>
     )
-  const early = resting && place.breakAt !== undefined && now < place.breakAt
   if (expired || resting)
     return (
       <section className="panel studyBox center stack" lang="it">
         <Clock3 size={28} />
-        <h1>
-          {expired ? 'Tempo terminato' : early ? 'Hai finito la parte A in anticipo' : 'Parte B pronta'}
-        </h1>
+        <h1>{expired ? 'Tempo terminato' : 'Parte B pronta'}</h1>
         <p>
           {expired
             ? 'Puoi riprendere dal punto in cui sei arrivato. Le risposte mancanti restano da completare.'
             : 'Il lavoro della parte A è salvato. Puoi proseguire subito o fare una pausa.'}
         </p>
-        {canResume && (
-          <button className="primary" onClick={() => moveTo(rest + 1)}>
+        {resting && (
+          <button className="primary" onClick={() => moveTo(index + 1)}>
             Inizia la parte B
           </button>
         )}
-        {canResume && breakUntil !== undefined && breakUntil > now && (
+        {breakUntil !== undefined && breakUntil > now && (
           <small>
             Pausa facoltativa · <strong role="timer">{clock(Math.ceil((breakUntil - now) / 1000))}</strong>
           </small>
         )}
-        {early && (
+        {resting && (
           <button className="secondary" onClick={finish}>
             Concludi qui e studia la parte B più tardi
           </button>
@@ -160,7 +154,7 @@ export function Player({
         >
           Salva ed esci
         </button>
-        {!early && (
+        {expired && (
           <button className="link" onClick={interrupt}>
             Chiudi la sessione
           </button>
@@ -380,7 +374,7 @@ export function Player({
       }
     patch({
       step,
-      breakUntil: to?.kind === 'break' ? breakUntil : place.breakUntil,
+      breakUntil: to?.kind === 'break' ? Date.now() + to.seconds * 1000 : undefined,
       exposedItems:
         from?.kind === 'exercise'
           ? [...new Set([...(place.exposedItems ?? []), from.exercise.id])]
@@ -395,8 +389,9 @@ export function Player({
   function finish() {
     const seconds = timer.read()
     const title =
-      (early ? place.parts.slice(0, 1) : place.parts).flatMap((id) => partOf(id)?.title ?? []).join(' · ') ||
-      undefined
+      (resting ? place.parts.slice(0, 1) : place.parts)
+        .flatMap((id) => partOf(id)?.title ?? [])
+        .join(' · ') || undefined
     update((latest) => finishPatch(latest, 'place', { id: place.id, title, day: today, seconds }))
     finished({ ...place, seconds })
   }
@@ -411,8 +406,6 @@ export function Player({
     step.kind === 'exercise'
       ? book.course.objectives.find((o) => o.id === step.exercise.objectiveId)
       : undefined
-  // Only a pre-plan checkpoint retains the historical 30-minute estimate.
-  const minutes = place.minutes ?? (place.kind === 'study' ? place.parts.length * 30 : 0)
   return (
     <div className={styles.player} lang="it">
       <div className="spread wrap">
@@ -429,10 +422,8 @@ export function Player({
         </button>
         <span className="row muted small" role="timer">
           <Clock3 size={16} />
-          {clock(timer.seconds)}
-          {place.deadline
-            ? ' attivi · ' + clock(Math.ceil((place.deadline - now) / 1000)) + ' rimasti'
-            : minutes > 0 && ' di circa ' + minutes + ' min'}
+          {clock(timer.seconds)} attivi
+          {deadline !== undefined && ' · ' + clock(Math.ceil((deadline - now) / 1000)) + ' rimasti'}
         </span>
       </div>
       <UndoScope actions={actions} contents={raw} />
@@ -444,7 +435,7 @@ export function Player({
       <article className={'panel ' + styles.sheet} key={index}>
         {step.kind === 'read' ? (
           <>
-            <div className="eyebrow">Lettura · fino a {meta ? Math.round(meta.seconds / 60) : 15} min</div>
+            <div className="eyebrow">Lettura · circa {meta ? Math.round(meta.seconds / 60) : 15} min</div>
             <h1>{part?.title}</h1>
             <LessonView
               actions={actions}
@@ -480,7 +471,7 @@ export function Player({
             <h2>Riepilogo orale facoltativo</h2>
             <p>Spiega a voce lo scopo di ogni concetto e fai un esempio. Non è prevista una valutazione.</p>
           </div>
-        ) : step.kind === 'break' ? null : step.kind === 'pending' ? (
+        ) : step.kind === 'pending' ? (
           <div className="stack">
             <h2>Verifica in attesa</h2>
             <p>
@@ -514,7 +505,7 @@ export function Player({
         )}
         <hr />
         <div className="spread wrap">
-          {index > 0 && index !== rest + 1 ? (
+          {index > 0 && steps[index - 1]?.kind !== 'break' ? (
             <button className="link" onClick={() => moveTo(index - 1)}>
               <ArrowLeft size={16} />
               Indietro

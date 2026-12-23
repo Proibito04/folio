@@ -129,7 +129,6 @@ export function Depth(props: DepthProps) {
               className="link"
               disabled={actions.saveStatus !== 'saved'}
               onClick={() => {
-                const startedAt = Date.now()
                 actions.update((latest) =>
                   latest.place
                     ? undefined
@@ -142,8 +141,7 @@ export function Depth(props: DepthProps) {
                           step: 0,
                           seconds: 0,
                           minutes: 1,
-                          startedAt,
-                          deadline: startedAt + 60000,
+                          startedAt: Date.now(),
                           timing: {},
                           remaining: true,
                           plan: [

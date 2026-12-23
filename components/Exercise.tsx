@@ -123,7 +123,7 @@ export function ExerciseCard({
     choiceDisplay,
     beforeOptions: choiceDisplay === 'recall-first' ? input.beforeOptions : undefined,
     assisted: hint || retry || consulted,
-    seconds: Math.min(1200, Math.max(0, elapsed() - (retryStarted ?? stepStarted))),
+    seconds: Math.max(0, elapsed() - (retryStarted ?? stepStarted)),
   })
   function submit() {
     if (!ready || busy || showing || waiting) return

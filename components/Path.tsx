@@ -261,13 +261,11 @@ export function Recaps({ actions, data }: { actions: Actions; data: Snapshot }) 
       <button
         className="secondary"
         onClick={() => {
-          const now = Date.now()
           start({
             ...newPlace('study', step.part ? [step.part] : []),
             plan: [step],
             minutes: step.seconds / 60,
-            startedAt: now,
-            deadline: now + step.seconds * 1000,
+            startedAt: Date.now(),
           })
         }}
       >

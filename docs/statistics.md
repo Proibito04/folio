@@ -25,7 +25,7 @@ La lettura, la pratica e il ripasso usano i secondi attivi registrati per fase. 
 
 **Prova personale** usa le prime dieci sessioni di studio chiuse con una durata pianificata per questo corso, in ordine di data e di registrazione. Comprende le interruzioni, esclude i ripassi, le verifiche di partenza, il recupero dei soli esercizi mancanti e le riaperture del solo riepilogo e non cambia con il filtro del periodo. I calcoli vengono eseguiti localmente sui dati già salvati. Non vengono inviati eventi a servizi di analisi o modelli.
 
-1. Confronta sessioni dello stesso formato e argomento. Confronta il limite del formato con la somma delle stime dei singoli passaggi, inclusa la pausa prevista. Controlla minuti previsti, trascorsi e attivi, esercizi obbligatori e riepiloghi ancora da finire alla chiusura.
+1. Confronta sessioni dello stesso formato e argomento. Confronta la durata indicativa del formato con la somma delle stime dei singoli passaggi, inclusa la pausa prevista. Controlla minuti previsti, trascorsi e attivi, esercizi obbligatori e riepiloghi ancora da finire alla chiusura.
 2. Confronta le frazioni per argomento e abilità. Una prova a distanza viene associata all’ultima lezione precedente in cui hai esercitato quella stessa abilità sull’argomento. Anche un ripasso successivo alla decima sessione può fornire un risultato.
 3. Per una verifica rapida superata al primo invio senza aiuti, osserva la prima risposta valutata in un giorno successivo sullo stesso obiettivo e sulla stessa abilità. La frazione degli errori conta risposte errate o parziali sulle verifiche con riscontro. Le verifiche ancora senza riscontro sono indicate a parte.
 

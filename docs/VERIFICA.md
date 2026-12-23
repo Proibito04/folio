@@ -27,14 +27,14 @@ La verifica originale documenta il formato 2. Nel [formato 3](generation.md) una
 
 ## Come cambia una sessione
 
-| Formato | Studio | Pratica sul nuovo materiale | Pausa | Limite |
+| Formato | Studio | Pratica sul nuovo materiale | Pausa | Durata indicativa |
 | --- | ---: | ---: | ---: | ---: |
 | Parte singola | 35 min | 15 min | — | 50 min |
 | Modulo intero | 28 + 28 min | 12 + 12 min | 10 min facoltativi | 90 min |
 
 Il rapporto **70/30** riguarda il tempo attivo pianificato. Ogni parte ha fino a nove minuti di pratica di base, inclusi i controlli durante la lettura e il tempo di correzione. La parte singola può dedicare sei minuti a un riepilogo scritto. Nel modulo intero, A ha tre minuti di consolidamento e B tre minuti per collegare le parti. Un solo obiettivo idoneo consente un riepilogo locale chiaramente indicato. Con soli concetti è prevista un’autoverifica orale facoltativa. Le parti brevi possono finire prima.
 
-Quando termina A, anche in anticipo, o al minuto 40 Folio conserva il lavoro. B è disponibile immediatamente. Se A termina prima, lo studente può chiudere il blocco e studiare B in un’altra sessione. Le attese rientrano nella durata complessiva. Le bozze rimaste alla scadenza sono recuperabili e il tempo attivo è contabilizzato una sola volta. Interrompere deliberatamente con conferma rimane diverso da salvare e uscire.
+La lezione può proseguire oltre la durata indicativa. Quando lo studente conclude A, può iniziare subito B, fare una pausa o studiare B in un’altra sessione. Le attese rientrano nella durata complessiva. Il tempo attivo è contabilizzato una sola volta. Interrompere deliberatamente con conferma rimane diverso da salvare e uscire.
 
 Una consegna errata completa quel lavoro e apre una lacuna. Saltare lascia il lavoro in sospeso. Una risposta senza voto non certifica l’abilità. Riepiloghi, recuperi e ripassi hanno azioni distinte. La pianificazione prevede al massimo una risposta estesa e una motivazione di una frase. Le scelte errate ricevono la spiegazione associata alla specifica alternativa.
 
@@ -88,7 +88,7 @@ Il simulatore precedente produceva meno esercizi e meno metadati. Il confronto a
 
 ## Pilota e limiti residui
 
-In **Statistiche → Prova personale** Folio raccoglie localmente le prime dieci sessioni di studio idonee per corso, incluse le interruzioni. Esclude ripassi, sole verifiche di partenza, recuperi e soli riepiloghi. I risultati successivi restano associabili all’ultima lezione pertinente. Il pannello confronta il limite del formato, la stima dei passaggi, il tempo trascorso e quello attivo, il lavoro mancante, l’accuratezza a distanza e gli errori dopo una verifica rapida superata. I casi in attesa di riscontro sono distinti dagli esiti osservati. Non viene inviata telemetria di apprendimento esterna.
+In **Statistiche → Prova personale** Folio raccoglie localmente le prime dieci sessioni di studio idonee per corso, incluse le interruzioni. Esclude ripassi, sole verifiche di partenza, recuperi e soli riepiloghi. I risultati successivi restano associabili all’ultima lezione pertinente. Il pannello confronta la durata indicativa del formato, la stima dei passaggi, il tempo trascorso e quello attivo, il lavoro mancante, l’accuratezza a distanza e gli errori dopo una verifica rapida superata. I casi in attesa di riscontro sono distinti dagli esiti osservati. Non viene inviata telemetria di apprendimento esterna.
 
 Per l’esperimento **Mostra opzioni** è stata scelta una quota di circa un quinto delle scelte idonee nei nuovi ripassi ordinari. L’assegnazione è stabile alla ricarica. La rivelazione registra il tempo attivo precedente senza assegnare credito. Il confronto usa frazioni e denominatori per i due gruppi. Un clic non prova che lo studente abbia davvero recuperato la risposta dalla memoria.
 

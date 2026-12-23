@@ -157,19 +157,15 @@ export function startPlace(
           const e = all.find((e) => e.id === id)
           return e ? [questionStep(e, undefined, true)] : []
         })
-  const full = plan.some((s) => s.phase === 'break')
-  const next = {
+  return {
     ...place,
     plan,
     remaining,
     minutes,
     startedAt: now,
     timing: {},
-    deadline: minutes ? now + minutes * 60000 : undefined,
-    breakAt: full ? now + 40 * 60000 : undefined,
-    breakUntil: full ? now + 50 * 60000 : undefined,
+    deadline: place.kind === 'review' && minutes ? now + minutes * 60000 : undefined,
   }
-  return next
 }
 
 /** Exactly one bucket gets each delta, including feedback. Wall time never accrues here. */
@@ -430,35 +426,21 @@ export function requiredStudy(e: Exercise) {
   return (!e.purpose || e.purpose === 'core' || e.purpose === 'inline') && (e.required ?? !e.quick)
 }
 
-/** The optional break stops only the active clock. Its countdown is a
- * suggestion, never a gate on B, even on an earlier saved checkpoint. */
-export function boundary(place: Place, now: number) {
-  const steps = visibleSteps(place.plan ?? [])
-  const rest = steps.findIndex((s) => s.phase === 'break')
-  const inA = rest >= 0 && place.step <= rest
-  const pause = inA && (rest === place.step || (place.breakAt !== undefined && now >= place.breakAt))
-  const expired = place.deadline !== undefined && now >= place.deadline
-  const breakUntil =
-    inA && place.breakUntil !== undefined ? Math.min(place.breakUntil, now + 10 * 60000) : place.breakUntil
-  return { rest, pause, expired, canResume: pause && !expired, breakUntil }
+/** Only separate timed reviews have a deadline. Old lessons may still have one saved. */
+export function reviewDeadline(place: Place) {
+  return place.kind === 'review' ? place.deadline : undefined
 }
+
 export function resumeBlock(place: Place, now = Date.now()): Place {
-  const { exitedAt, deadline, startedAt, breakAt } = place
-  if (!deadline || !startedAt || (!exitedAt && now < deadline)) return { ...place, paused: false }
-  const elapsed = Math.max(0, Math.min(deadline, exitedAt ?? now) - startedAt)
-  const { rest, breakUntil } = boundary(place, now)
-  const inA = rest >= 0 && place.step < rest
-  const inBreak = rest >= 0 && place.step === rest
-  const duration = inA ? 90 : rest >= 0 ? 40 : (place.minutes ?? 50)
-  const wait = inBreak ? Math.max(0, (breakUntil ?? 0) - now) : 0
+  const deadline = reviewDeadline(place)
+  const end = deadline !== undefined && now >= deadline ? deadline : place.exitedAt
+  if (end === undefined || place.startedAt === undefined) return { ...place, paused: false }
   return {
     ...place,
     paused: false,
     startedAt: now,
     exitedAt: undefined,
-    elapsedBefore: (place.elapsedBefore ?? 0) + elapsed,
-    deadline: now + duration * 60000 + wait,
-    breakAt: inA ? now + 40 * 60000 : breakAt,
-    breakUntil: inA ? now + 50 * 60000 : breakUntil,
+    elapsedBefore: (place.elapsedBefore ?? 0) + Math.max(0, end - place.startedAt),
+    deadline: deadline !== undefined ? now + (place.minutes ?? 50) * 60000 : undefined,
   }
 }

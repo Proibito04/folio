@@ -93,7 +93,6 @@ export function Study(actions: Actions) {
   const lesson = s.lesson?.keyPoints.length ? s.lesson : lessonFor(course, activity, s.variant)
   const attempt = course.attempts.find((a) => a.id === s.attemptId)
   const status = statusFor(course, obj.id, today)
-  const remaining = Math.max(0, s.minutes * 60 - timer.seconds)
   const studyRefs = obj.refs.flatMap((r) => excerpt(course, r)).slice(0, 5)
   const patterns = course.sources
     .filter((src) => !src.heldOut)
@@ -165,7 +164,7 @@ export function Study(actions: Actions) {
     setSummary({ id: session.id, seconds })
   }
   function advance() {
-    if (last || timer.read() >= session.minutes * 60) {
+    if (last) {
       finish()
       return
     }
@@ -198,43 +197,36 @@ export function Study(actions: Actions) {
           <ArrowLeft size={17} />
           Save and exit
         </button>
-        <div className="row">
-          {!last && !s.paused && (
-            <button
-              className="link"
-              onClick={() =>
-                patch({
-                  activities: session.activities.slice(0, s.index + 1),
-                  minutes: Math.min(session.minutes, Math.ceil(timer.read() / 60) + activity.minutes),
-                })
-              }
-            >
-              <Timer size={16} />
-              Shorten session
-            </button>
-          )}
-          <span className="row" role="timer">
-            <Clock3 size={17} />
-            {clock(remaining)}
-          </span>
-          {!s.paused && (
+        {!s.paused && (
+          <div className="row">
+            {!last && (
+              <button
+                className="link"
+                onClick={() => {
+                  const activities = session.activities.slice(0, s.index + 1)
+                  patch({ activities, minutes: activities.reduce((sum, a) => sum + a.minutes, 0) })
+                }}
+              >
+                <Timer size={16} />
+                Shorten session
+              </button>
+            )}
+            <span className="row" role="timer" aria-label="Active study time">
+              <Clock3 size={17} />
+              {clock(timer.seconds)}
+            </span>
             <button className="link" onClick={pause}>
               <Pause size={18} />
               Pause
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
       <div className="steps">
         {s.activities.map((_, i) => (
           <span className={i <= s.index ? 'on' : ''} key={i} />
         ))}
       </div>
-      {!remaining && (
-        <p className="warning">
-          Time’s up. Finish this activity when you’re ready. Remaining topics will return to your plan.
-        </p>
-      )}
       {s.paused ? (
         <Paused actions={actions} />
       ) : (
@@ -358,7 +350,7 @@ export function Study(actions: Actions) {
                   Try a variation
                 </button>
                 <button className="primary" onClick={advance}>
-                  {last || !remaining ? 'Finish session' : 'Next activity'}
+                  {last ? 'Finish session' : 'Next activity'}
                   <ArrowRight size={17} />
                 </button>
               </div>

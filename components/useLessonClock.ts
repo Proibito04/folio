@@ -10,8 +10,7 @@ export function useLessonClock({ book, update }: Actions, kind: LessonKind, acti
   const clock = useMemo(() => new LessonClock(0), [key, id])
   const last = useRef(saved)
   const [seconds, setSeconds] = useState(saved)
-  // Throttled callbacks can arrive several minutes into a break. Stop the
-  // monotonic interval at the wall boundary even when no tick fired then.
+  // Only timed reviews cap the interval if a tick arrives after the deadline.
   const instant = useCallback(
     () => performance.now() - (until ? Math.max(0, Date.now() - until) : 0),
     [until],

@@ -64,7 +64,7 @@ async function prepare(page: Page, prefix: string) {
   return data
 }
 
-test('a narrow exclusion in a live lesson preserves the selection and deadline across reload and undo', async ({
+test('a narrow exclusion in a live lesson preserves the selection and start time across reload and undo', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 })
@@ -92,7 +92,7 @@ test('a narrow exclusion in a live lesson preserves the selection and deadline a
     .toContain(code.id)
   await page.reload()
   const after = (await state(page)).book
-  expect(after.place!.deadline).toBe(before.deadline)
+  expect(after.place!.startedAt).toBe(before.startedAt)
   expect(after.place!.plan!.some((s) => s.exerciseId === code.id)).toBe(false)
   expect(after.course.scopes!.objectives[b.objectives[0].id]).toBeUndefined()
   expect(after.course.attempts).toHaveLength(0)
@@ -390,7 +390,7 @@ test('an active scope replacement fills the pending step without restarting, und
   await page.reload()
   await expect(stem).toBeVisible()
   const placed = (await state(page)).book.place!
-  expect(placed.deadline).toBe(original.deadline)
+  expect(placed.startedAt).toBe(original.startedAt)
   expect(placed.plan!.filter((s) => s.required && s.exerciseId)).toHaveLength(1)
   await button('Annulla').click()
   await expect.poll(async () => (await state(page)).book.place?.plan).toEqual(original.plan)

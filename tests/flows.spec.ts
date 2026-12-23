@@ -224,33 +224,33 @@ async function saved(page: Page, course: string, matches: (book: Notebook) => bo
     .toBe(true)
 }
 
-async function startTimedLesson(page: Page) {
+async function startLesson(page: Page, notes = first, minutes = 5) {
   const now = Date.now()
   await page.clock.install({ time: now })
   const name = await createCourse(page)
-  await paste(page, 'Plant notes', first)
+  await paste(page, 'Plant notes', notes)
   await today(page)
   await page.clock.pauseAt(now + 60000)
-  await page.getByRole('button', { name: '5 min', exact: true }).click()
+  await page.getByRole('button', { name: minutes + ' min', exact: true }).click()
   await page.getByRole('button', { name: 'Start session' }).click()
   await saved(page, name, (b) => b.session?.elapsed === 0)
   const timer = page.getByRole('timer')
-  await expect(timer).toHaveText('05:00')
+  await expect(timer).toHaveText('00:00')
   return { name, timer }
 }
 
 test('lesson clock ticks locally, catches up after delays and excludes hidden and paused time', async ({
   page,
 }) => {
-  const { name, timer } = await startTimedLesson(page)
+  const { name, timer } = await startLesson(page)
   const requests: string[] = []
   page.on('request', (r) => {
     if (r.url().endsWith('/api/state')) requests.push(r.method())
   })
   await page.clock.runFor(9500)
-  await expect(timer).toHaveText('04:51')
+  await expect(timer).toHaveText('00:09')
   await page.clock.fastForward(20000) // Only one callback gets to run.
-  await expect(timer).toHaveText('04:31')
+  await expect(timer).toHaveText('00:29')
   expect(requests).toEqual([])
   await page.clock.runFor(500)
   await saved(page, name, (b) => b.session?.elapsed === 30)
@@ -267,7 +267,7 @@ test('lesson clock ticks locally, catches up after delays and excludes hidden an
   await page.clock.fastForward(120000)
   await hide(false)
   await page.clock.runFor(500)
-  await expect(timer).toHaveText('04:25')
+  await expect(timer).toHaveText('00:35')
   expect(requests).toEqual(['POST', 'POST'])
 
   await page.getByRole('button', { name: 'Pause' }).click()
@@ -275,17 +275,18 @@ test('lesson clock ticks locally, catches up after delays and excludes hidden an
   await page.reload()
   await expect(page.getByText('Session paused')).toBeVisible()
   await page.clock.fastForward(120000)
-  await expect(timer).toHaveText('04:25')
+  await expect(timer).toHaveCount(0)
+  await expect(page.getByText('Activity 1 · 00:35 studied')).toBeVisible()
   await page.getByRole('button', { name: 'Resume' }).last().click()
   await page.clock.fastForward(3000)
   await today(page)
   await saved(page, name, (b) => b.session?.elapsed === 38)
   await page.clock.fastForward(60000)
   await page.getByRole('button', { name: 'Resume session' }).click()
-  await expect(timer).toHaveText('04:22')
+  await expect(timer).toHaveText('00:38')
   await page.clock.fastForward(270000)
-  await expect(timer).toHaveText('00:00')
-  await expect(page.getByText(/Time’s up/)).toBeVisible()
+  await expect(timer).toHaveText('05:08')
+  await expect(page.getByText(/Time’s up/)).toHaveCount(0)
   await page.getByRole('button', { name: 'Try a question' }).click()
   await page.getByLabel('Your answer').fill('pigment')
   await page.getByRole('button', { name: 'Check answer' }).click()
@@ -294,8 +295,20 @@ test('lesson clock ticks locally, catches up after delays and excludes hidden an
   await saved(page, name, (b) => !b.session && b.studied === 308 && b.course.attempts[0]?.seconds === 308)
 })
 
+test('exceeding the study estimate leaves the next activity available', async ({ page }) => {
+  const { name, timer } = await startLesson(page, [first, second].join('\n\n'), 15)
+  await page.getByRole('button', { name: 'Try a question' }).click()
+  await page.getByLabel('Your answer').fill('pigment')
+  await page.clock.fastForward(16 * 60000)
+  await expect(timer).toHaveText('16:00')
+  await page.getByRole('button', { name: 'Check answer' }).click()
+  await page.getByRole('button', { name: 'Next activity' }).click()
+  await expect(page.getByText(/Activity 2 of 2/)).toBeVisible()
+  await saved(page, name, (b) => b.session?.index === 1 && b.session.stepStarted === 960)
+})
+
 test('a lost clock acknowledgement does not roll back an edit made during the save', async ({ page }) => {
-  const { name, timer } = await startTimedLesson(page)
+  const { name, timer } = await startLesson(page)
   let release = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
   await page.route(
@@ -315,13 +328,13 @@ test('a lost clock acknowledgement does not roll back an edit made during the sa
   release()
   await page.getByRole('button', { name: 'Retry' }).click()
   await saved(page, name, (b) => b.session?.elapsed === 35 && b.session.answer === 'my draft')
-  await expect(timer).toHaveText('04:25')
+  await expect(timer).toHaveText('00:35')
 })
 
 test('lesson clock recovers through a failed reload save and reconciles a newer server revision', async ({
   page,
 }) => {
-  const { name, timer } = await startTimedLesson(page)
+  const { name, timer } = await startLesson(page)
   let failing = true
   const alert = page.getByRole('main').getByRole('alert')
   await page.route('**/api/state', (route) =>
@@ -332,14 +345,14 @@ test('lesson clock recovers through a failed reload save and reconciles a newer 
   await page.clock.fastForward(30000)
   await expect(alert).toContainText('Save unavailable')
   await page.clock.fastForward(7000)
-  await expect(timer).toHaveText('04:23')
+  await expect(timer).toHaveText('00:37')
   // Dispatch before navigation so the route can also intercept the last keepalive request.
   const failed = page.waitForResponse((r) => r.url().endsWith('/api/state') && r.status() === 503)
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
   await failed
   await saved(page, name, (b) => b.session?.elapsed === 0)
   await page.reload()
-  await expect(timer).toHaveText('04:23')
+  await expect(timer).toHaveText('00:37')
   await expect(alert).toContainText('Save unavailable')
   failing = false
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
@@ -364,7 +377,7 @@ test('lesson clock recovers through a failed reload save and reconciles a newer 
     b.session!.answer = 'remote draft'
   })
   await page.clock.fastForward(30000)
-  await expect(timer).toHaveText('03:32')
+  await expect(timer).toHaveText('01:28')
   await expect(page.getByLabel('Your answer')).toHaveValue('remote draft')
   await change((b) => {
     b.session!.paused = true
@@ -373,8 +386,9 @@ test('lesson clock recovers through a failed reload save and reconciles a newer 
   await page.clock.fastForward(30000)
   await expect(page.getByText('Session paused')).toBeVisible()
   await page.clock.fastForward(60000)
-  await expect(timer).toHaveText('03:30')
+  await expect(page.getByText('Activity 1 · 01:30 studied')).toBeVisible()
   await page.getByRole('button', { name: 'Resume' }).last().click()
+  await expect(timer).toHaveText('01:30')
   await saved(page, name, (b) => !b.session?.paused && b.session?.elapsed === 90)
   await change((b) => {
     delete b.session
