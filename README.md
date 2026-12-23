@@ -99,4 +99,10 @@ npm run test:e2e
 
 Browser tests launch two local production servers on ports 3178 and 3179 with temporary SQLite storage. The second one uses a stand-in for ChatGPT ([tests/fake-openai.mjs](tests/fake-openai.mjs)), so tests never use a real plan. They use system Chromium at `/usr/bin/chromium` if present. Otherwise install the Playwright browser with `npx playwright install chromium`. PDF tests generate their own slide deck. Authentication tests use synthetic tokens and simulated network responses. Use the in-app connection test to verify an authorized live workspace.
 
+## Appearance
+
+**Settings → Appearance** switches between System, Light and Dark. System is the default and follows the device. A choice is saved in that browser (`folio-theme` in local storage), so each device can have its own, and it applies at once in other open tabs. A short script in [app/layout.tsx](app/layout.tsx) sets it before the first paint.
+
+Colors in the stylesheets are written `light-dark(light, dark)`, mostly as variables at the top of [app/styles.css](app/styles.css). Give any new color both values. The build adds a fallback for browsers without `light-dark()`.
+
 The photos on Today, in the course menu and above ChatGPT sign-in change at 06:00, 12:00, 18:00 and 22:00 in the browser’s local time. See [Artwork](ARTWORK.md) for the four photos and the original illustration.

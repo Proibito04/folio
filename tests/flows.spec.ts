@@ -93,6 +93,123 @@ test.describe('Time-of-day photos', () => {
   })
 })
 
+test.describe('Theme', () => {
+  const light = 'rgb(249, 249, 245)'
+  const dark = 'rgb(17, 25, 22)'
+  const html = (page: Page) => page.locator('html')
+
+  async function choose(page: Page, theme: string) {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const button = page.getByRole('group', { name: 'Theme' }).getByRole('button', { name: theme })
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('group', { name: 'Theme' }).locator('[aria-pressed=true]')).toHaveCount(1)
+    await page.getByRole('button', { name: 'Close dialog' }).click()
+  }
+
+  test('the theme follows the system until one is chosen, and the choice survives a reload', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto('/')
+    await expect(html(page)).toHaveCSS('background-color', dark)
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(html(page)).toHaveCSS('background-color', light)
+
+    await choose(page, 'Dark')
+    await expect(html(page)).toHaveCSS('background-color', dark)
+    await expect(html(page)).toHaveCSS('color-scheme', 'dark')
+    await page.reload()
+    await expect(page.locator('.hero')).toBeVisible()
+    await expect(html(page)).toHaveCSS('background-color', dark)
+
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await choose(page, 'Light')
+    await page.reload()
+    await expect(html(page)).toHaveCSS('background-color', light)
+
+    await choose(page, 'System')
+    await expect(html(page)).toHaveCSS('background-color', dark)
+    expect(await page.evaluate(() => localStorage.getItem('folio-theme'))).toBeNull()
+  })
+
+  test('a saved theme is applied before the first paint, without React', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('console', (entry) => entry.type() === 'error' && errors.push(entry.text()))
+    await page.addInitScript(() => {
+      localStorage.setItem('folio-theme', 'dark')
+      // Record the page color at every frame from the very first one.
+      const colors: string[] = ((window as unknown as { colors: string[] }).colors = [])
+      const record = () => {
+        if (document.body) colors.push(getComputedStyle(document.documentElement).backgroundColor)
+        requestAnimationFrame(record)
+      }
+      record()
+    })
+    // Hold the app's own scripts, so only the inline one can set the theme.
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route('**/*.js', async (route) => {
+      await held
+      await route.continue()
+    })
+    await page.goto('/', { waitUntil: 'commit' })
+    await expect(page.getByText('Opening Folio…')).toBeVisible()
+    await expect(html(page)).toHaveCSS('background-color', dark)
+    release()
+    await expect(page.locator('.hero')).toBeVisible()
+    const colors = await page.evaluate(() => (window as unknown as { colors: string[] }).colors)
+    expect([...new Set(colors)]).toEqual([dark])
+    expect(errors).toEqual([])
+  })
+
+  test('a choice reaches other open tabs, and still works when storage is blocked', async ({
+    page,
+    context,
+  }) => {
+    const other = await context.newPage()
+    await other.goto('/')
+    await other.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.goto('/')
+    await choose(page, 'Dark')
+    await expect(html(other)).toHaveCSS('background-color', dark)
+    await expect(other.getByRole('button', { name: 'Dark', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    const blocked = await context.newPage()
+    await blocked.addInitScript(() =>
+      Object.defineProperty(window, 'localStorage', {
+        get() {
+          throw new DOMException('Blocked', 'SecurityError')
+        },
+      }),
+    )
+    await blocked.goto('/')
+    await expect(html(blocked)).toHaveCSS('background-color', light)
+    await choose(blocked, 'Dark')
+    await expect(html(blocked)).toHaveCSS('background-color', dark)
+  })
+
+  test('dark mode keeps the photo for the time of day', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    for (const [hour, period] of [
+      [8, 'morning'],
+      [14, 'afternoon'],
+      [20, 'evening'],
+      [23, 'night'],
+    ] as const) {
+      await page.clock.setFixedTime(new Date(2026, 11, 22, hour))
+      await page.goto('/')
+      const photo = page.locator('.hero img')
+      await expect(photo).toHaveAttribute('src', `/hills/${period}.webp`)
+      await expect(photo).toHaveCSS('filter', 'none')
+    }
+  })
+})
+
 // Confirm the async save has reached SQLite before immediately reloading.
 // A timeout alone would flake on slower machines.
 async function saved(page: Page, course: string, matches: (book: Notebook) => boolean) {

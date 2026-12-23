@@ -17,6 +17,7 @@ import { message, request, RequestError, type Actions, type Screen } from '../li
 import { reconcileClocks } from '../lib/lesson-clock'
 import type { Workspace, Ref, Activity, Session } from '../lib/types'
 import { Settings, type Accounts } from '../components/Account'
+import { Logo } from '../components/Logo'
 import { TimeOfDayPhoto } from '../components/TimeOfDayPhoto'
 import { Today } from '../components/Today'
 import { CoursePage, CourseForm, History } from '../components/Course'
@@ -293,7 +294,7 @@ export default function Home() {
         <div className="site headerInner">
           <div className="leftHeader">
             <button className="brand" onClick={() => go('Today')} aria-label="Folio home">
-              <img src="/icon.svg" width={37} height={35} alt="" />
+              <Logo />
               Folio
             </button>
             <div className="picker" ref={picker}>

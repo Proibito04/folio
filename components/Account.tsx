@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { CheckCircle2, ExternalLink, HardDrive, UserRound } from 'lucide-react'
+import { CheckCircle2, ExternalLink, HardDrive, SunMoon, UserRound } from 'lucide-react'
 import { Modal } from './Common'
+import { ThemeSelector } from './ThemeSelector'
 import { TimeOfDayPhoto } from './TimeOfDayPhoto'
 import { message, request } from '../lib/client'
 export interface Accounts {
@@ -50,6 +51,12 @@ export function Settings({
   return (
     <Modal title="Settings" close={close}>
       <div className="stack">
+        <h3 className="row">
+          <SunMoon size={19} />
+          Appearance
+        </h3>
+        <ThemeSelector />
+        <hr />
         <h3 className="row">
           <HardDrive size={19} />
           {info.remote ? 'Private server storage' : 'Local storage'}
