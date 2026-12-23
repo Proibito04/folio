@@ -1,10 +1,14 @@
 # Folio / ForStudy · rapporto di verifica
 
-**23 dicembre 2026 · branch locale `feat/folio-learning` · codice verificato fino a `0a8074b`**
+**23 dicembre 2026 · branch locale `feat/folio-learning` · roadmap iniziale fino a `0a8074b` e aggiornamento al formato 3**
 
 L’implementazione da M0 a M8, compresa M1.1, ha superato i controlli locali su build di produzione. La base del repository coincideva con il commit `05c2756` della [roadmap originale](Folio_Milestones.md). Il lavoro è in una copia Git separata. Nessun push, merge, riavvio del servizio o accesso alla libreria di produzione. Il [registro delle verifiche](../ROADMAP.md) riporta i risultati intermedi.
 
 Le prove coprono le regole del prodotto, i salvataggi e i percorsi dello studente. La verifica del beneficio didattico richiede le prime dieci sessioni dello studente e i ripassi successivi. Le misure dell’IA riportate qui usano risposte simulate.
+
+## Aggiornamento successivo alla roadmap
+
+La verifica originale documenta il formato 2. Nel [formato 3](generation.md) una lezione riunisce i moduli correlati, la pausa tra le parti è facoltativa e le nuove scelte multiple sono gruppi progressivi da 3 a 5 quesiti. Il [registro aggiornato](../ROADMAP.md) riporta i risultati della nuova suite. Per il pilota controllare in particolare la completezza della spiegazione, i tempi di ogni gruppo e gli errori a distanza.
 
 ## Risultati per milestone
 
@@ -26,11 +30,11 @@ Le prove coprono le regole del prodotto, i salvataggi e i percorsi dello student
 | Formato | Studio | Pratica sul nuovo materiale | Pausa | Limite |
 | --- | ---: | ---: | ---: | ---: |
 | Parte singola | 35 min | 15 min | — | 50 min |
-| Modulo intero | 28 + 28 min | 12 + 12 min | 10 min | 90 min |
+| Modulo intero | 28 + 28 min | 12 + 12 min | 10 min facoltativi | 90 min |
 
 Il rapporto **70/30** riguarda il tempo attivo pianificato. Ogni parte ha fino a nove minuti di pratica di base, inclusi i controlli durante la lettura e il tempo di correzione. La parte singola può dedicare sei minuti a un riepilogo scritto. Nel modulo intero, A ha tre minuti di consolidamento e B tre minuti per collegare le parti. Un solo obiettivo idoneo consente un riepilogo locale chiaramente indicato. Con soli concetti è prevista un’autoverifica orale facoltativa. Le parti brevi possono finire prima.
 
-Al minuto 40 Folio conserva il lavoro di A. La ripresa di B è disponibile dal minuto 50. Se A termina prima, lo studente può chiudere il blocco e studiare B in un’altra sessione. Le attese rientrano nella durata complessiva. Le bozze rimaste alla scadenza sono recuperabili e il tempo attivo è contabilizzato una sola volta. Interrompere deliberatamente con conferma rimane diverso da salvare e uscire.
+Quando termina A, anche in anticipo, o al minuto 40 Folio conserva il lavoro. B è disponibile immediatamente. Se A termina prima, lo studente può chiudere il blocco e studiare B in un’altra sessione. Le attese rientrano nella durata complessiva. Le bozze rimaste alla scadenza sono recuperabili e il tempo attivo è contabilizzato una sola volta. Interrompere deliberatamente con conferma rimane diverso da salvare e uscire.
 
 Una consegna errata completa quel lavoro e apre una lacuna. Saltare lascia il lavoro in sospeso. Una risposta senza voto non certifica l’abilità. Riepiloghi, recuperi e ripassi hanno azioni distinte. La pianificazione prevede al massimo una risposta estesa e una motivazione di una frase. Le scelte errate ricevono la spiegazione associata alla specifica alternativa.
 
@@ -50,9 +54,9 @@ Ambiente con Node.js 24.18.0, Next.js 16.5.3, dipendenze installate con `npm ci`
 | Comando | Esito dell’ultima esecuzione integrata |
 | --- | --- |
 | `npm run check` | TypeScript superato |
-| `npm test` | 198 superati, 0 falliti, 0 saltati, circa 8 secondi |
+| `npm test` | 217 superati, 0 falliti, 0 saltati, circa 8 secondi |
 | `npm run build` | Build di produzione riuscita, 13 pagine statiche generate |
-| `npm run test:e2e` | 58 superati in 2,2 minuti su Chromium, 4 processi di test e 7 server locali isolati |
+| `npm run test:e2e` | 61 superati in 2,3 minuti su Chromium, 4 processi di test e 7 server locali isolati |
 | Prettier e `git diff --check` | Formattazione del codice modificato e controllo degli spazi superati |
 
 Le revisioni e i test aggiuntivi hanno fatto emergere problemi di attribuzione di aiuti e ripassi, salvataggi in conflitto, associazione delle correzioni tardive, fonti duplicate, uscita anticipata da A e recupero di una bozza dopo B. Le correzioni sono incluse nella suite finale.
@@ -61,7 +65,7 @@ Le prove browser coprono la [sessione completa](../tests/learning.spec.ts), il [
 
 ## Dati, compatibilità e ripristino
 
-Nessuna migrazione SQL distruttiva e nessuna nuova tabella. I campi facoltativi estendono i documenti JSON in `state`, `paths` e `contents`. Le preferenze di profondità hanno versione 1 e il formato di generazione versione 2. La lettura non rigenera i corsi precedenti. Le lezioni bilingui mantengono ordine, indici, lingua, risposte e bozze. Un vecchio ripasso può essere identificato dalla sessione conclusa. La ripartizione storica dei tempi resta sconosciuta quando mancano dati affidabili.
+Nessuna migrazione SQL distruttiva e nessuna nuova tabella. I campi facoltativi estendono i documenti JSON in `state`, `paths` e `contents`. Le preferenze di profondità hanno versione 1. Le nuove generazioni usano la versione 3. Gli esercizi e i piani accodati in versione 2 conservano il formato originale. La lettura non rigenera i corsi precedenti. Le lezioni bilingui mantengono ordine, indici, lingua, risposte e bozze. Un vecchio ripasso può essere identificato dalla sessione conclusa. La ripartizione storica dei tempi resta sconosciuta quando mancano dati affidabili.
 
 La [prova su SQLite](../tests/course.test.ts) crea una lezione bilingue sospesa con allegato, nota, storico e bozza. Apre il corso prima della prima scrittura, verifica che la sola lettura lasci intatto il contenuto, esegue un salvataggio additivo e riapre in sola lettura la copia ottenuta con `VACUUM INTO`. Confronta stato, contenuto e allegato e ottiene `ok` da `PRAGMA quick_check`.
 
@@ -69,7 +73,7 @@ I [test di distribuzione](../tests/autodeploy.test.ts) usano repository temporan
 
 ## Prestazioni osservate in simulazione
 
-Le [misure dettagliate](generation.md#misure-con-provider-locale-simulato) usano due parti sintetiche di Network Security. I byte misurano il JSON UTF-8. Non permettono di ricavare il numero di token fatturati.
+Le [misure dettagliate](generation.md#misure-con-provider-locale-simulato) usano due parti sintetiche di Network Security nel formato 2. Il formato 3 genera più alternative nella stessa richiesta. Le misure di volume del formato 2 non sono stime del costo dei nuovi gruppi. I byte misurano il JSON UTF-8. Non permettono di ricavare il numero di token fatturati.
 
 | Confronto | Risultato |
 | --- | --- |
@@ -99,6 +103,16 @@ Tre limiti operativi meritano attenzione.
 ## Schermate
 
 Tutti gli esempi usano corsi e risposte sintetici. Le frazioni mostrate illustrano l’interfaccia.
+
+### Nuovo indice per lezione e quesiti progressivi
+
+Nell'esempio sintetico sui firewall, il gruppo comprende i cinque capitoli originali. I 12 obiettivi già affrontati su 30 risultano visibili anche a gruppo chiuso. L'apertura permette di raggiungere tutti i capitoli.
+
+![Il raggruppamento dei cinque capitoli Firewall nella scheda Course](screenshots/firewall.png)
+
+![Una lezione con un modulo da due parti e un modulo da una parte](screenshots/lezioni.png)
+
+![Una sola consegna per tre quesiti progressivi a 390 px](screenshots/quiz-progressivo.png)
 
 ### Oggi, prossima attività e ripasso indipendente
 

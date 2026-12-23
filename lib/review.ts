@@ -1,4 +1,5 @@
 import { autoGrade, dueObjectives, type Contents } from './path'
+import { quickView } from './choices'
 import type { Exercise } from './path-schema'
 import { statusFor } from './planner'
 import { reviewEligible, compatibleAttempt, effectiveScope } from './scope'
@@ -71,6 +72,7 @@ function rank(course: Course, all: Exercise[], topic: Topic, today: string, skil
     .flatMap((e) => {
       if (e.objectiveId !== objective.id || !reviewEligible(course, e)) return []
       if ((quick || skill) && e.skill !== target) return []
+      if (quick && e.type === 'choice' && e.followUps && e.purpose !== 'reserve') return []
       if ((quick || concept) && !short(e)) return []
       // A due review must never expose an unattempted lesson requirement.
       const seen = past.findLastIndex((a) => sameItem(a, e))
@@ -148,7 +150,10 @@ export function planReview(
       plan.push(selection)
       left -= selection.seconds
     }
-  return plan
+  // Urgency and round-robin decide which items fit. Present that frozen
+  // selection from easier to harder, preserving priority within each level.
+  const levels = new Map(all.map((e) => [e.id, e.difficulty]))
+  return plan.sort((a, b) => (levels.get(a.id) ?? 1) - (levels.get(b.id) ?? 1))
 }
 
 function review(plan: PlanStep[], minutes: number): Place {
@@ -203,7 +208,7 @@ function quickCandidate(course: Course, contents: Contents, today: string, id: s
   // question already being answered. Recheck the same id against today's rules.
   const e = selectedId ? eligible.find((e) => e.id === selectedId) : eligible[0]
   const latest = course.attempts.findLast((a) => a.objectiveId === id && a.day <= today)
-  if (e && latest) return { topic, e, latest }
+  if (e && latest) return { topic, e: quickView(e), latest }
 }
 
 export function canVerify(course: Course, contents: Contents, today: string, id: string) {

@@ -1,6 +1,6 @@
 import { useId, useRef, useSyncExternalStore } from 'react'
 import { ArrowDown, ArrowUp, Check, Lightbulb, RotateCcw, X } from 'lucide-react'
-import { reviewChoiceDisplay } from '../lib/choices'
+import { choiceItems, choiceSelections, reviewChoiceDisplay, stageLabels } from '../lib/choices'
 import { correctEnglish, once, pending, storeEnglish, subscribe } from '../lib/correction'
 import { message, request, type Actions } from '../lib/client'
 import { answerText, autoGrade, isReasoned, shuffled, verdict, type Lang } from '../lib/path'
@@ -91,8 +91,6 @@ export function ExerciseCard({
   const retry = retryStarted !== undefined
   const choiceDisplay =
     !attempt && !retry && !quickCheck ? reviewChoiceDisplay(actions.book.place!, e) : undefined
-  const waiting =
-    choiceDisplay === 'recall-first' && input.beforeOptions === undefined && !response.selected?.length
   const unavailable = !online || !consent
   const setResponse = (response: Response) => edit({ response })
   const key = book + ':' + actions.book.place!.id + ':' + e.id
@@ -104,13 +102,18 @@ export function ExerciseCard({
   const reasoned = isReasoned(e)
   const english = reasoned && lang === 'en'
   const showing = attempt && !retry
-  const multiple = e.type === 'choice' && e.options.filter((o) => o.correct).length > 1
+  const given = showing ? (attempt.response ?? {}) : response
+  const items = e.type === 'choice' ? choiceItems(e) : []
+  const grouped = items.length > 1
+  const selections = choiceSelections(given, items.length || 1)
+  const waiting =
+    choiceDisplay === 'recall-first' && input.beforeOptions === undefined && !selections.some((s) => s.length)
   const ready = reasoned
     ? !!draft.trim() &&
       (e.type !== 'choiceJustify' || response.selected?.length === 1) &&
       (e.type !== 'truefalse' || response.truth !== undefined)
     : e.type === 'choice'
-      ? !!response.selected?.length
+      ? selections.every((s) => s.length > 0)
       : e.type === 'order' || !!response.texts?.every((t) => t.trim())
   const shared = () => ({
     answer: answerText(e, response, draft),
@@ -202,6 +205,7 @@ export function ExerciseCard({
     })
   }
   function again() {
+    if (grouped) focusChoices.current = true
     edit({
       retryStarted: elapsed(),
       // Improving a written answer is more useful than starting it over.
@@ -214,16 +218,77 @@ export function ExerciseCard({
 
   const question = (english && e.questionEn) || e.question
   const context = english ? e.contextEn || e.context : e.context
-  const given = showing ? (attempt.response ?? {}) : response
   const marks = showing && !reasoned ? autoGrade(e, given).right : []
   const revealed = !!showing && (solution || attempt.result === 'correct')
   const locked = !!showing || busy
+  const questionLang = e.lang ?? (english ? 'en' : 'it')
+
+  function optionsFor(options: Extract<Exercise, { type: 'choice' }>['options'], row = 0) {
+    if (waiting) return null
+    const multiple = options.filter((o) => o.correct).length > 1
+    const selected = selections[row]
+    function toggle(i: number) {
+      const updated = !multiple
+        ? [i]
+        : selected.includes(i)
+          ? selected.filter((n) => n !== i)
+          : [...selected, i]
+      const [first, ...moreSelected] = selections.map((s, n) => (n === row ? updated : s))
+      setResponse(grouped ? { selected: first, moreSelected } : { selected: first })
+    }
+    return (
+      <>
+        {multiple && !showing && <p className="small">Puoi scegliere più risposte.</p>}
+        <div className={styles.options}>
+          {options.map((o, i) => {
+            const chosen = selected.includes(i)
+            const mark = showing && chosen ? (o.correct ? 'right' : 'wrong') : undefined
+            return (
+              <div key={i}>
+                <button
+                  ref={(button) => {
+                    if (button && row === 0 && i === 0 && focusChoices.current) {
+                      focusChoices.current = false
+                      button.focus()
+                    }
+                  }}
+                  className={styles.option}
+                  data-mark={mark}
+                  aria-pressed={chosen}
+                  disabled={locked}
+                  onClick={() => toggle(i)}
+                >
+                  <span className={styles.letter}>
+                    {mark === 'right' ? (
+                      <Check size={16} />
+                    ) : mark === 'wrong' ? (
+                      <X size={16} />
+                    ) : (
+                      'ABCDEF'[i]
+                    )}
+                  </span>
+                  <span lang={questionLang}>{o.text}</span>
+                </button>
+                {mark && (
+                  <p className={styles.why} lang={questionLang}>
+                    {o.why}
+                  </p>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </>
+    )
+  }
 
   return (
     <section className={e.quick ? styles.quick : styles.exercise}>
       <div className="spread wrap">
-        <span className="eyebrow">{e.quick ? 'Domanda lampo' : typeNames[e.type]}</span>
-        {!e.quick && <span className="tag practice">{levels[e.difficulty]}</span>}
+        <span className="eyebrow">
+          {e.quick ? (grouped ? 'Verifica nella lettura' : 'Domanda lampo') : typeNames[e.type]}
+        </span>
+        {(!e.quick || grouped) && <span className="tag practice">{levels[e.difficulty]}</span>}
       </div>
       {reasoned && !showing && (
         <div className={styles.lang} role="group" aria-label="Lingua della risposta">
@@ -235,14 +300,40 @@ export function ExerciseCard({
           ))}
         </div>
       )}
+      {grouped && <span className="small muted">{items.length} quesiti · 1 esercizio</span>}
       {context && (
-        <div className={styles.context} lang={e.lang ?? (english ? 'en' : 'it')}>
+        <div className={styles.context} lang={questionLang}>
           {context}
         </div>
       )}
-      <h3 className="question" lang={e.lang ?? (english ? 'en' : 'it')}>
-        <Rich text={question} />
-      </h3>
+      {grouped ? (
+        items.map((item, i) => (
+          <div
+            key={i}
+            className={styles.choiceItem}
+            role="group"
+            aria-label={`Quesito ${i + 1} di ${items.length}`}
+          >
+            <div className="spread wrap small">
+              <strong>
+                {i + 1} · {stageLabels[item.stage]}
+              </strong>
+              {showing && <span data-right={marks[i]}>{marks[i] ? 'Risposta corretta' : 'Da rivedere'}</span>}
+            </div>
+            <h3 className="question" lang={questionLang}>
+              <Rich text={item.question} />
+            </h3>
+            {optionsFor(item.options, i)}
+          </div>
+        ))
+      ) : (
+        <>
+          <h3 className="question" lang={questionLang}>
+            <Rich text={question} />
+          </h3>
+          {'options' in e && optionsFor(e.options)}
+        </>
+      )}
       {waiting && (
         <div className="stack">
           <p>Prova a rispondere a mente prima di leggere le alternative.</p>
@@ -257,53 +348,6 @@ export function ExerciseCard({
               Mostra opzioni
             </button>
           </div>
-        </div>
-      )}
-      {multiple && !showing && !waiting && <p className="small">Puoi scegliere più risposte.</p>}
-
-      {'options' in e && !waiting && (
-        <div className={styles.options}>
-          {e.options.map((o, i) => {
-            const chosen = !!given.selected?.includes(i)
-            const mark = showing && chosen ? (o.correct ? 'right' : chosen ? 'wrong' : '') : ''
-            return (
-              <div key={i}>
-                <button
-                  ref={(button) => {
-                    if (button && i === 0 && focusChoices.current) {
-                      focusChoices.current = false
-                      button.focus()
-                    }
-                  }}
-                  className={styles.option}
-                  data-mark={mark || undefined}
-                  aria-pressed={chosen}
-                  disabled={locked}
-                  onClick={() =>
-                    setResponse({
-                      selected: multiple
-                        ? chosen
-                          ? response.selected!.filter((n) => n !== i)
-                          : [...(response.selected ?? []), i]
-                        : [i],
-                    })
-                  }
-                >
-                  <span className={styles.letter}>
-                    {mark === 'right' ? (
-                      <Check size={16} />
-                    ) : mark === 'wrong' ? (
-                      <X size={16} />
-                    ) : (
-                      'ABCDEF'[i]
-                    )}
-                  </span>
-                  <span>{o.text}</span>
-                </button>
-                {mark && <p className={styles.why}>{o.why}</p>}
-              </div>
-            )
-          })}
         </div>
       )}
       {e.type === 'cloze' && (
@@ -425,6 +469,11 @@ export function ExerciseCard({
 
       {!showing && !waiting && (
         <>
+          {grouped && !ready && (
+            <span className="small muted">
+              Da completare · quesito {selections.findIndex((s) => !s.length) + 1}
+            </span>
+          )}
           {hint && (
             <div className="inset">
               <strong>Suggerimento · </strong>
@@ -476,6 +525,14 @@ export function ExerciseCard({
           )}
           <div className={styles.verdict} data-result={attempt.result} role="status">
             <strong>{verdicts[attempt.result]}</strong>
+            {grouped && (
+              <>
+                {' · '}
+                <span>
+                  {marks.filter(Boolean).length} su {items.length}
+                </span>
+              </>
+            )}
             {reasoned ? (
               <p>{attempt.feedback}</p>
             ) : (
@@ -548,14 +605,21 @@ export function ExerciseCard({
                 </>
               )}
               {'options' in e &&
-                e.options
-                  .filter((o) => o.correct && !given.selected?.includes(e.options.indexOf(o)))
-                  .map((o) => (
-                    <div key={o.text}>
-                      <strong>{o.text}</strong>
-                      <p>{o.why}</p>
+                (grouped ? items : [e]).map(({ options }, row) => {
+                  const missing = options.filter((o, i) => o.correct && !selections[row].includes(i))
+                  if (!missing.length) return null
+                  return (
+                    <div key={row}>
+                      {grouped && <small>Quesito {row + 1}</small>}
+                      {missing.map((o) => (
+                        <div key={o.text} lang={questionLang}>
+                          <strong>{o.text}</strong>
+                          <p>{o.why}</p>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )
+                })}
               {e.type === 'order' && (
                 <ol>
                   {e.steps.map((s) => (

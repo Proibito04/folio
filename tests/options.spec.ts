@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { reviewChoiceDisplay } from '../lib/choices'
+import { completeGroup } from './grouped-choices'
 import { localDay, shift } from '../lib/dates'
 import { approve, type Contents, type StudyPath } from '../lib/path'
 import { reviewPlace } from '../lib/review'
@@ -145,6 +146,7 @@ for (const display of ['recall-first', 'immediate'] as const)
       page.viewportSize()!.width,
     )
     await option(choice.options.find((o) => !o.correct)!.text).click()
+    await completeGroup(page, 3, false)
     await submit.click()
     const attempts = async () => (await state(page)).current.course.attempts
     await expect.poll(async () => (await attempts()).length).toBe(2)
@@ -160,6 +162,7 @@ for (const display of ['recall-first', 'immediate'] as const)
     await button('Riprova').click()
     await expect(reveal).toHaveCount(0)
     await option(choice.options.find((o) => o.correct)!.text).click()
+    await completeGroup(page, 3)
     await submit.click()
     await expect.poll(async () => (await attempts()).length).toBe(3)
     const retry = (await attempts())[2]

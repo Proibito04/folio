@@ -1,4 +1,5 @@
 import { requiredStudy, studyAttempts, legacyExercises } from './session'
+import { choiceItems, choiceSelections, selectedText } from './choices'
 import { reconcile } from './materials'
 import { reviewPriority, statusFor } from './planner'
 import type { Attempt, Course, Objective, Ref, Response } from './types'
@@ -22,12 +23,14 @@ export interface PathPart {
   objectives: PathObjective[]
 }
 export interface Generation {
-  version: 2
+  version: 2 | 3
   slots?: Record<string, Slot[]>
   lang: Lang
   parts: string[]
 }
 export interface PathModule {
+  /** One lecture may need several independent 50/90-minute study sessions. */
+  lecture?: string
   generation?: Generation
   id: string
   title: string
@@ -95,10 +98,11 @@ export function approve(course: Course, path: StudyPath): Course {
     bothSkills: o.apply,
     ...existing.get(o.id),
     chapter: o.module.title,
+    lecture: o.module.lecture,
     manualMinutes: true,
     guided: true,
   }))
-  const manual = course.objectives.filter((o) => o.include && !o.guided)
+  const manual = course.objectives.filter((o) => !o.guided && (course.guided || o.include))
   return reconcile({ ...course, guided: true, objectives: [...guided, ...manual] })
 }
 
@@ -184,14 +188,39 @@ export function gapMatches(gap: { answer: string; accept: string[] }, value: str
 
 export type Result = Attempt['result']
 
+function gradeOptions(options: { correct: boolean }[], selected: number[] = []): Result {
+  const chosen = new Set(selected)
+  if (
+    !chosen.size ||
+    chosen.size !== selected.length ||
+    selected.some((i) => !Number.isInteger(i) || !options[i])
+  )
+    return 'incorrect'
+  const hits = options.filter((o, i) => o.correct && chosen.has(i)).length
+  const wrong = chosen.size - hits
+  const all = hits === options.filter((o) => o.correct).length
+  return all && !wrong ? 'correct' : hits > wrong ? 'partial' : 'incorrect'
+}
+
 export function autoGrade(e: Exercise, response: Response): { result: Result; right: boolean[] } {
   if (e.type === 'choice') {
+    if (e.followUps) {
+      const items = choiceItems(e)
+      const answers = choiceSelections(response, items.length)
+      const scores = items.map((item, i) => gradeOptions(item.options, answers[i]))
+      const right = scores.map((s) => s === 'correct')
+      return {
+        result: right.every(Boolean)
+          ? 'correct'
+          : scores.some((s) => s !== 'incorrect')
+            ? 'partial'
+            : 'incorrect',
+        right,
+      }
+    }
     const chosen = new Set(response.selected)
-    const hits = e.options.filter((o, i) => o.correct && chosen.has(i)).length
-    const wrong = e.options.filter((o, i) => !o.correct && chosen.has(i)).length
-    const all = hits === e.options.filter((o) => o.correct).length
     return {
-      result: all && !wrong ? 'correct' : hits > wrong ? 'partial' : 'incorrect',
+      result: gradeOptions(e.options, response.selected),
       right: e.options.map((o, i) => o.correct === chosen.has(i)),
     }
   }
@@ -245,7 +274,7 @@ export function verdict(e: ReasonedExercise, grade: GradeOutput, truth?: boolean
 export function answerText(e: Exercise, response: Response, draft: string) {
   if (e.type === 'choiceJustify')
     return [e.options[response.selected?.[0] ?? -1]?.text, draft.trim()].filter(Boolean).join(' · ')
-  if (e.type === 'choice') return (response.selected ?? []).map((i) => e.options[i].text).join(' · ')
+  if (e.type === 'choice') return selectedText(e, response, 'text')
   if (e.type === 'match')
     return e.pairs.map((p, i) => p.left + ' → ' + (response.texts?.[i] || '—')).join('\n')
   if (e.type === 'order') return (response.texts ?? []).map((t, i) => i + 1 + '. ' + t).join('\n')

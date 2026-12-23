@@ -7,8 +7,10 @@ import { connect, install, seen } from './fake-openai.mjs'
 import { anchorAt, lessonPassages, type Passage } from '../lib/annotations'
 import { recordHelp } from '../lib/selection'
 import { changeScope, effectiveScope } from '../lib/scope'
-import type { LessonContent } from '../lib/path-schema'
-import type { PathPart } from '../lib/path'
+import { reserveBody, type LessonContent } from '../lib/path-schema'
+import { autoGrade, type PathPart } from '../lib/path'
+import { quickView } from '../lib/choices'
+import { quickPlace, reviewPlace } from '../lib/review'
 import type { Notebook } from '../lib/types'
 
 const data = mkdtempSync(join(tmpdir(), 'folio-selection-test-'))
@@ -362,8 +364,16 @@ test('opt-in reserve is deduplicated and approved once, with its source and scop
   assert.equal(seen[0].kind, 'interrogate')
   assert.equal(seen[0].model, 'small')
   assert.equal(seen[0].input.quote, 'permissions')
+  assert.deepEqual(seen[0].input.stages, ['recognise', 'compare', 'apply'])
+  assert.equal(first.proposal.stage, 'recognise')
   assert.equal(first.proposal.options.length, 3)
+  assert.equal(first.proposal.followUps.length, 2)
+  for (const q of [first.proposal, ...first.proposal.followUps]) {
+    assert.equal(q.options.length, 3)
+    assert.ok(q.options.every((text: unknown) => typeof text === 'string'))
+  }
   assert.equal(JSON.stringify(first).includes('correct'), false)
+  assert.doesNotMatch(JSON.stringify(first), /"(why|hint|knowledge|explanation)":/)
   assert.deepEqual(generate.readContents('a').p, before)
   const approve = { ...target, action: 'approve', proposal: first.proposal.id }
   assert.equal((await post({ ...approve, options: [] })).status, 400)
@@ -393,10 +403,68 @@ test('opt-in reserve is deduplicated and approved once, with its source and scop
   assert.equal(exercise.required, false)
   assert.equal(exercise.depth, 'concept')
   assert.equal(exercise.seconds, 60)
+  assert.equal(exercise.choiceCount, 3)
+  assert.ok(exercise.followUps)
+  assert.deepEqual(
+    exercise.followUps.map((q) => q.stage),
+    ['compare', 'apply'],
+  )
+  assert.deepEqual(
+    exercise.followUps.map(({ stage, question, options }) => ({
+      stage,
+      question,
+      options: options.map((o) => o.text),
+    })),
+    second.proposal.followUps,
+  )
+  const [compare, apply] = exercise.followUps
+  for (const followUps of [
+    [compare],
+    [apply, compare],
+    [{ ...compare, question: 'Choose option A.' }, apply],
+    [{ ...compare, options: compare.options.map((o, i) => ({ ...o, correct: i !== 0 })) }, apply],
+  ])
+    assert.equal(reserveBody.safeParse({ ...exercise, followUps }).success, false)
   assert.deepEqual(exercise.refs, [ref])
   assert.deepEqual(
     exercise.options.map((o) => o.text),
     second.proposal.options,
   )
   assert.equal(generate.courseOf('a').attempts.length, 0)
+})
+
+test('one approved exercise supplies the full review and an independently graded quick check', async () => {
+  const { course } = guidedBook()
+  course.attempts.push({
+    id: 'answered',
+    sessionId: 'earlier',
+    day: '2026-03-28',
+    objectiveId: 'o',
+    exerciseId: 'previous',
+    origin: 'practice',
+    skill: 'explain',
+    assisted: false,
+    result: 'incorrect',
+    question: 'Which permissions?',
+    answer: 'All',
+    feedback: 'Use only necessary permissions.',
+    seconds: 45,
+  })
+  write({ id: 'a', course })
+  const target = { book: 'a', objectiveId: 'o', anchor }
+  const { proposal } = await (await post({ ...target, action: 'propose' })).json()
+  assert.equal((await post({ ...target, action: 'approve', proposal: proposal.id })).status, 200)
+  const item = generate.readContents('a').p.exercises.at(-1)!
+  assert.equal(item.type, 'choice')
+  assert.ok(item.followUps)
+  const contents = { p: { lesson, images: 0, exercises: [item] } }
+  const date = '2026-03-29'
+  assert.deepEqual(reviewPlace(course, contents, date, 5)?.exercises, [item.id])
+  assert.deepEqual(quickPlace(course, contents, date, 'o')?.exercises, [item.id])
+  const selected = [item.options.findIndex((o) => o.correct)]
+  const moreSelected = item.followUps.map((q) => [q.options.findIndex((o) => o.correct)])
+  assert.equal(autoGrade(quickView(item), { selected }).result, 'correct')
+  assert.equal(autoGrade(item, { selected }).result, 'partial')
+  assert.equal(autoGrade(item, { selected, moreSelected }).result, 'correct')
+  assert.equal(seen.length, 1)
 })

@@ -1010,6 +1010,11 @@ iframe {
   font-size: 15px;
   color: light-dark(#396247, #a5d3b4);
 }
+.lectureSection {
+  margin: 18px 3px 0;
+  color: var(--green);
+  font-size: 15px;
+}
 .chapterGroup {
   border: 0;
 }

@@ -8,7 +8,25 @@ Le scelte passano per una permutazione Fisher–Yates sul server dopo la validaz
 
 Il server verifica la compatibilità della domanda salvata prima di una correzione o di un chiarimento. Rilegge le preferenze dopo la correzione per scartare risultati in ritardo quando cambia la profondità. Gli approfondimenti richiesti in chat restano facoltativi.
 
-## Formato 2
+## Una lezione, una o più sessioni
+
+Folio chiede al modello di ricostruire le lezioni a partire da numerazione, file, titoli e continuità del materiale. Lo scopo è trattare insieme le varianti di un argomento e arrivare ai casi applicativi. Ogni parte mantiene fino a quattro obiettivi verificabili. Il generatore accoppia due nuove proposte consecutive da una parte della stessa lezione prima di pianificare gli esercizi. Se il contenuto richiede più tempo, la stessa lezione prosegue in un altro modulo. Un modulo breve può avere una sola parte.
+
+Il server controlla per ogni obiettivo la presenza di una spiegazione o definizione collegata a una fonte. Un obiettivo applicativo richiede anche un esempio nei blocchi essenziali, disponibile anche nei 90 minuti. L'esempio aggiuntivo della sessione da 50 minuti da solo non basta. Ogni obiettivo richiede una prova di base. Questi controlli strutturali non possono valutare da soli la completezza didattica dei testi.
+
+Le pagine escluse con motivazione restano consultabili. Quelle prive sia di obiettivo sia di motivazione hanno un avviso dedicato. **Integra pagine mancanti** trasmette, su richiesta e con consenso, solo le pagine ammissibili da recuperare e l'indice esistente. Mantiene i moduli già pronti. Un'aggiunta a una lezione identificata in modo univoco viene inserita accanto ai suoi moduli. L'indice si può correggere in **Percorso → Modifica** con **Unisci alla lezione precedente** oppure cambiando il nome della lezione. Un salvataggio da una scheda con elenco obsoleto viene rifiutato.
+
+Il campo facoltativo `lecture` accompagna i moduli e gli obiettivi approvati. [Il raggruppamento locale](../lib/lectures.ts) usa i titoli delle lezioni, oppure, per i percorsi precedenti, indizi nei nomi dei file numerati e nei titoli contigui. Riunisce le sezioni dell'indice senza modificare gli identificatori di obiettivi, parti o risposte. Le sessioni salvate conservano il proprio piano.
+
+## Formato 3
+
+Ogni nuovo esercizio a scelta multipla ha 3, 4 o 5 quesiti secondo il tempo assegnato. La prima domanda mantiene i campi originali. Le altre sono in `followUps` e le selezioni in `moreSelected`. L'applicazione impone l'ordine degli stadi dal riconoscimento al confronto e all'applicazione. I gruppi più lunghi richiedono anche distinzione, deduzione o trasferimento a uno scenario diverso. L'ambito d'esame continua a valere per ogni alternativa. Per i soli concetti si resta sul riconoscimento di esempi. La pratica di ogni parte e gli esercizi scelti per il ripasso seguono livelli di difficoltà crescenti, mantenendo la priorità fra pari livello.
+
+Serve una selezione per ogni quesito. Il risultato è corretto solo se tutte le selezioni corrispondono alle rispettive chiavi, parziale se almeno una risposta è corretta o parzialmente corretta e le altre non lo sono, errato negli altri casi. Folio salva un solo tentativo, mostra il dettaglio per quesito e assegna un solo avanzamento. I singoli quesiti non costituiscono verifiche di ritenzione indipendenti. **Interrogami su questo** prepara un gruppo di tre. **Già ripassato?** usa il primo quesito autonomo della riserva con lo stesso identificatore. La scelta con breve giustificazione resta un esercizio scritto distinto.
+
+Le domande del gruppo si preparano nella stessa chiamata. Il JSON cresce con il numero delle alternative. Le misure del formato 2 riportate sotto sono storiche. I tempi di risposta e la difficoltà effettiva dei nuovi gruppi vanno misurati nel pilota. Le nuove proprietà sono facoltative nei dati di archivio e non richiedono migrazioni SQL.
+
+## Regole conservate dal formato 2
 
 Il piano della generazione è definito in [generation-plan.ts](../lib/generation-plan.ts). Il modello di scrittura restituisce blocchi con riferimenti verificabili e un eventuale esempio aggiuntivo. Folio assegna identificatori, obiettivi e tempi prima di avviare il lavoro. Il limite di 540 secondi comprende le correzioni e la domanda nella lettura. Una parte può richiedere meno tempo. Un controllo per i soli concetti dura al massimo un minuto. La prova finale di collegamento riceve due brevi estratti nel proprio campo e deve citarli entrambi e indicare un criterio sulla relazione.
 
@@ -51,4 +69,4 @@ Senza account abilitato o senza consenso del corso, le risposte scritte si posso
 
 Prima e dopo l’invio si ricontrollano l’autorizzazione originale e i dati necessari all’operazione. Alcuni esempi sono la disponibilità dell’esercizio per la correzione, la revisione della profondità e le pagine del modulo in generazione. La revoca seguita da una nuova autorizzazione non riattiva le richieste precedenti. Una copia dello stesso esame con identificativo o impronta corrispondente resta esclusa. Le pagine e le domande con testo identico dopo normalizzazione sono escluse anche se l’impronta del file è diversa.
 
-Il salvataggio del tempo attivo usa i singoli passaggi, inclusi i controlli durante la lettura. Il limite di 50 o 90 minuti è distinto dalla durata stimata del piano. In caso di uscita anticipata dalla parte A è possibile concludere e aprire la parte B in un’altra sessione. Nel modulo intero la parte B si apre dal minuto 50. Una bozza della parte A rimasta senza invio è recuperabile anche dopo aver chiuso la parte B.
+Il salvataggio del tempo attivo usa i singoli passaggi, inclusi i controlli durante la lettura. Il limite di 50 o 90 minuti è distinto dalla durata stimata del piano. Alla fine della parte A o al minuto 40 puoi premere subito **Inizia la parte B**. La pausa di dieci minuti è facoltativa. Il conto alla rovescia si conserva alla ricarica e la scadenza del modulo resta invariata anche se salti la pausa. Se finisci A in anticipo puoi anche concludere e aprire B in un’altra sessione. Una bozza della parte A rimasta senza invio è recuperabile anche dopo aver chiuso la parte B.

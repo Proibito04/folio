@@ -20,6 +20,7 @@ import { lookup, message, type Actions } from '../lib/client'
 import type { Course, Objective, Source, Ref } from '../lib/types'
 import { formatDate, shift, clock } from '../lib/dates'
 import { reconcile } from '../lib/materials'
+import { courseLectures } from '../lib/lectures'
 import { estimatedMinutes, examStats, statusFor, inScope } from '../lib/planner'
 import { Modal, References } from './Common'
 import { LanguageReview } from './English'
@@ -247,10 +248,10 @@ export function History({ actions, close }: { actions: Actions; close: () => voi
                   </small>
                 </summary>
                 <div className="stack">
-                  <p>{a.question}</p>
+                  <p className="prose">{a.question}</p>
                   <div className="inset prose">{a.answer}</div>
                   <strong>{a.ai ? 'AI-generated feedback' : 'Local feedback'}</strong>
-                  <p>{a.feedback}</p>
+                  <p className="prose">{a.feedback}</p>
                   <LanguageReview actions={actions} attempt={a} allowed={actions.ai} />
                   {(a.refs || obj) && <References actions={actions} refs={a.refs ?? obj!.refs} />}
                 </div>
@@ -482,7 +483,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
   const [expanded, expand] = useState('')
   const [mock, setMock] = useState<Source>()
   const [onlyMissing, setOnlyMissing] = useState(false)
-  const chapters = [...new Set(course.objectives.map((o) => o.chapter))]
+  const lectures = courseLectures(course)
   const scope = course.objectives.filter(inScope)
   const missing = scope.filter((o) => o.missing)
   const filtered = onlyMissing && missing.length > 0
@@ -531,7 +532,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
                 setSelected({
                   id: crypto.randomUUID(),
                   title: '',
-                  chapter: chapters.at(-1) || 'General',
+                  chapter: course.objectives.at(-1)?.chapter || 'General',
                   minutes: 5,
                   refs: [],
                   prerequisites: [],
@@ -578,7 +579,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
               </button>
             </div>
           )}
-          {!chapters.length && course.sources.length > 0 && (
+          {!lectures.length && course.sources.length > 0 && (
             <div className="empty">
               <BookOpen size={29} />
               <h3>No topics yet</h3>
@@ -588,7 +589,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
               </button>
             </div>
           )}
-          {!chapters.length && !course.sources.length && (
+          {!lectures.length && !course.sources.length && (
             <div className="empty">
               <BookOpen size={29} />
               <h3>Start with your notes</h3>
@@ -598,19 +599,19 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
               </button>
             </div>
           )}
-          {chapters.map((chapter) => {
-            const topics = (filtered ? missing : course.objectives).filter((o) => o.chapter === chapter)
+          {lectures.map(({ title, sections }) => {
+            const topics = sections.flat().filter((o) => !filtered || missing.includes(o))
             if (!topics.length) return
             const tried = topics.filter((o) => statusFor(course, o.id, today).attempted).length
             return (
-              <details key={chapter + folded} className="chapterGroup" open={!folded}>
+              <details key={topics[0].id + folded} className="chapterGroup" open={!folded}>
                 <summary className="chapter">
-                  <h3>{chapter}</h3>
+                  <h3>{title}</h3>
                   <small>
                     {tried} of {topics.length} tried
                   </small>
                 </summary>
-                {topics.map((o) => {
+                {topics.map((o, i) => {
                   const status = statusFor(course, o.id, today)
                   const exam = examStats(course, o.id)
                   const open = o.id === expanded
@@ -631,6 +632,10 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
                             : 'Not attempted'
                   return (
                     <div key={o.id} className="objective">
+                      {(sections.length > 1 || o.chapter !== title) &&
+                        topics[i - 1]?.chapter !== o.chapter && (
+                          <h4 className="lectureSection">{o.chapter}</h4>
+                        )}
                       <button
                         className="spread"
                         aria-expanded={open}

@@ -2,6 +2,7 @@ import type { Contents, PartContent, PathObjective, PathPart } from './path'
 import type { Exercise } from './path-schema'
 import type { Attempt, Course, Ref } from './types'
 import { eligiblePage, eligibleQuestion, eligibleSource } from './source-eligibility'
+import { choiceItems } from './choices'
 
 export const levels = { concept: 'Solo concetti', exam: 'Da esame', advanced: 'Approfondito' }
 export type DepthLevel = keyof typeof levels
@@ -91,9 +92,10 @@ const purposeOnly = (text: string) =>
   !/\b(?:memorize|recall|remember|citare|memorizzare|ricordare)\b/i.test(text)
 const reliesOnCode = (text: string) => code.test(text) && !purposeOnly(text)
 function dependencies(e: Exercise) {
+  const choices = e.type === 'choice' ? choiceItems(e) : e.type === 'choiceJustify' ? [e] : []
   const key =
     'options' in e
-      ? e.options.map((o) => o.text)
+      ? choices.flatMap((item) => item.options.map((o) => o.text))
       : e.type === 'match'
         ? e.pairs.flatMap((p) => [p.left, p.right])
         : e.type === 'order'
@@ -102,10 +104,11 @@ function dependencies(e: Exercise) {
             ? [e.text, ...e.gaps.flatMap((g) => [g.answer, ...g.accept])]
             : []
   const rubric = 'criteria' in e ? [...e.criteria, e.model, e.modelEn ?? '', e.questionEn ?? ''] : []
-  const feedback = 'options' in e ? e.options.map((o) => o.why) : []
+  const feedback = choices.flatMap((item) => item.options.map((o) => o.why))
   const requirements = [
     e.knowledge ?? e.focus,
     e.question,
+    ...choices.slice(1).map((item) => item.question),
     e.hint,
     e.explanation,
     ...key,

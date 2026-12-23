@@ -31,6 +31,7 @@ import {
   type StudyPath,
 } from '../lib/path'
 import { eligibleSource, teaches, teachingPage } from '../lib/source-eligibility'
+import { outlineKey, pathLectures, unassignedPages, unassignedReason } from '../lib/lectures'
 import { scopedContents, missingObjectives } from '../lib/scope'
 import { ReviewCard } from './ReviewCard'
 import { Depth, UndoScope } from './Depth'
@@ -390,7 +391,8 @@ export function PathPage(actions: Actions) {
   const { data, setData, error, act } = usePath(book.id)
   const { contents, start } = useNext(actions, data)
   const [ended, setEnded] = useState<Place>()
-  const [editing, setEditing] = useState<{ id: string; title: string }[]>()
+  const editingBase = useRef('')
+  const [editing, setEditing] = useState<{ id: string; title: string; lecture: string }[]>()
   const [settings, setSettings] = useState(false)
   const [preparing, setPreparing] = useState('')
   // Modules whose pages are being drawn here, before the server can start on them.
@@ -465,6 +467,9 @@ export function PathPage(actions: Actions) {
 
   const teaching = course.sources.filter((s) => teaches(s) && eligibleSource(course, s))
   const fresh = teaching.filter((s) => !path.covered.includes(s.id))
+  const lectures = pathLectures(course, path.modules)
+  const unassigned = unassignedPages(course, path)
+  const skipped = path.skipped.filter((s) => s.reason !== unassignedReason)
   const draft = needsApproval(path, course)
   const outline = jobs.find((j) => j.kind === 'skeleton')
   const busy = jobs.length > 0 || !!preparing || drawing.length > 0
@@ -499,17 +504,19 @@ export function PathPage(actions: Actions) {
       } catch {}
     }
   }
-  async function skeleton(extend: boolean) {
+  async function skeleton(extend: boolean, recover = false) {
     setPreparing('Preparo le pagine…')
     try {
       await prepare(
-        (extend ? fresh : teaching).flatMap((s) =>
-          s.pages
-            .filter((p) => p.needsAttention && !p.details)
-            .map((p) => ({ sourceId: s.id, page: p.number })),
-        ),
+        recover
+          ? unassigned
+          : (extend ? fresh : teaching).flatMap((s) =>
+              s.pages
+                .filter((p) => p.needsAttention && !p.details)
+                .map((p) => ({ sourceId: s.id, page: p.number })),
+            ),
       )
-      await act({ action: 'skeleton', extend })
+      await act({ action: 'skeleton', extend, recover })
     } finally {
       setPreparing('')
     }
@@ -530,13 +537,13 @@ export function PathPage(actions: Actions) {
     })
   }
   function confirmPath(next: StudyPath) {
-    update({ course: approve(course, next), session: undefined })
+    update({ course: approve(course, next), ...(!course.guided && { session: undefined }) })
   }
   async function saveEdit() {
-    const next = await act({ action: 'edit', modules: editing })
+    const next = await act({ action: 'edit', modules: editing, before: editingBase.current })
     if (!next) return
     setEditing(undefined)
-    if (course.guided && !draft) confirmPath(next.path)
+    if (course.guided && !draft) update({ course: approve(course, next.path) })
   }
 
   const title = (
@@ -546,8 +553,9 @@ export function PathPage(actions: Actions) {
         <h1>{course.name}</h1>
         {path.modules.length > 0 && (
           <p>
-            {path.modules.length} {path.modules.length === 1 ? 'modulo' : 'moduli'} ·{' '}
-            {path.modules.flatMap((m) => m.parts).length} parti · 50 min per parte, 90 min per modulo completo
+            {lectures.length} {lectures.length === 1 ? 'lezione' : 'lezioni'} · {path.modules.length}{' '}
+            {path.modules.length === 1 ? 'modulo' : 'moduli'} · 50 min per parte
+            {path.modules.some((m) => m.parts.length === 2) && ', 90 min per due parti'}
           </p>
         )}
       </div>
@@ -636,7 +644,8 @@ export function PathPage(actions: Actions) {
               <h2>Crea il percorso</h2>
               <p>
                 L’IA legge {teaching.length === 1 ? 'il materiale' : 'i ' + teaching.length + ' materiali'},
-                scarta le pagine senza contenuti e propone i moduli. Potrai modificarli prima di confermare.
+                riunisce gli argomenti per lezione e distribuisce le lezioni più lunghe su più sessioni. Puoi
+                modificare la proposta prima di confermare.
               </p>
               <button className="primary" disabled={busy} onClick={() => void skeleton(false)}>
                 <Sparkles size={17} />
@@ -661,12 +670,35 @@ export function PathPage(actions: Actions) {
           </button>
         </div>
       )}
+      {unassigned.length > 0 && !editing && (
+        <div className={'warning ' + styles.notice}>
+          <div>
+            <strong>
+              {unassigned.length === 1
+                ? '1 pagina senza obiettivi'
+                : unassigned.length + ' pagine senza obiettivi'}
+            </strong>
+            <small>
+              Controlla se contengono materiale d’esame. Puoi integrare solo queste pagine senza rigenerare il
+              resto.
+            </small>
+            <References actions={actions} refs={unassigned} />
+          </div>
+          <button
+            className="secondary"
+            disabled={busy || !path.consent || !actions.ai}
+            onClick={() => void skeleton(true, true)}
+          >
+            Integra pagine mancanti
+          </button>
+        </div>
+      )}
       {draft && !editing && (
         <div className={'inset ' + styles.notice}>
           <span>
             <strong>Controlla la proposta</strong>
             <small>
-              Rinomina, sposta o elimina i moduli.{' '}
+              Controlla le lezioni, gli obiettivi e le pagine escluse.{' '}
               {course.guided
                 ? 'Confermando aggiungi i nuovi argomenti al corso.'
                 : 'Confermando sostituisci gli argomenti attuali del corso. Le risposte già date restano nello storico' +
@@ -700,7 +732,12 @@ export function PathPage(actions: Actions) {
         <NextCard
           actions={actions}
           data={data}
-          open={(m) => document.getElementById('module-' + m.id)?.scrollIntoView({ block: 'center' })}
+          open={(m) => {
+            const target = document.getElementById('module-' + m.id)
+            const lecture = target?.closest('details')
+            if (lecture) lecture.open = true
+            target?.scrollIntoView({ block: 'center' })
+          }}
         />
       )}
       {!draft && (
@@ -721,7 +758,7 @@ export function PathPage(actions: Actions) {
         />
       )}
       <div className="spread wrap">
-        <h2>Moduli</h2>
+        <h2>Lezioni</h2>
         {editing ? (
           <div className="row">
             <button className="link" onClick={() => setEditing(undefined)}>
@@ -729,7 +766,7 @@ export function PathPage(actions: Actions) {
             </button>
             <button
               className="primary"
-              disabled={!editing.length || editing.some((m) => !m.title.trim())}
+              disabled={!editing.length || editing.some((m) => !m.title.trim() || !m.lecture.trim())}
               onClick={() => void saveEdit()}
             >
               Salva
@@ -739,7 +776,12 @@ export function PathPage(actions: Actions) {
           <button
             className="link"
             disabled={busy}
-            onClick={() => setEditing(path.modules.map(({ id, title }) => ({ id, title })))}
+            onClick={() => {
+              editingBase.current = outlineKey(path)
+              setEditing(
+                lectures.flatMap((l) => l.sections.map(({ id, title }) => ({ id, title, lecture: l.title }))),
+              )
+            }}
           >
             <Pencil size={16} />
             Modifica
@@ -748,16 +790,48 @@ export function PathPage(actions: Actions) {
       </div>
       {editing ? (
         <div className={styles.modules}>
+          <p className="small">
+            I moduli consecutivi con lo stesso nome di lezione vengono riuniti. Assegna un nome diverso per
+            separarli. Le parti già generate e i progressi restano disponibili.
+          </p>
           {editing.map((m, i) => (
             <div key={m.id} className={'panel ' + styles.editRow}>
-              <input
-                aria-label={'Titolo del modulo ' + (i + 1)}
-                maxLength={140}
-                value={m.title}
-                onChange={(e) =>
-                  setEditing(editing.map((o) => (o === m ? { ...m, title: e.target.value } : o)))
-                }
-              />
+              <div className={styles.editNames}>
+                <label>
+                  Lezione
+                  <input
+                    aria-label={'Lezione del modulo ' + (i + 1)}
+                    value={m.lecture}
+                    maxLength={140}
+                    onChange={(e) =>
+                      setEditing(editing.map((o) => (o === m ? { ...m, lecture: e.target.value } : o)))
+                    }
+                  />
+                </label>
+                {i > 0 && editing[i - 1].lecture !== m.lecture && (
+                  <button
+                    className="link"
+                    onClick={() =>
+                      setEditing(
+                        editing.map((o) => (o === m ? { ...m, lecture: editing[i - 1].lecture } : o)),
+                      )
+                    }
+                  >
+                    Unisci alla lezione precedente
+                  </button>
+                )}
+                <label>
+                  Modulo {i + 1}
+                  <input
+                    aria-label={'Titolo del modulo ' + (i + 1)}
+                    maxLength={140}
+                    value={m.title}
+                    onChange={(e) =>
+                      setEditing(editing.map((o) => (o === m ? { ...m, title: e.target.value } : o)))
+                    }
+                  />
+                </label>
+              </div>
               <button
                 className="icon"
                 aria-label={'Sposta su ' + m.title}
@@ -791,160 +865,195 @@ export function PathPage(actions: Actions) {
         </div>
       ) : (
         <div className={styles.modules}>
-          {path.modules.map((m, i) => {
-            const ready = m.parts.filter((p) => contents[p.id])
-            const job = jobs.find((j) => j.module === m.id)
-            const pending = drawing.includes(m.id)
-            const failure = !job && !pending && jobErrors.find((e) => e.module === m.id)?.message
-            return (
-              <section
-                id={'module-' + m.id}
-                key={m.id}
-                className={'panel ' + styles.module}
-                aria-label={m.title}
-              >
-                <div>
-                  <div className="eyebrow">Modulo {i + 1}</div>
-                  <h3>{m.title}</h3>
-                  <p className="small">{m.goal}</p>
-                  {m.generation && (
-                    <small>Esercizi in {m.generation.lang === 'en' ? 'inglese' : 'italiano'}</small>
-                  )}
-                </div>
-                <div className={styles.parts}>
-                  {m.parts.map((p) => {
-                    const progress = partProgress(p.id, contents, course)
-                    const missing = missingObjectives(course, p, contents).length > 0
-                    if (missing) progress.complete = false
-                    const reviewDay = partReviewDay(p, course, today)
-                    const state = reviewDay ? 'review' : progress.complete ? 'complete' : undefined
-                    return (
-                      <div key={p.id} className={styles.part} data-state={state}>
-                        <span>
-                          <strong>{p.title}</strong>
-                          <Depth actions={actions} contents={data.contents} part={p} />
-                          {p.objectives.map((o) => (
-                            <span className={styles.objective} key={o.id}>
-                              <small>{o.title}</small>
-                              <Depth
-                                actions={actions}
-                                contents={data.contents}
-                                part={p}
-                                objective={o}
-                                busy={!!job || !path.consent || !actions.ai || draft}
-                                replace={(replace) => void act({ action: 'generate', module: m.id, replace })}
-                              />
-                            </span>
-                          ))}
-                          {contents[p.id] && (
-                            <small className={styles.progress}>
-                              {reviewDay ? <RefreshCw size={14} /> : progress.complete && <Check size={15} />}
-                              {missing
-                                ? 'Verifica in attesa'
-                                : progress.complete
-                                  ? 'Completata'
-                                  : progress.done
-                                    ? progress.done + ' di ' + progress.total + ' esercizi'
-                                    : 'Pronta · ' + progress.total + ' esercizi'}
-                              {reviewDay && ' · Da ripassare ' + dayName(reviewDay, today)}
-                            </small>
-                          )}
-                        </span>
-                        {contents[p.id] && !draft && (
-                          <button
-                            className="secondary"
-                            aria-label={(progress.done ? 'Rifai ' : 'Studia ') + p.title}
-                            onClick={() => start(newPlace('study', [p.id]))}
-                          >
-                            {progress.done
-                              ? 'Rifai'
-                              : estimatePlan(buildPlan([p.id], partMinutes, contents, course.attempts)) +
-                                ' min'}
-                          </button>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-                {failure && (
-                  <p role="alert" className="small">
-                    {failure}
-                  </p>
-                )}
-                {!draft && (
-                  <div className="row wrap">
-                    {!m.generation && ready.length < m.parts.length && (
-                      <label className="small">
-                        Lingua degli esercizi
-                        <select
-                          value={path.lang}
-                          disabled={pending || !!job}
-                          onChange={(ev) => {
-                            const lang = ev.target.value as StudyPath['lang']
-                            setData((d) => d && { ...d, path: { ...d.path, lang } })
-                            void act({ action: 'settings', lang })
-                          }}
-                        >
-                          <option value="it">Italiano</option>
-                          <option value="en">English</option>
-                        </select>
-                      </label>
-                    )}
-                    {ready.length < m.parts.length && (
-                      <button
-                        className="primary"
-                        disabled={!!job || pending || !!outline || !path.consent || !actions.ai}
-                        onClick={() => generate(m)}
-                      >
-                        <Sparkles size={17} />
-                        {job?.queued
-                          ? 'In coda'
-                          : job || pending
-                            ? 'In preparazione…'
-                            : ready.length
-                              ? 'Completa il modulo'
-                              : 'Genera il modulo'}
-                      </button>
-                    )}
-                    {job?.queued && (
-                      <button
-                        className="link"
-                        aria-label={'Togli dalla coda ' + m.title}
-                        onClick={() => void act({ action: 'dequeue', module: m.id })}
-                      >
-                        Togli dalla coda
-                      </button>
-                    )}
-                    {job && !job.queued && <span className="small">{job.label}…</span>}
-                    {ready.length === 2 && (
-                      <button
-                        className="link"
-                        onClick={() =>
-                          start(
-                            newPlace(
-                              'study',
-                              m.parts.map((p) => p.id),
-                            ),
-                          )
-                        }
-                      >
-                        <Clock3 size={16} />
-                        Modulo intero · 90 min con 10 min di pausa
-                      </button>
+          {lectures.map(({ title, sections }, i) => {
+            const cards = sections.map((m, index) => {
+              const ready = m.parts.filter((p) => contents[p.id])
+              const job = jobs.find((j) => j.module === m.id)
+              const pending = drawing.includes(m.id)
+              const failure = !job && !pending && jobErrors.find((e) => e.module === m.id)?.message
+              return (
+                <section
+                  id={'module-' + m.id}
+                  key={m.id}
+                  className={'panel ' + styles.module}
+                  aria-label={m.title}
+                >
+                  <div>
+                    <div className="eyebrow">
+                      {sections.length === 1
+                        ? 'Lezione ' + (i + 1) + (title !== m.title ? ' · ' + title : '')
+                        : 'Modulo ' + (index + 1) + ' di ' + sections.length}
+                      {' · '}
+                      {m.parts.length === 1 ? '1 parte' : '2 parti'}
+                    </div>
+                    <h3>{m.title}</h3>
+                    <p className="small">{m.goal}</p>
+                    {m.generation && (
+                      <small>Esercizi in {m.generation.lang === 'en' ? 'inglese' : 'italiano'}</small>
                     )}
                   </div>
-                )}
-              </section>
+                  <div className={styles.parts}>
+                    {m.parts.map((p) => {
+                      const progress = partProgress(p.id, contents, course)
+                      const missing = missingObjectives(course, p, contents).length > 0
+                      if (missing) progress.complete = false
+                      const reviewDay = partReviewDay(p, course, today)
+                      const state = reviewDay ? 'review' : progress.complete ? 'complete' : undefined
+                      return (
+                        <div key={p.id} className={styles.part} data-state={state}>
+                          <span>
+                            <strong>{p.title}</strong>
+                            <Depth actions={actions} contents={data.contents} part={p} />
+                            {p.objectives.map((o) => (
+                              <span className={styles.objective} key={o.id}>
+                                <small>{o.title}</small>
+                                <Depth
+                                  actions={actions}
+                                  contents={data.contents}
+                                  part={p}
+                                  objective={o}
+                                  busy={!!job || !path.consent || !actions.ai || draft}
+                                  replace={(replace) =>
+                                    void act({ action: 'generate', module: m.id, replace })
+                                  }
+                                />
+                              </span>
+                            ))}
+                            {contents[p.id] && (
+                              <small className={styles.progress}>
+                                {reviewDay ? (
+                                  <RefreshCw size={14} />
+                                ) : (
+                                  progress.complete && <Check size={15} />
+                                )}
+                                {missing
+                                  ? 'Verifica in attesa'
+                                  : progress.complete
+                                    ? 'Completata'
+                                    : progress.done
+                                      ? progress.done + ' di ' + progress.total + ' esercizi'
+                                      : 'Pronta · ' + progress.total + ' esercizi'}
+                                {reviewDay && ' · Da ripassare ' + dayName(reviewDay, today)}
+                              </small>
+                            )}
+                          </span>
+                          {contents[p.id] && !draft && (
+                            <button
+                              className="secondary"
+                              aria-label={(progress.done ? 'Rifai ' : 'Studia ') + p.title}
+                              onClick={() => start(newPlace('study', [p.id]))}
+                            >
+                              {progress.done
+                                ? 'Rifai'
+                                : estimatePlan(buildPlan([p.id], partMinutes, contents, course.attempts)) +
+                                  ' min'}
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                  {failure && (
+                    <p role="alert" className="small">
+                      {failure}
+                    </p>
+                  )}
+                  {!draft && (
+                    <div className="row wrap">
+                      {!m.generation && ready.length < m.parts.length && (
+                        <label className="small">
+                          Lingua degli esercizi
+                          <select
+                            value={path.lang}
+                            disabled={pending || !!job}
+                            onChange={(ev) => {
+                              const lang = ev.target.value as StudyPath['lang']
+                              setData((d) => d && { ...d, path: { ...d.path, lang } })
+                              void act({ action: 'settings', lang })
+                            }}
+                          >
+                            <option value="it">Italiano</option>
+                            <option value="en">English</option>
+                          </select>
+                        </label>
+                      )}
+                      {ready.length < m.parts.length && (
+                        <button
+                          className="primary"
+                          disabled={!!job || pending || !!outline || !path.consent || !actions.ai}
+                          onClick={() => generate(m)}
+                        >
+                          <Sparkles size={17} />
+                          {job?.queued
+                            ? 'In coda'
+                            : job || pending
+                              ? 'In preparazione…'
+                              : ready.length
+                                ? 'Completa il modulo'
+                                : 'Genera il modulo'}
+                        </button>
+                      )}
+                      {job?.queued && (
+                        <button
+                          className="link"
+                          aria-label={'Togli dalla coda ' + m.title}
+                          onClick={() => void act({ action: 'dequeue', module: m.id })}
+                        >
+                          Togli dalla coda
+                        </button>
+                      )}
+                      {job && !job.queued && <span className="small">{job.label}…</span>}
+                      {ready.length === 2 && (
+                        <button
+                          className="link"
+                          onClick={() =>
+                            start(
+                              newPlace(
+                                'study',
+                                m.parts.map((p) => p.id),
+                              ),
+                            )
+                          }
+                        >
+                          <Clock3 size={16} />
+                          Modulo intero · 90 min con 10 min di pausa facoltativa
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )
+            })
+            if (sections.length === 1) return cards[0]
+            const parts = sections.flatMap((m) => m.parts)
+            const complete = parts.filter(
+              (p) =>
+                partProgress(p.id, contents, course).complete &&
+                !missingObjectives(course, p, contents).length,
+            ).length
+            return (
+              <details key={sections[0].id} className={styles.lecture} open={lectures.length === 1}>
+                <summary className="chapter">
+                  <strong>
+                    {i + 1}. {title}
+                  </strong>
+                  <small>
+                    {sections.length} moduli · {parts.flatMap((p) => p.objectives).length} obiettivi ·{' '}
+                    {complete} di {parts.length} parti completate
+                  </small>
+                </summary>
+                <div className={styles.modules}>{cards}</div>
+              </details>
             )
           })}
         </div>
       )}
 
-      {path.skipped.length > 0 && (
+      {skipped.length > 0 && (
         <details className={styles.skipped}>
-          <summary>Pagine lasciate fuori · {path.skipped.reduce((sum, s) => sum + s.refs.length, 0)}</summary>
+          <summary>Pagine lasciate fuori · {skipped.reduce((sum, s) => sum + s.refs.length, 0)}</summary>
           <div className="stack">
-            {path.skipped.map((s, i) => (
+            {skipped.map((s, i) => (
               <div key={i}>
                 <p className="small">{s.reason}</p>
                 <References actions={actions} refs={s.refs} />

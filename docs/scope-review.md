@@ -10,7 +10,7 @@ Gli esercizi nuovi dichiarano conoscenze e dettagli necessari, comprese le alter
 
 ## Ripasso separato
 
-In **Today** o **Percorso** scegli 5, 10 o 15 minuti. Il numero accanto al tempo indica quanti argomenti entrano nel ripasso. Folio propone per primi gli errori commessi con molta sicurezza, poi gli altri errori, le risposte parziali o con aiuto e le verifiche di mantenimento. Ognuno ha un turno prima di una seconda domanda. Gli esercizi obbligatori ancora da affrontare restano nella lezione. Il motivo della scelta si legge dopo la risposta.
+In **Today** o **Percorso** scegli 5, 10 o 15 minuti. Il numero accanto al tempo indica quanti argomenti entrano nel ripasso. La selezione dà priorità agli errori commessi con molta sicurezza, poi agli altri errori, alle risposte parziali o con aiuto e alle verifiche di mantenimento. Ogni argomento ha un turno nella selezione prima di una seconda domanda. Folio presenta gli esercizi selezionati in ordine di difficoltà crescente e conserva la priorità a parità di livello. Gli esercizi obbligatori ancora da affrontare restano nella lezione. Il motivo della scelta si legge dopo la risposta.
 
 **Già ripassato?** usa una domanda breve già salvata sull’abilità necessaria. Al primo tentativo corretto senza aiuti la data avanza se non restano lacune. Errori, aiuti e risposte parziali mantengono la scadenza. Saltare non aggiunge una risposta. Dopo una verifica valutata occorre aspettare il giorno successivo per ritentare la scorciatoia. Il ripasso ordinario rimane disponibile. Le date oltre l’esame possono essere anticipate.
 

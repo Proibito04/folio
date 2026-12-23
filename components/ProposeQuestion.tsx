@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { message, request, type Actions } from '../lib/client'
 import type { Anchor, Passage } from '../lib/annotations'
+import { stageLabels, type ChoiceStage } from '../lib/choices'
 import { effectiveScope, levels } from '../lib/scope'
 import type { Ref } from '../lib/types'
 
-interface Proposal {
-  id: string
+interface PreviewItem {
+  stage: ChoiceStage
   question: string
-  context?: string
   options: string[]
+}
+
+interface Proposal extends PreviewItem {
+  id: string
+  context?: string
+  followUps: PreviewItem[]
 }
 
 export function ProposeQuestion({
@@ -74,8 +80,8 @@ export function ProposeQuestion({
       ) : (
         <div className="stack">
           <p className="small">
-            Crea una domanda di un minuto con il modello della selezione. Solo le proposte che approvi entrano
-            nel ripasso.
+            Il modello della selezione prepara tre quesiti di difficoltà crescente in un solo esercizio da un
+            minuto. Solo le proposte che approvi entrano nel ripasso.
           </p>
           {choices.length > 1 ? (
             <label>
@@ -97,14 +103,21 @@ export function ProposeQuestion({
           )}
           <small>{levels[effectiveScope(course, objectiveId).depth]}</small>
           {proposal && (
-            <div className="inset">
+            <div className="inset stack">
               {proposal.context && <p>{proposal.context}</p>}
-              <strong>{proposal.question}</strong>
-              <ul>
-                {proposal.options.map((text) => (
-                  <li key={text}>{text}</li>
-                ))}
-              </ul>
+              {[proposal, ...proposal.followUps].map((item, index) => (
+                <div key={item.stage} role="group" aria-label={`Quesito ${index + 1} di 3`}>
+                  <small>
+                    {index + 1} · {stageLabels[item.stage]}
+                  </small>
+                  <strong>{item.question}</strong>
+                  <ul>
+                    {item.options.map((text) => (
+                      <li key={text}>{text}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           )}
           {error && <p role="alert">{error}</p>}

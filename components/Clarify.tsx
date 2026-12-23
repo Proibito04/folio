@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { SendHorizontal } from 'lucide-react'
 import { message, request } from '../lib/client'
 import { isReasoned } from '../lib/path'
+import { selectedText } from '../lib/choices'
 import type { Exercise, FollowUp } from '../lib/path-schema'
 import type { Attempt, Lesson } from '../lib/types'
 import { Send } from './Common'
@@ -39,12 +40,12 @@ export function Clarify({ attempt, ...target }: Target & { attempt: Attempt }) {
       const input: FollowUp = {
         question,
         history,
-        studentAnswer,
+        studentAnswer: studentAnswer.slice(0, 10000),
         result,
         feedback: isReasoned(exercise)
           ? attempt.feedback
           : exercise.type === 'choice'
-            ? attempt.response?.selected?.map((i) => exercise.options[i].why).join('\n')
+            ? selectedText(exercise, attempt.response ?? {}, 'why').slice(0, 4000)
             : undefined,
         review: attempt.review,
         revealed,

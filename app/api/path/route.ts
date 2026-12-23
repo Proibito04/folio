@@ -24,6 +24,7 @@ import {
 } from '../../../lib/generate'
 import { effortLevels, isReasoned, type Role } from '../../../lib/path'
 import { followUp } from '../../../lib/path-schema'
+import { outlineKey } from '../../../lib/lectures'
 
 const book = z.string().min(1).max(100)
 const id = z.string().min(1).max(100)
@@ -54,11 +55,20 @@ const action = z.discriminatedUnion('action', [
       .optional(),
   }),
   z.object({ action: z.literal('models') }),
-  z.object({ action: z.literal('skeleton'), book, extend: z.boolean() }),
+  z.object({ action: z.literal('skeleton'), book, extend: z.boolean(), recover: z.boolean().optional() }),
   z.object({
     action: z.literal('edit'),
     book,
-    modules: z.array(z.object({ id, title: z.string().trim().min(1).max(140) })).min(1),
+    before: z.string().min(1),
+    modules: z
+      .array(
+        z.object({
+          id,
+          title: z.string().trim().min(1).max(140),
+          lecture: z.string().trim().min(1).max(140).optional(),
+        }),
+      )
+      .min(1),
   }),
   z
     .object({
@@ -151,6 +161,11 @@ export async function POST(req: Request) {
       }))
     if (body.action === 'edit') {
       const path = readPath(body.book)
+      if (body.before !== outlineKey(path))
+        return fail('Il percorso è cambiato in un’altra scheda. Ricarica prima di modificare.', 409)
+      const ids = new Set(body.modules.map((m) => m.id))
+      if (ids.size !== body.modules.length || path.modules.filter((m) => ids.has(m.id)).length !== ids.size)
+        return fail('Elenco di moduli non valido.')
       const removed = path.modules.filter((m) => !body.modules.some((k) => k.id === m.id))
       const { jobs } = jobsOf(body.book)
       if (jobs.some((j) => j.kind === 'skeleton')) return fail('Aspetta la fine della generazione.', 409)
@@ -161,9 +176,9 @@ export async function POST(req: Request) {
       dropContents(removed.flatMap((m) => m.parts.map((p) => p.id)))
       editPath(body.book, (p) => ({
         ...p,
-        modules: body.modules.flatMap(({ id, title }) => {
+        modules: body.modules.flatMap(({ id, title, lecture }) => {
           const found = p.modules.find((m) => m.id === id)
-          return found ? [{ ...found, title }] : []
+          return found ? [{ ...found, title, lecture: lecture ?? found.lecture }] : []
         }),
       }))
     }
@@ -211,7 +226,7 @@ export async function POST(req: Request) {
       const done =
         body.action === 'skeleton'
           ? startJob(book, { kind: 'skeleton', label: 'Leggo le slide e preparo i moduli' }, () =>
-              makeSkeleton(book, body.extend),
+              makeSkeleton(book, body.extend, body.recover),
             )
           : startJob(
               book,

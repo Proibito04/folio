@@ -67,15 +67,24 @@ test('same nine minute core in each mode, one recap, one justification and no re
   assert.equal(overview.at(-1)?.phase, 'oral')
   assert.ok(estimatePlan(overview) < 50)
 })
-test('compulsory break and deadline use elapsed time including hidden tabs; a saved exit can start a new block', () => {
+test('part B can start at any point in the optional break, but the module deadline is fixed', () => {
   const start = 200000
   const ready = startPlace(place, contents(), course, 90, false, start)
   const tick = (minute: number) => boundary(JSON.parse(JSON.stringify(ready)), start + minute * 60000)
   assert.equal(tick(39).pause, false)
   assert.equal(tick(40).pause, true)
-  assert.equal(tick(49).canResume, false)
+  assert.equal(tick(40).canResume, true)
+  assert.equal(tick(49).canResume, true)
   assert.equal(tick(50).canResume, true)
   assert.equal(tick(90).expired, true)
+  assert.equal(tick(90).canResume, false)
+  const inB = { ...ready, step: tick(40).rest + 1 }
+  for (const minute of [30, 40, 45, 50]) {
+    const state = boundary(inB, start + minute * 60000)
+    assert.equal(state.pause, false)
+    assert.equal(state.expired, false)
+  }
+  assert.equal(boundary(inB, ready.deadline!).expired, true)
   const later = resumeBlock(
     { ...ready, step: 6, draft: 'test', paused: true, exitedAt: start + 60 * 60000 },
     start + 100 * 60000,
@@ -85,6 +94,28 @@ test('compulsory break and deadline use elapsed time including hidden tabs; a sa
   const recap = ready.plan!.at(-1)!
   const book = { runs: [{ steps: [recap], missed: [recap.id] }], course } as unknown as Notebook
   assert.deepEqual(pendingRecaps(book, contents()), [recap])
+})
+test('early breaks can be skipped after a reload or a saved exit without restoring the wait to minute 50', () => {
+  const minute = 60000
+  const start = minute
+  const ready = startPlace(place, contents(), course, 90, false, start)
+  const step = boundary(ready, start).rest
+  const early = { ...ready, step }
+  const at15 = boundary(early, start + 15 * minute)
+  assert.equal(at15.canResume, true)
+  assert.equal(at15.breakUntil, start + 25 * minute)
+  const restored = JSON.parse(JSON.stringify({ ...early, breakUntil: at15.breakUntil }))
+  const at20 = boundary(restored, start + 20 * minute)
+  assert.equal(at20.breakUntil, at15.breakUntil)
+  assert.equal(at20.canResume, true)
+  assert.equal(restored.deadline, ready.deadline)
+  for (const when of [22, 30]) {
+    const now = start + when * minute
+    const resumed = resumeBlock({ ...restored, paused: true, exitedAt: start + 20 * minute }, now)
+    assert.equal(resumed.breakUntil, at15.breakUntil)
+    assert.equal(resumed.deadline, Math.max(at15.breakUntil!, now) + 40 * minute)
+    assert.equal(boundary(resumed, now).canResume, true)
+  }
 })
 test('justification is never correct on a wrong selection or incomplete reason', () => {
   const e = {

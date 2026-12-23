@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { completeGroup } from './grouped-choices'
 import { expect, test, type Page } from '@playwright/test'
 import { localDay, shift } from '../lib/dates'
 import { statusFor } from '../lib/planner'
@@ -100,6 +101,7 @@ test('a narrow exclusion in a live lesson preserves the selection and deadline a
   await expect.poll(async () => (await state(page)).book.place?.plan).toEqual(before.plan)
   await page.reload()
   await expect(option).toHaveAttribute('aria-pressed', 'true')
+  await completeGroup(page, 3)
   await page.getByRole('button', { name: 'Correggi', exact: true }).click()
   await expect.poll(async () => (await state(page)).book.course.attempts.length).toBe(1)
   await page.getByRole('button', { name: 'Troppo specifica' }).click()
@@ -277,6 +279,7 @@ test('advanced scope persists, requests only the missing requirement, and opens 
   expect(question.focus).toBe('motivare una scelta di accesso nei casi limite')
   if (question.type !== 'choice') throw Error('Expected a local baseline')
   await page.getByRole('button', { name: new RegExp(question.options.find((o) => o.correct)!.text) }).click()
+  await completeGroup(page, 3)
   await page.getByRole('button', { name: 'Correggi', exact: true }).click()
   await expect.poll(async () => (await state(page)).book.course.attempts.length).toBe(originalCount + 1)
   const checked = (await state(page)).book.course
@@ -329,6 +332,7 @@ test('a skipped quick hint follows the same item after reload and earns no delay
   const panel = page.getByRole('region', { name: 'Ripasso' })
   const start = panel.getByRole('button', { name: 'Già ripassato?' })
   await start.click()
+  await expect(page.getByRole('group', { name: /^Quesito / })).toHaveCount(0)
   await page.getByRole('button', { name: 'Suggerimento', exact: true }).click()
   await expect.poll(async () => (await state(page)).book.place?.inputs?.[quick.id]?.hint).toBe(true)
   await page.getByRole('button', { name: 'Salta e termina' }).click()

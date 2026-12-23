@@ -1,5 +1,66 @@
 import type { Exercise } from './path-schema'
-import type { Attempt, Place } from './types'
+import type { Attempt, Place, Response } from './types'
+
+export const stages = ['recognise', 'distinguish', 'compare', 'infer', 'apply', 'transfer'] as const
+export type ChoiceStage = (typeof stages)[number]
+export const stageLabels: Record<ChoiceStage, string> = {
+  recognise: 'Riconosci',
+  distinguish: 'Distingui',
+  compare: 'Confronta',
+  infer: 'Deduci',
+  apply: 'Applica',
+  transfer: 'Nuovo scenario',
+}
+
+/** The server fixes the progression before generation, including repair calls. */
+export function choiceStages(count: 3 | 4 | 5): ChoiceStage[] {
+  if (count === 3) return ['recognise', 'compare', 'apply']
+  if (count === 4) return ['recognise', 'distinguish', 'compare', 'apply']
+  return ['recognise', 'distinguish', 'compare', 'infer', 'transfer']
+}
+
+type Choice = Extract<Exercise, { type: 'choice' }>
+
+export function choiceItems(e: Choice) {
+  return [{ stage: 'recognise' as const, question: e.question, options: e.options }, ...(e.followUps ?? [])]
+}
+
+/** Preserve the original option indexes on the first question, including legacy drafts. */
+export function choiceSelections(response: Response, count: number) {
+  return Array.from({ length: count }, (_, i) =>
+    i === 0 ? (response.selected ?? []) : (response.moreSelected?.[i - 1] ?? []),
+  )
+}
+
+export function choiceQuestion(e: Choice) {
+  return e.followUps
+    ? choiceItems(e)
+        .map((q, i) => i + 1 + '. ' + q.question)
+        .join('\n')
+    : e.question
+}
+
+/** A quick verification uses just the independent first scenario of a reserve.
+ * The shared id keeps a later review of the entire set from counting as fresh. */
+export function quickView(e: Exercise): Exercise {
+  if (e.type !== 'choice' || e.purpose !== 'reserve' || !e.followUps) return e
+  const { followUps, choiceCount, ...first } = e
+  return first
+}
+
+export function selectedText(e: Choice, response: Response, field: 'why' | 'text') {
+  const items = choiceItems(e)
+  const selections = choiceSelections(response, items.length)
+  return items
+    .map(({ options }, i) => {
+      const text = selections[i]
+        .map((index) => options[index]?.[field])
+        .filter(Boolean)
+        .join(' · ')
+      return items.length > 1 ? i + 1 + '. ' + text : text
+    })
+    .join('\n')
+}
 
 /** One assignment per session and item. Never resample on navigation or reload. */
 export function reviewChoiceDisplay(

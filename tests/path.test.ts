@@ -20,6 +20,8 @@ import { connect, install, rules, seen } from './fake-openai.mjs'
 import { changeScope, compatibleAttempt, reviewEligible, scopedContents, suggestDepth } from '../lib/scope'
 import { planReview } from '../lib/review'
 import { planGeneration } from '../lib/generation-plan'
+import { outlineKey } from '../lib/lectures'
+import { choiceItems, choiceStages } from '../lib/choices'
 
 const data = mkdtempSync(join(tmpdir(), 'folio-path-test-'))
 const previousFetch = globalThis.fetch
@@ -106,6 +108,7 @@ beforeEach(() => {
     failExercisesFor: '',
     limitFor: '',
     alter: undefined,
+    omitLesson: '',
   })
   reset()
 })
@@ -362,6 +365,7 @@ test('a module gets lessons and exercises from the models chosen for each role',
   )
   for (const part of module.parts) {
     const { lesson, exercises } = contents[part.id]
+    assert.equal(contents[part.id].generation?.version, 3)
     const essentials = exercises.filter((e) => e.purpose === 'inline' || e.purpose === 'core')
     assert.equal(
       essentials.reduce((total, e) => total + e.seconds!, 0),
@@ -377,6 +381,15 @@ test('a module gets lessons and exercises from the models chosen for each role',
       lesson.blocks.every((b) => b.type === 'check' || b.refs?.[0].page === part.objectives[0].refs[0].page),
     )
     assert.ok(lesson.workedExample)
+    for (const e of exercises) {
+      if (e.type !== 'choice') continue
+      const expected = e.purpose === 'consolidation' ? 4 : e.seconds === 210 ? 5 : 3
+      assert.equal(e.choiceCount, expected)
+      assert.deepEqual(
+        choiceItems(e).map((q) => q.stage),
+        choiceStages(expected),
+      )
+    }
   }
   // Old paused sessions retain the original reading order even after the upgrade.
   const legacy = Object.fromEntries(
@@ -822,7 +835,7 @@ test('generation snapshots are immutable across setting changes and retries', as
   await generate.makeSkeleton('b', false)
   const [module] = generate.readPath('b').modules
   const snapshot = generate.captureGeneration('b', module.id, 'en')
-  assert.equal(snapshot.version, 2)
+  assert.equal(snapshot.version, 3)
   assert.deepEqual(
     snapshot.parts,
     module.parts.map((part) => part.id),
@@ -1078,6 +1091,11 @@ test('all combinations of one to six objectives stay within nine minutes without
       const slots = planGeneration(updated, { ...module, parts: [selection] }, 'it').slots![part.id]
       const core = slots.filter((s) => s.purpose === 'inline' || s.purpose === 'core')
       assert.ok(core.reduce((sum, s) => sum + s.seconds!, 0) <= 540)
+      const levels = core.map((s) => s.difficulty)
+      assert.deepEqual(levels, [...levels].sort())
+      assert.equal(levels[0], 1)
+      if (limited !== count) assert.equal(levels.at(-1), 3)
+      assert.ok(core.filter((s) => s.type === 'choice').every((s) => [3, 4, 5].includes(s.choiceCount!)))
       for (const [index, o] of objectives.entries()) {
         const own = core.filter((s) => s.objectiveId === o.id)
         assert.ok(
@@ -1381,4 +1399,163 @@ for (const action of ['grade', 'english']) {
       assert.equal(seen.length, late ? 1 : 0)
     })
   }
+}
+
+test('invalid set sizes, repeated prompts and out-of-order stages only retry rejected slots', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  const p = module.parts[0]
+  generate.editPath('b', (path) => ({ ...path, modules: [{ ...module, parts: [p] }] }))
+  const damaged = new Set<string>()
+  Object.assign(rules, {
+    alter(item: Exercise, slot: { slot: string }, input: { avoid: string[] }) {
+      if (input.avoid.length || item.type !== 'choice' || !item.followUps) return item
+      damaged.add(slot.slot)
+      if (damaged.size === 1) item.followUps.pop()
+      else if (damaged.size === 2) item.followUps[0].stage = 'transfer'
+      else item.followUps[1].question = item.question.toUpperCase() + ' !!'
+      return item
+    },
+  })
+  await generate.makeModule('b', module.id, () => {})
+  const calls = seen.filter((call: { kind: string }) => call.kind === 'exercises')
+  assert.equal(calls.length, 2)
+  assert.equal(damaged.size, 3)
+  assert.deepEqual(
+    calls[1].input.slots.map((slot: { slot: string }) => slot.slot),
+    [...damaged],
+  )
+  const content = generate.readContents('b')[p.id]
+  assert.equal(content.generation?.parts.length, 1)
+  assert.equal(content.exercises.filter((e) => e.type === 'choice' && e.followUps?.length === 2).length, 3)
+  assert.ok(content.exercises.every((e) => e.purpose !== 'joint' && e.purpose !== 'consolidation'))
+})
+
+test('queued version 2 slots still produce the original single questions in their original order', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  const old = generate.captureGeneration('b', module.id)
+  old.version = 2
+  for (const slot of Object.values(old.slots!).flat()) delete slot.choiceCount
+  generate.editPath('b', (path) => ({ ...path, modules: [{ ...module, generation: old }] }))
+  assert.deepEqual(generate.captureGeneration('b', module.id), old)
+  await generate.makeModule('b', module.id, () => {})
+  for (const [part, content] of Object.entries(generate.readContents('b'))) {
+    assert.equal(content.generation?.version, 2)
+    assert.deepEqual(
+      content.exercises.map((e) => e.id),
+      old.slots![part].map((s) => s.id),
+    )
+    assert.ok(content.exercises.every((e) => e.type !== 'choice' || !e.followUps))
+  }
+})
+
+test('a set clarification includes the other questions but keeps every key and explanation behind reveal', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const choice = generate.readContents('b')[module.parts[0].id].exercises[0]
+  if (choice.type !== 'choice' || !choice.followUps) assert.fail('Expected a progressive set')
+  const ask = (revealed: boolean) =>
+    generate.clarifyAnswer('b', choice, {
+      question: 'Spiega la seconda',
+      studentAnswer: 'Una risposta',
+      result: 'partial',
+      history: [],
+      revealed,
+    })
+  await ask(false)
+  const hidden = seen.at(-1).input.exercise
+  assert.deepEqual(
+    hidden.followUps,
+    choice.followUps.map((q) => ({ question: q.question, options: q.options.map((o) => o.text) })),
+  )
+  assert.equal(hidden.solution, undefined)
+  assert.doesNotMatch(JSON.stringify(hidden), /"why"|"correct"|"solution"/)
+  await ask(true)
+  assert.deepEqual(seen.at(-1).input.exercise.followUps[0].solution, choice.followUps[0].options)
+})
+
+test('recovery sends only missing pages, appends the new material and keeps the original module and its contents', async () => {
+  await generate.makeSkeleton('b', false)
+  const [m] = generate.readPath('b').modules
+  await generate.makeModule('b', m.id, () => {})
+  const before = generate.readPath('b')
+  const contents = generate.readContents('b')
+  await generate.makeSkeleton('b', true, true)
+  const path = generate.readPath('b')
+  assert.deepEqual(
+    seen.at(-1)!.input.sources.flatMap((s: { pages: { id: string }[] }) => s.pages.map((p) => p.id)),
+    ['S1:4'],
+  )
+  assert.deepEqual(path.modules[0], before.modules[0])
+  assert.deepEqual(path.modules[1].parts[0].objectives[0].refs, [{ sourceId: 'slides', page: 4 }])
+  assert.deepEqual(path.covered, before.covered)
+  assert.deepEqual(path.skipped, [before.skipped[0]])
+  assert.deepEqual(generate.readContents('b'), contents)
+  await assert.rejects(generate.makeSkeleton('b', true, true), /nuovi materiali/)
+  await assert.rejects(generate.makeSkeleton('b', false, true), /solo aggiungere/)
+})
+
+test('unassigned administrative pages can be explained without generating empty modules', async () => {
+  const edited = structuredClone(course)
+  edited.sources[0].pages[3].text = 'Copyright notice'
+  local
+    .database()
+    .prepare('UPDATE state SET data=?')
+    .run(JSON.stringify({ current: 'b', books: [{ id: 'b', course: edited }] }))
+  await generate.makeSkeleton('b', false)
+  const before = generate.readPath('b')
+  await generate.makeSkeleton('b', true, true)
+  const after = generate.readPath('b')
+  assert.deepEqual(after.modules, before.modules)
+  assert.deepEqual(
+    after.skipped.map((s) => s.reason),
+    ['Copyright', 'Copyright'],
+  )
+})
+
+test('an older outline editor cannot delete a new module, duplicate IDs, overwrite a rename or restart the course', async () => {
+  await generate.makeSkeleton('b', false)
+  const first = generate.readPath('b')
+  const modules = first.modules.map(({ id, title }) => ({ id, title, lecture: 'New lecture' }))
+  const edit = { book: 'b', action: 'edit', before: outlineKey(first), modules }
+  assert.equal((await post({ ...edit, modules: [modules[0], modules[0]] })).status, 400)
+  assert.equal((await post({ ...edit, modules: [{ ...modules[0], id: 'unknown' }] })).status, 400)
+  assert.equal((await post(edit)).status, 200)
+  assert.equal((await post(edit)).status, 409)
+  const changed = generate.readPath('b')
+  const stale = { ...edit, before: outlineKey(changed) }
+  await generate.makeSkeleton('b', true, true)
+  const next = generate.readPath('b')
+  assert.equal(next.modules.length, 2)
+  await generate.makeModule('b', next.modules[0].id, () => {})
+  const contents = generate.readContents('b')
+  assert.equal((await post(stale)).status, 409)
+  await assert.rejects(generate.makeSkeleton('b', false), /esiste già/)
+  assert.equal(generate.readPath('b').modules.length, 2)
+  assert.deepEqual(generate.readContents('b'), contents)
+})
+
+for (const missing of ['example', 'explanation']) {
+  test(
+    'an applied objective without an essential ' + missing + ' cannot pass on the optional example alone',
+    async () => {
+      await generate.makeSkeleton('b', false)
+      const [module] = generate.readPath('b').modules
+      rules.omitLesson = missing
+      await assert.rejects(
+        generate.makeModule('b', module.id, () => {}),
+        /contenuto non valido/,
+      )
+      assert.deepEqual(generate.readContents('b'), {})
+      assert.equal(
+        seen.some((c: { kind: string }) => c.kind === 'exercises'),
+        false,
+      )
+      rules.omitLesson = ''
+      await generate.makeModule('b', module.id, () => {})
+      assert.equal(Object.keys(generate.readContents('b')).length, 2)
+    },
+  )
 }

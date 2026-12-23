@@ -6,6 +6,7 @@ import {
   reviewEligible,
 } from './scope'
 import type { Contents } from './path'
+import { choiceItems } from './choices'
 import type { Exercise } from './path-schema'
 import type { Attempt, Course, Notebook, Place, PlanStep, Run } from './types'
 
@@ -60,7 +61,9 @@ export function buildPlan(
   let justified = false
   for (const [index, part] of ready.entries()) {
     const exercises = contents[part].exercises
-    const core = exercises.filter((e) => !e.purpose || e.purpose === 'core' || e.purpose === 'inline')
+    const core = exercises
+      .filter((e) => !e.purpose || e.purpose === 'core' || e.purpose === 'inline')
+      .sort((a, b) => a.difficulty - b.difficulty)
     const conceptOnly = core.length > 0 && core.every((e) => e.depth === 'concept')
     if (!remaining)
       plan.push({
@@ -280,6 +283,24 @@ export function itemIdentity(e: Exercise) {
       .toLowerCase()
       .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim()
+  if (e.type === 'choice' && e.followUps) {
+    const items = choiceItems(e)
+    return {
+      fingerprint: items
+        .map((item) => normal(item.question))
+        .sort()
+        .join('|'),
+      answerSet: items
+        .map((item) =>
+          item.options
+            .map((o) => normal(o.text))
+            .sort()
+            .join('|'),
+        )
+        .sort()
+        .join('||'),
+    }
+  }
   const answers =
     'options' in e
       ? e.options.map((o) => o.text)
@@ -409,21 +430,23 @@ export function requiredStudy(e: Exercise) {
   return (!e.purpose || e.purpose === 'core' || e.purpose === 'inline') && (e.required ?? !e.quick)
 }
 
-/** The wall clock includes feedback, suspension and the scheduled break.
- * The active clock is stopped during the break and once the block expires. */
+/** The optional break stops only the active clock. Its countdown is a
+ * suggestion, never a gate on B, even on an earlier saved checkpoint. */
 export function boundary(place: Place, now: number) {
   const steps = visibleSteps(place.plan ?? [])
   const rest = steps.findIndex((s) => s.phase === 'break')
   const inA = rest >= 0 && place.step <= rest
   const pause = inA && (rest === place.step || (place.breakAt !== undefined && now >= place.breakAt))
   const expired = place.deadline !== undefined && now >= place.deadline
-  return { rest, pause, expired, canResume: pause && now >= (place.breakUntil ?? 0) }
+  const breakUntil =
+    inA && place.breakUntil !== undefined ? Math.min(place.breakUntil, now + 10 * 60000) : place.breakUntil
+  return { rest, pause, expired, canResume: pause && !expired, breakUntil }
 }
 export function resumeBlock(place: Place, now = Date.now()): Place {
-  const { exitedAt, deadline, startedAt, breakAt, breakUntil } = place
+  const { exitedAt, deadline, startedAt, breakAt } = place
   if (!deadline || !startedAt || (!exitedAt && now < deadline)) return { ...place, paused: false }
   const elapsed = Math.max(0, Math.min(deadline, exitedAt ?? now) - startedAt)
-  const { rest } = boundary(place, now)
+  const { rest, breakUntil } = boundary(place, now)
   const inA = rest >= 0 && place.step < rest
   const inBreak = rest >= 0 && place.step === rest
   const duration = inA ? 90 : rest >= 0 ? 40 : (place.minutes ?? 50)

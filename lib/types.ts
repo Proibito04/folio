@@ -34,6 +34,7 @@ export interface Objective {
   id: string
   title: string
   chapter: string
+  lecture?: string
   minutes: number
   refs: Ref[]
   prerequisites: string[]
@@ -104,6 +105,8 @@ export interface Attempt {
 /** Selected option indexes, gap texts, matched right sides, or ordered steps. */
 export interface Response {
   selected?: number[]
+  /** One list of selected option indexes per subsequent question in a choice set. */
+  moreSelected?: number[][]
   texts?: string[]
   truth?: boolean
 }

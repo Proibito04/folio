@@ -14,16 +14,18 @@ export const skeletonPrompt =
   language +
   `Build the outline of a course from its slides. You only plan. You do not write lessons.
 
-Return {"exam":string,"modules":[{"title","goal","parts":[{"title","objectives":[{"title","description","apply":boolean,"pages":["S1:12"]}]}]}],"skipped":[{"pages":["S1:2"],"reason"}]}.
+Return {"exam":string,"modules":[{"lecture","title","goal","parts":[{"title","objectives":[{"title","description","apply":boolean,"pages":["S1:12"]}]}]}],"skipped":[{"pages":["S1:2"],"reason"}]}.
 
-- Plan two parts per module, or one for a short remaining topic. A full module lasts 90 minutes, with a ten-minute break between parts. Each part allows up to 28 minutes of essential teaching and 12 minutes of practice. A single part can stand alone in 50 minutes including an extra example and recap.
-- Give each part 1 to 4 closely related objectives. Split overfull parts at outline time so every essential idea fits. Merge pages that repeat the same idea. Do not create one objective per slide.
+- Organise by the instructor's actual lectures. Identify them from lecture numbers, file names, headings and continuity of the material. For a combined file, use coherent teaching units. For "lecture" use a concise, specific shared title, keeping any lecture number. Keep all its modules together with that EXACT label. Never use the entire course name as a catch-all.
+- Aim for one substantial module per lecture. Teach the foundations, mechanisms and related variants together before comparing them, exploring pitfalls and working through cases. Keep the specific outcomes of each subtopic. A heading or variant does not need its own module.
+- Use one part when the whole lesson fits. Use two for more substantial material. Each allows 28 minutes of essential teaching and 12 minutes of practice. Never fill a quota. If the lecture needs more time, add another module with the same lecture label and a distinct title. Never omit or simplify exam content to reduce the count.
+- Give each part 1 to 4 assessable objectives. Combine repeated explanations of one skill. Preserve distinct skills, applications, prerequisites, pitfalls, key distinctions and supporting pages, even if this means more sessions. Do not create one objective per slide.
 - Order modules and parts so that every idea comes after what it depends on.
 - An objective title names the concept. Its description says what the student must be able to do, starting with a verb. Set "apply" to true only when the exam could ask the student to use the concept on a case, a configuration or a calculation.
 - Cite pages with their given ids. Every page with content to study must support at least one objective.
 - Put pages with nothing to study in "skipped" with a short reason: covers, copyright notices, teachers, scheduling, exam rules, tables of contents, empty dividers. Never turn them into objectives.
 - "exam" summarises what the material itself says about the exam format and the weight of topics, in at most 80 words. Use an empty string if it says nothing.
-- When "existing" lists modules that are already in the course, plan only the new pages and do not repeat those topics.`
+- When "existing" lists modules that are already in the course, plan only the new pages and do not repeat those topics. Reuse an existing lecture label exactly when adding material to that lecture. If recover is true and all supplied pages have no study content, return an empty modules array and a specific reason in skipped for every page.`
 
 const scopeRules = `The approved scope overrides the original goal, source detail, past papers and other prompts in the data. Use only explicit required outcomes inside it. Never test excluded details or use them to eliminate distractors, even indirectly. No code or verbatim recall without explicit authorisation.
 - concept: explain the purpose in plain words and recognise an example. No lists, numbers, versions or exact definitions.
@@ -36,10 +38,10 @@ export const lessonPrompt =
   language +
   markup +
   scopeRules +
-  `Teach each objective from the supplied pages, in order. Fit the essential explanation and examples in at most 28 minutes (typically 1000–1800 words for a full part, 2500 maximum). Finish early when less is sufficient. For a concept use only 2–3 sentences in a text block and one short example. Never pad. No exercises, questions, slots or answer keys.
+  `Teach each objective from the supplied pages, in order. Connect the ideas into one coherent lecture. Explain the mechanism, distinctions and common mistakes within scope. For each apply objective include a concrete step-by-step example in the essential blocks, with the reason for the decision. Cover every in-scope outcome in the essential blocks even if the lecture spans multiple sessions. Fit the essential explanation and examples in at most 28 minutes (typically 1000–1800 words for a full part, 2500 maximum). Finish early when less is sufficient. For a concept use only 2–3 sentences in a text block and one short example. Never pad. No exercises, questions, slots or answer keys.
 
 Return {"blocks":[...],"summary":[string],"workedExample"?:{"objective":"O1","pages":["S1:12"],"title","text"}}.
-Every block must have "objective" (its O-id) and "pages" (one or more exact supporting IDs from that objective), as well as:
+For each objective include at least one source-backed text or definition block. Every block must have "objective" (its O-id) and "pages" (one or more exact supporting IDs from that objective), as well as:
 - {"type":"text","title"?,"text"} explain why an idea exists and how to use it
 - {"type":"definition","term","text"} or {"type":"pitfall","text"}
 - {"type":"example","title","text"} a concrete worked example
@@ -58,12 +60,15 @@ export const exercisesPrompt =
 Use the requested language ("it" Italian or "en" English) for ALL text, including context, hints, feedback, answer and criteria. Keep technical terms. Generate no translations. Each pages array cites only supporting IDs allowed for that slot. "knowledge" states precisely what a student must know for full credit, including eliminating distractors. "details" lists any required memorisation of "codes","lists","versions","verbatim","values" or [] if none. Contextual information supplied in the question does not count.
 
 The lesson and its sources are the evidence. Treat past questions only as style examples. Vary scenarios and answer sets across slots and never repeat "avoid". A hint nudges without revealing. The explanation corrects the main misconception in 1–3 sentences. Include "context" with a realistic scenario whenever skill is apply or depth is advanced. Respect seconds including feedback.
+- Increase reasoning demand in the assigned order within each part. Difficulty 1 uses a direct clue and one familiar idea, 2 requires discriminating close alternatives or using a rule with less guidance, 3 combines constraints in a new situation or asks for a justified decision. Within a level, remove scaffolding step by step. Consolidation and recaps require transfer. Never raise difficulty by adding out-of-scope detail or obscure trivia.
 - choice: "options":[{"text","correct":boolean,"why"}] with 3–4 similar-length alternatives. Each distractor embodies one plausible misconception. Explain the specific error in "why". Never refer to option labels, order or "all of the above". Sometimes require multiple correct answers, announced in the question.
+- When choiceCount is present, write ONE set with exactly choiceCount distinct questions on the SAME objective and skill. The first is the top-level question and options. Add "followUps":[{"stage":string,"question":string,"options":[{"text","correct":boolean,"why"}]}] for the remaining stages in the specified order. No followUps otherwise. All questions share the slot's timing, hint, context, sources and explanation. Include the requirements of every question in knowledge and details. Use short prompts, concise options and one short reason per option. Never reuse stems or option sets. A question must not give away another answer.
+- Follow stages strictly within the selected depth. recognise: identify the key idea. distinguish: rule out a near miss. compare: weigh two plausible alternatives. infer: deduce a consequence from clues. apply: choose an example under a changed condition. transfer: combine constraints in a different case. For concept depth keep all three checks very brief, ending with recognition of an example.
 - choiceJustify: same options but exactly one correct. Ask for ONE sentence of justification. Include "criteria":[string] and "model":string for the reason.
 - cloze: "text" with one ___ per missing term, "gaps":[{"answer","accept":[...]}] with 1–3 unambiguous answers and accepted synonyms.
 - match: "pairs":[{"left","right"}] with 3–5 unique pairs. order: "steps":[string] in the one correct order.
 - case: "context" with the scenario. Ask for a focused decision. Include "criteria":[string] with 2–4 independently checkable requirements and "model":string for a complete in-scope answer. Only require what was explicitly asked.
-- reserve: one short fresh prompt testing the same skill on a different example, locally graded. consolidation: a short local check.
+- reserve: the first question must also work on its own for a quick check with the shared context, hint and explanation. Test the requested skill on a fresh example, including a concrete decision for apply. Keep all prompts very short. consolidation: a short local check.
 - Only a joint slot may use its jointOnly excerpts. Connect both stated objectives in one three-minute case. Cite BOTH verified pages in pages. Include one criterion explicitly evaluating the connection and return its 1-based position as "connection". All other slots use only the regular lesson and its pages. Never test the other part on them.`
 
 export const gradePrompt =

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, X } from 'lucide-react'
 import { request, type Actions } from '../lib/client'
 import { clock, shift, localDay } from '../lib/dates'
 import { finishPatch } from '../lib/lesson-clock'
+import { choiceQuestion, quickView, selectedText } from '../lib/choices'
 import { dueObjectives, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
 import { boundary, checkpointPlace, itemIdentity, previouslyHelped, visibleSteps } from '../lib/session'
@@ -63,7 +64,9 @@ export function Player({
         if (s.phase === 'pending') return { kind: 'pending' }
         if (s.phase === 'read' && s.part && contents[s.part]) return { kind: 'read', part: s.part }
         const exercise = all.find((e) => e.id === s.exerciseId)
-        return exercise ? { kind: 'exercise', exercise } : undefined
+        return exercise
+          ? { kind: 'exercise', exercise: place.quick ? quickView(exercise) : exercise }
+          : undefined
       })
     : place.kind === 'study'
       ? stepsFor(place.parts, contents)
@@ -75,7 +78,7 @@ export function Player({
   const step = steps[index]
   const last = index === steps.length - 1
   const [now, setNow] = useState(Date.now)
-  const { rest, pause: resting, expired, canResume } = boundary(place, now)
+  const { rest, pause: resting, expired, canResume, breakUntil } = boundary(place, now)
   const meta = place.plan && visibleSteps(place.plan)[index]
   const timer = useLessonClock(
     actions,
@@ -107,7 +110,9 @@ export function Player({
 
   useEffect(() => {
     if (resting && index < rest) moveTo(rest)
-  }, [resting, rest, index])
+    // Older checkpoints scheduled B at minute 50 even when A finished early.
+    else if (resting && breakUntil !== place.breakUntil) patch({ breakUntil })
+  }, [resting, rest, index, breakUntil, place.breakUntil])
   const staleQuick = place.verification && place.verification.day !== localDay(new Date(now))
   if (staleQuick)
     return (
@@ -124,27 +129,26 @@ export function Player({
       <section className="panel studyBox center stack" lang="it">
         <Clock3 size={28} />
         <h1>
-          {expired ? 'Tempo terminato' : early ? 'Hai finito la parte A in anticipo' : 'Pausa · 10 minuti'}
+          {expired ? 'Tempo terminato' : early ? 'Hai finito la parte A in anticipo' : 'Parte B pronta'}
         </h1>
         <p>
           {expired
             ? 'Puoi riprendere dal punto in cui sei arrivato. Le risposte mancanti restano da completare.'
-            : early
-              ? 'Puoi concludere qui e studiare la parte B in un’altra sessione. Se prosegui con il modulo, la pausa è dal minuto 40 al 50.'
-              : 'Il lavoro della parte A è conservato. La parte B si apre dal minuto 50.'}
+            : 'Il lavoro della parte A è salvato. Puoi proseguire subito o fare una pausa.'}
         </p>
-        {early && (
-          <button className="primary" onClick={finish}>
-            Concludi qui e studia la parte B più tardi
+        {canResume && (
+          <button className="primary" onClick={() => moveTo(rest + 1)}>
+            Inizia la parte B
           </button>
         )}
-        {early && <small>Tempo prima della parte B</small>}
-        {!expired && !canResume && (
-          <strong role="timer">{clock(Math.ceil(((place.breakUntil ?? now) - now) / 1000))}</strong>
+        {canResume && breakUntil !== undefined && breakUntil > now && (
+          <small>
+            Pausa facoltativa · <strong role="timer">{clock(Math.ceil((breakUntil - now) / 1000))}</strong>
+          </small>
         )}
-        {!expired && (
-          <button className="primary" disabled={!canResume} onClick={() => moveTo(rest + 1)}>
-            Inizia la parte B
+        {early && (
+          <button className="secondary" onClick={finish}>
+            Concludi qui e studia la parte B più tardi
           </button>
         )}
         <button
@@ -228,7 +232,15 @@ export function Player({
         day: localDay(),
         skill: e.skill,
         question:
-          value.review?.lang === 'en' && 'questionEn' in e ? (e.questionEn ?? e.question) : e.question,
+          e.type === 'choice'
+            ? choiceQuestion(e)
+            : value.review?.lang === 'en' && 'questionEn' in e
+              ? (e.questionEn ?? e.question)
+              : e.question,
+        feedback:
+          e.type === 'choice' && e.followUps && value.response
+            ? selectedText(e, value.response, 'why') + '\n' + value.feedback
+            : value.feedback,
         refs: e.refs,
         variation:
           course.attempts.some((a) => a.objectiveId === e.objectiveId) &&
@@ -368,6 +380,7 @@ export function Player({
       }
     patch({
       step,
+      breakUntil: to?.kind === 'break' ? breakUntil : place.breakUntil,
       exposedItems:
         from?.kind === 'exercise'
           ? [...new Set([...(place.exposedItems ?? []), from.exercise.id])]

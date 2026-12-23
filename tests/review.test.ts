@@ -125,6 +125,27 @@ test('round-robin review reserves time for every topic before a second item and 
   assert.equal(reconciled.deadline, pending.deadline)
 })
 
+test('review picks due topics before ordering by difficulty and preserves priority within a level', () => {
+  const c = course('urgent', 'first', 'second', 'later')
+  Object.assign(c.attempts[0], { result: 'incorrect', confidence: 3, skill: 'apply' })
+  const content = items(
+    { ...question('case', 'urgent', 'apply'), difficulty: 3 },
+    { ...question('one', 'first'), difficulty: 2 },
+    { ...question('two', 'second'), difficulty: 2 },
+    { ...question('easy', 'later'), difficulty: 1 },
+  )
+  const plan = planReview(c, content, today, 3)
+  assert.deepEqual(
+    plan.map((s) => s.id),
+    ['one', 'two', 'case'],
+  )
+  assert.equal(plan.at(-1)?.objectiveId, 'urgent')
+  assert.deepEqual(
+    planReview(c, content, today, 4).map((s) => s.id),
+    ['easy', 'one', 'two', 'case'],
+  )
+})
+
 test('a later definition cannot clear an application error. No generic, joint, held out or unseen requirement can verify it', () => {
   const c = course('o')
   c.attempts.unshift(

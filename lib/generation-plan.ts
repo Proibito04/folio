@@ -28,10 +28,11 @@ export function plannedSlot(
     lang,
     purpose,
     type,
+    ...(type === 'choice' ? { choiceCount: seconds >= 210 ? 5 : seconds >= 150 ? 4 : 3 } : {}),
     seconds,
     required: !['reserve', 'consolidation'].includes(purpose),
     skill: apply ? 'apply' : 'explain',
-    difficulty: depth === 'concept' || purpose === 'inline' ? 1 : scenario ? 3 : 2,
+    difficulty: depth === 'concept' || purpose === 'inline' || purpose === 'reserve' ? 1 : scenario ? 3 : 2,
     focus:
       required ||
       (depth === 'concept'
@@ -90,6 +91,17 @@ function planPart(course: Course, module: PathModule, part: PathPart, lang: Lang
   )
     throw Error('Troppi obiettivi per una parte. Dividi il modulo e riprova.')
 
+  // Order the whole part before assigning levels. Concept checks stay at
+  // the foundation, followed by structured work, decisions and the recap.
+  slots.sort((a, b) => a.difficulty - b.difficulty)
+  const practice = slots.filter((s) => s.depth !== 'concept' && s.purpose !== 'inline')
+  const hasFoundation = practice.length < slots.length
+  practice.forEach((s, i) => {
+    if (practice.length < 2) return
+    const position = (i + Number(hasFoundation)) / (practice.length - 1 + Number(hasFoundation))
+    s.difficulty = 1 + Math.round(2 * position)
+  })
+
   if (scenario) {
     slots.push(plannedSlot(course, scenario, lang, 'recap', 'case', 360, true))
     if (module.parts.length > 1 && first)
@@ -134,5 +146,5 @@ export function planGeneration(course: Course, module: PathModule, lang: Lang): 
       return [part.id, keep ? previous : planPart(course, module, part, lang)]
     }),
   )
-  return { version: 2, lang, parts: module.parts.map((p) => p.id), slots }
+  return { version: module.generation?.version ?? 3, lang, parts: module.parts.map((p) => p.id), slots }
 }

@@ -60,8 +60,45 @@
   gap: 6px;
   padding: 12px 14px;
 }
-.editRow input {
+.editNames {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
   flex: 1;
+}
+.editNames label {
+  min-width: 0;
+  font-size: 13px;
+}
+.editNames input {
+  width: 100%;
+}
+.editNames .link {
+  justify-self: start;
+}
+.lecture {
+  min-width: 0;
+  border: none;
+}
+.lecture summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.lecture summary small {
+  margin: 4px 0 0 17px;
+}
+.lecture .modules {
+  margin: 8px 0 0;
+  gap: 8px;
+}
+@media (max-width: 580px) {
+  .editRow {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .editNames {
+    flex-basis: 100%;
+  }
 }
 .notice {
   display: flex;
@@ -331,6 +368,32 @@
 }
 .quick h3 {
   font-size: 18px;
+}
+.choiceItem {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.choiceItem + .choiceItem {
+  padding-top: 18px;
+  border-top: 1px solid var(--edge);
+}
+.choiceItem h3 {
+  font-size: 18px;
+}
+.choiceItem > div > strong,
+.choiceItem [data-right='true'] {
+  color: var(--green);
+}
+.choiceItem [data-right='false'] {
+  color: light-dark(#82401a, #f6bd98);
+}
+.choiceItem .options {
+  gap: 7px;
+}
+.choiceItem .option {
+  min-height: 44px;
+  padding: 8px 12px;
 }
 .options {
   display: grid;

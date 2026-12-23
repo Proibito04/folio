@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { positionDependent } from './choices'
+import { choiceStages, positionDependent, stages } from './choices'
 import type { Ref } from './types'
 import type { Detail, DepthLevel } from './scope'
 
@@ -28,6 +28,7 @@ export const skeletonOutput = z.object({
   modules: z
     .array(
       z.object({
+        lecture: text(140),
         title: text(140),
         goal: text(500),
         parts: z
@@ -157,6 +158,16 @@ const options = z
   .refine((o) => o.some((x) => x.correct) && o.some((x) => !x.correct), 'Mix right and wrong options')
   .refine((o) => unique(o.map((x) => x.text)), 'Options must differ')
 const choiceSchema = z.object({ ...shared, options })
+const followUpChoice = z
+  .object({
+    stage: z.enum(stages),
+    question: text(450),
+    options,
+  })
+  .refine(
+    (item) => !positionDependent(item.question, ...item.options.flatMap((o) => [o.text, o.why])),
+    'Never refer to option labels or relative positions',
+  )
 const independent = (item: z.infer<typeof choiceSchema>) =>
   !positionDependent(
     item.question,
@@ -167,6 +178,7 @@ const independent = (item: z.infer<typeof choiceSchema>) =>
   )
 const positionMessage = 'Never refer to option labels or relative positions'
 
+const reserveStages = choiceStages(3)
 export const reserveBody = choiceSchema
   .extend({
     type: z.literal('choice'),
@@ -174,12 +186,26 @@ export const reserveBody = choiceSchema
     lang: exerciseEvidence.shape.lang,
     details: exerciseEvidence.shape.details,
     knowledge: exerciseEvidence.shape.knowledge,
+    followUps: z.array(followUpChoice).length(reserveStages.length - 1),
   })
   .refine(independent, positionMessage)
+  .refine(
+    (item) => item.followUps.every((q, i) => q.stage === reserveStages[i + 1]),
+    'Follow the assigned stages in order',
+  )
+  .refine(
+    (item) => [item, ...item.followUps].every((q) => q.options.filter((o) => o.correct).length === 1),
+    'Exactly one answer per question',
+  )
   .refine((item) => item.skill !== 'apply' || !!item.context, 'An application question requires a scenario')
 
 export const exerciseBody = z.discriminatedUnion('type', [
-  choiceSchema.extend({ type: z.literal('choice') }).refine(independent, positionMessage),
+  choiceSchema
+    .extend({
+      type: z.literal('choice'),
+      followUps: z.array(followUpChoice).min(2).max(4).optional(),
+    })
+    .refine(independent, positionMessage),
   z
     .object({
       type: z.literal('choiceJustify'),
@@ -264,6 +290,8 @@ export const followUp = z.object({
 export type FollowUp = z.infer<typeof followUp>
 
 export interface Slot {
+  /** Number of questions in one locally graded exercise. Omitted on standalone checks. */
+  choiceCount?: 3 | 4 | 5
   /** Absent on legacy items, whose option indexes and bilingual fields are immutable. */
   purpose?: 'inline' | 'core' | 'reserve' | 'recap' | 'joint' | 'consolidation'
   seconds?: number

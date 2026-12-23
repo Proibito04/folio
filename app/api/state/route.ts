@@ -80,6 +80,11 @@ const inputs = z.record(
     response: z
       .object({
         selected: z.array(z.number().int().nonnegative()).optional(),
+        moreSelected: z
+          .array(z.array(z.number().int().min(0).max(5)).max(6))
+          .min(2)
+          .max(4)
+          .optional(),
         texts: z.array(z.string()).optional(),
         truth: z.boolean().optional(),
       })

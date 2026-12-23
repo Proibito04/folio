@@ -3,9 +3,10 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
 import { infer, InferError } from './auth'
 import { database } from './local'
-import { shuffleOptions } from './choices'
+import { choiceItems, choiceStages, quickView, shuffleOptions } from './choices'
 import { compatible, effectiveScope, missingObjectives, scopeSignature } from './scope'
 import { planGeneration, plannedSlot, unchangedScope } from './generation-plan'
+import { integrateLectures, pairDrafts, unassignedPages, unassignedReason } from './lectures'
 import { itemIdentity } from './session'
 import { repairSymbols } from './materials'
 import { eligibleQuestion, eligibleSource, teaches, teachingPage } from './source-eligibility'
@@ -58,12 +59,15 @@ const emptyPath: StudyPath = {
   modules: [],
 }
 
-export function courseOf(book: string): Course {
+function notebookOf(book: string) {
   const row = database().prepare('SELECT data FROM state WHERE id=1').get()
   const workspace: Workspace | undefined = row && JSON.parse(row.data as string)
   const found = workspace?.books.find((b) => b.id === book)
   if (!found) throw Error('Corso non trovato. Ricarica la pagina.')
-  return repairSymbols(found.course)
+  return found
+}
+export function courseOf(book: string): Course {
+  return repairSymbols(notebookOf(book).course)
 }
 export function readPath(book: string): StudyPath {
   const row = database().prepare('SELECT data FROM paths WHERE book=?').get(book)
@@ -225,13 +229,26 @@ export async function ask<T>(
   throw Error('Il modello ha restituito un contenuto non valido per due volte. Riprova.')
 }
 
-export async function makeSkeleton(book: string, extend: boolean) {
+export async function makeSkeleton(book: string, extend: boolean, recover = false) {
   const course = courseOf(book)
   const path = readPath(book)
   const { sources, label, refs } = citations(course)
-  const wanted = sources.filter((s) => !extend || !path.covered.includes(s.id))
+  if (recover && !extend) throw Error('Il recupero può solo aggiungere materiale al percorso.')
+  if (!extend && path.modules.length)
+    throw Error('Il percorso esiste già. Ricarica prima di aggiungere pagine.')
+  const missing = new Set(recover ? unassignedPages(course, path).map(label) : [])
+  const wanted = recover
+    ? sources
+        .map((s) => ({
+          ...s,
+          pages: s.pages.filter((p) => missing.has(label({ sourceId: s.id, page: p.number }))),
+        }))
+        .filter((s) => s.pages.length)
+    : sources.filter((s) => !extend || !path.covered.includes(s.id))
   if (!wanted.length) throw Error('Non ci sono nuovi materiali da aggiungere al percorso.')
   const all = wanted.flatMap((s) => s.pages.map((page) => ({ source: s, page })))
+  const allowed = new Set(all.map(({ source, page }) => label({ sourceId: source.id, page: page.number })))
+  const fromOutline = (pages: string[]) => refs(pages.filter((p) => allowed.has(p)))
   // Planning needs the gist of each page. Lessons receive the whole text later.
   const room = Math.max(200, Math.min(2500, Math.floor(260000 / all.length)))
   const flagged = all
@@ -243,14 +260,17 @@ export async function makeSkeleton(book: string, extend: boolean) {
     for (const { source, page } of all) checkPage(course, current, { sourceId: source.id, page: page.number })
   }
   const output = await ask(
-    skeletonOutput,
+    recover
+      ? skeletonOutput.extend({ modules: z.array(skeletonOutput.shape.modules.element).max(40) })
+      : skeletonOutput,
     'teach',
     path,
     skeletonPrompt,
     {
       course: course.name,
       examFormat: course.format,
-      existing: extend ? path.modules.map((m) => m.title) : [],
+      existing: extend ? path.modules.map(({ title, lecture }) => ({ title, lecture })) : [],
+      recover,
       sources: wanted.map((s) => ({
         name: s.name,
         kind: s.kind,
@@ -263,43 +283,50 @@ export async function makeSkeleton(book: string, extend: boolean) {
     { images: imagesFor(course, flagged, label, 24), guard },
   )
   guard()
-  const modules = output.modules.flatMap((m): PathModule[] => {
-    const parts = m.parts.flatMap((p): PathPart[] => {
-      // An objective without a real page has nothing to be checked against.
-      const objectives = p.objectives
-        .map((o) => ({
-          id: randomUUID(),
-          title: o.title,
-          description: o.description,
-          apply: o.apply,
-          refs: refs(o.pages),
-        }))
-        .filter((o) => o.refs.length)
-      return objectives.length ? [{ id: randomUUID(), title: p.title, objectives }] : []
-    })
-    return parts.length ? [{ id: randomUUID(), title: m.title, goal: m.goal, parts }] : []
-  })
-  if (!modules.length) throw Error('Il modello non ha collegato i moduli alle pagine. Riprova.')
+  const modules = pairDrafts(
+    output.modules.flatMap((m): PathModule[] => {
+      const parts = m.parts.flatMap((p): PathPart[] => {
+        // An objective without a real page has nothing to be checked against.
+        const objectives = p.objectives
+          .map((o) => ({
+            id: randomUUID(),
+            title: o.title,
+            description: o.description,
+            apply: o.apply,
+            refs: fromOutline(o.pages),
+          }))
+          .filter((o) => o.refs.length)
+        return objectives.length ? [{ id: randomUUID(), title: p.title, objectives }] : []
+      })
+      return parts.length
+        ? [{ id: randomUUID(), lecture: m.lecture, title: m.title, goal: m.goal, parts }]
+        : []
+    }),
+  )
   const used = new Set(
     modules.flatMap((m) => m.parts.flatMap((p) => p.objectives.flatMap((o) => o.refs.map(label)))),
   )
   const skipped = output.skipped
-    .map((s) => ({ reason: s.reason, refs: refs(s.pages).filter((r) => !used.has(label(r))) }))
+    .map((s) => ({ reason: s.reason, refs: fromOutline(s.pages).filter((r) => !used.has(label(r))) }))
     .filter((s) => s.refs.length)
   // Pages the model neither used nor explained stay visible to the student.
   const explained = new Set(skipped.flatMap((s) => s.refs.map(label)))
   const forgotten = all
     .map(({ source, page }) => ({ sourceId: source.id, page: page.number }))
     .filter((r) => !used.has(label(r)) && !explained.has(label(r)))
-  if (forgotten.length) skipped.push({ reason: 'Non assegnate dal modello, da controllare', refs: forgotten })
+  if (!modules.length && !(recover && !forgotten.length && skipped.length))
+    throw Error('Il modello non ha collegato i moduli alle pagine. Riprova.')
+  if (forgotten.length) skipped.push({ reason: unassignedReason, refs: forgotten })
 
-  if (!extend) dropContents(path.modules.flatMap((m) => m.parts.map((p) => p.id)))
   editPath(book, (current) => ({
     ...current,
-    exam: output.exam || (extend ? current.exam : ''),
-    covered: [...(extend ? current.covered : []), ...wanted.map((s) => s.id)],
-    skipped: [...(extend ? current.skipped : []), ...skipped],
-    modules: [...(extend ? current.modules : []), ...modules],
+    exam: recover ? current.exam : output.exam || (extend ? current.exam : ''),
+    covered: recover ? current.covered : [...(extend ? current.covered : []), ...wanted.map((s) => s.id)],
+    skipped: [
+      ...(extend ? current.skipped.filter((s) => !recover || s.reason !== unassignedReason) : []),
+      ...skipped,
+    ],
+    modules: extend ? integrateLectures(course, current.modules, modules) : modules,
   }))
 }
 
@@ -379,7 +406,13 @@ async function makeLesson(
     }
     for (const objective of objectives) {
       const own = lesson.blocks.filter((b) => b.objective === objective.id)
-      if (!own.length) context.addIssue({ code: 'custom', message: 'Teach objective ' + objective.id })
+      if (!own.some((b) => !b.beyond && (b.type === 'text' || b.type === 'definition')))
+        context.addIssue({
+          code: 'custom',
+          message: 'Teach ' + objective.id + ' in a source-backed text or definition block.',
+        })
+      if (objective.apply && !own.some((b) => b.type === 'example'))
+        context.addIssue({ code: 'custom', message: 'Include a required worked example for ' + objective.id })
       if (
         objective.scope.depth === 'concept' &&
         (own.length > 2 ||
@@ -406,7 +439,7 @@ async function makeLesson(
     {
       course: course.name,
       exam: path.exam || course.format,
-      module: { title: module.title, goal: module.goal },
+      module: { lecture: module.lecture, title: module.title, goal: module.goal },
       part: part.title,
       otherParts: path.modules.flatMap((m) =>
         m.parts
@@ -435,7 +468,11 @@ async function makeLesson(
     blocks.splice(after + 1, 0, { type: 'check', slot })
   }
   return {
-    generation: { version: 2, lang: module.generation!.lang, parts: module.generation!.parts },
+    generation: {
+      version: module.generation!.version,
+      lang: module.generation!.lang,
+      parts: module.generation!.parts,
+    },
     images: images.length,
     exercises: [],
     lesson: {
@@ -447,12 +484,26 @@ async function makeLesson(
   }
 }
 
+function identities(e: Exercise) {
+  if (e.type !== 'choice' || !e.followUps) return [itemIdentity(e)]
+  return choiceItems(e).map(({ question, options }) =>
+    itemIdentity({ ...e, question, options, followUps: undefined }),
+  )
+}
+
+/** Reject duplicates inside a set and against other slots, including reserves. */
 function duplicate(exercise: Exercise, others: Exercise[]) {
-  const id = itemIdentity(exercise)
-  return others.some((other) => {
-    const old = itemIdentity(other)
-    return old.fingerprint === id.fingerprint || (!!id.answerSet && old.answerSet === id.answerSet)
-  })
+  const prior = others.flatMap(identities)
+  for (const id of identities(exercise)) {
+    if (
+      prior.some(
+        (old) => old.fingerprint === id.fingerprint || (!!id.answerSet && old.answerSet === id.answerSet),
+      )
+    )
+      return true
+    prior.push(id)
+  }
+  return false
 }
 
 /** Only the joint slot sees the extra excerpt in part B. Never include a
@@ -522,6 +573,8 @@ async function makeExercises(
       type: s.type,
       skill: s.skill,
       difficulty: s.difficulty,
+      choiceCount: s.choiceCount,
+      stages: s.choiceCount && choiceStages(s.choiceCount),
       purpose: s.purpose,
       seconds: s.seconds,
       objective: part.objectives[index].title,
@@ -553,7 +606,9 @@ async function makeExercises(
           text: pageText(page).slice(0, 2500),
         })),
         slots: open.map(descriptor),
-        avoid: [...made.values()].map((e) => e.question.slice(0, 140)),
+        avoid: [...made.values()].flatMap((e) =>
+          (e.type === 'choice' ? choiceItems(e) : [e]).map((q) => q.question.slice(0, 140)),
+        ),
       },
       { guard },
     )
@@ -576,6 +631,11 @@ async function makeExercises(
       )
         continue
       const data = body.data
+      if (data.type === 'choice') {
+        const stages = expected.stages ?? ['recognise']
+        const rest = data.followUps ?? []
+        if (rest.length !== stages.length - 1 || rest.some((q, i) => q.stage !== stages[i + 1])) continue
+      }
       if ('criteria' in data && (data.questionEn || data.contextEn || data.modelEn)) continue
       if ((slot.skill === 'apply' || slot.depth === 'advanced') && !data.context) continue
       if (
@@ -597,6 +657,8 @@ async function makeExercises(
       }
       if (!compatible(course, exercise) || duplicate(exercise, [...made.values(), ...previous])) continue
       if ('options' in exercise) exercise.options = shuffleOptions(exercise.options)
+      if (exercise.type === 'choice' && exercise.followUps)
+        for (const item of exercise.followUps) item.options = shuffleOptions(item.options)
       made.set(slot.id, exercise)
     }
     checkpoint?.(collected())
@@ -793,6 +855,7 @@ export function offerReserve(
     previewed: true,
     refs: [ref],
     options: shuffleOptions(proposed.options),
+    followUps: proposed.followUps.map((q) => ({ ...q, options: shuffleOptions(q.options) })),
   }
   checkAddition(book, partId, exercise)
   return exercise
@@ -847,8 +910,9 @@ function exerciseRequest(book: string, exercise: Exercise) {
   return { path, scope, guard }
 }
 
-export async function clarifyAnswer(book: string, exercise: Exercise, input: FollowUp, signal?: AbortSignal) {
-  const { path, scope, guard } = exerciseRequest(book, exercise)
+export async function clarifyAnswer(book: string, saved: Exercise, input: FollowUp, signal?: AbortSignal) {
+  const { path, scope, guard } = exerciseRequest(book, saved)
+  const exercise = saved.purpose === 'reserve' && notebookOf(book).place?.quick ? quickView(saved) : saved
   const english = input.review?.lang === 'en' && 'questionEn' in exercise
   // Keep the solution and the grading key out of a hint before a retry.
   return ask(
@@ -865,6 +929,14 @@ export async function clarifyAnswer(book: string, exercise: Exercise, input: Fol
         hint: exercise.hint,
         text: exercise.type === 'cloze' ? exercise.text : undefined,
         options: 'options' in exercise ? exercise.options.map((o) => o.text) : undefined,
+        followUps:
+          exercise.type === 'choice'
+            ? exercise.followUps?.map((q) => ({
+                question: q.question,
+                options: q.options.map((o) => o.text),
+                solution: input.revealed ? q.options : undefined,
+              }))
+            : undefined,
         explanation: input.revealed ? exercise.explanation : undefined,
         solution: input.revealed ? solutionFor(exercise, english) : undefined,
       },

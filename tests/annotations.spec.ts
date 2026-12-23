@@ -1,3 +1,4 @@
+import { completeGroup } from './grouped-choices'
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { PDFDocument } from 'pdf-lib'
@@ -226,6 +227,7 @@ test('lesson highlight, hint-only conversation and verified page navigation surv
   await expect(dialog.getByLabel('Source page', { exact: true })).toHaveValue('2')
   await dialog.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: /Sola lettura sul report/ }).click()
+  await completeGroup(page, 3)
   await page.getByRole('button', { name: 'Correggi' }).click()
   await expect.poll(async () => (await current(page)).course.attempts[0]?.assisted).toBe(true)
   // After submitting the original inline check a new variant can be proposed, then approved separately.
@@ -247,6 +249,12 @@ test('lesson highlight, hint-only conversation and verified page navigation surv
   }
   const rejected = await propose()
   await expect(chat.getByText('Che cosa succede ai permessi al termine del compito?')).toBeVisible()
+  for (const [index, stage] of ['Riconosci', 'Confronta', 'Applica'].entries()) {
+    const item = chat.getByRole('group', { name: `Quesito ${index + 1} di 3` })
+    await expect(item).toContainText(stage)
+    await expect(item.getByRole('listitem')).toHaveCount(3)
+  }
+  await expect(chat.getByText('Il compito è finito.')).toHaveCount(0)
   await chat.getByRole('button', { name: 'Scarta' }).click()
   await expect(chat.getByRole('button', { name: 'Proponi una domanda' })).toBeVisible()
   expect(await propose()).not.toBe(rejected)
@@ -254,6 +262,13 @@ test('lesson highlight, hint-only conversation and verified page navigation surv
   await chat.getByRole('button', { name: 'Approva per il ripasso' }).click()
   await expect(chat.getByText('Domanda salvata per un prossimo ripasso.')).toBeVisible()
   await page.reload()
-  expect(await snapshot()).toMatchObject([{ purpose: 'reserve', required: false }])
+  expect(await snapshot()).toMatchObject([
+    {
+      purpose: 'reserve',
+      required: false,
+      choiceCount: 3,
+      followUps: [{ stage: 'compare' }, { stage: 'apply' }],
+    },
+  ])
   expect((await current(page)).course.attempts).toHaveLength(1)
 })

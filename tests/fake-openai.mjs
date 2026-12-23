@@ -11,17 +11,21 @@ export const rules = {
   failExercisesFor: '',
   limitFor: '',
   alter: undefined,
+  omitLesson: '',
 }
 
 const outputs = {
   skeleton: (input) => {
     const pages = input.sources.flatMap((s) => s.pages.map((p) => p.id))
+    if (input.recover && input.sources.every((s) => s.pages.every((p) => p.text === 'Copyright notice')))
+      return { modules: [], skipped: [{ pages, reason: 'Copyright' }] }
     // A course with this name gets three small modules, to generate them together.
-    if (input.course.startsWith('Parallel'))
+    if (/^(Parallel|Lecture)/.test(input.course))
       return {
         exam: '',
         skipped: [],
         modules: ['Uno', 'Due', 'Tre'].map((title, i) => ({
+          lecture: input.course.startsWith('Lecture') ? 'Lezione sulle reti' : 'Modulo ' + title,
           title: 'Modulo ' + title,
           goal: 'Capire ' + title,
           parts: [
@@ -47,6 +51,7 @@ const outputs = {
       exam: 'Written exam with open and closed questions.',
       modules: [
         {
+          lecture: input.existing.length ? 'Zero Trust' : 'Principi di sicurezza',
           title: input.existing.length ? 'Zero Trust' : 'Principi di sicurezza',
           goal: 'Capire i principi di base.',
           parts: input.existing.length
@@ -57,7 +62,12 @@ const outputs = {
               ],
         },
         // Cites only pages that do not exist, so it must be discarded.
-        { title: 'Inventato', goal: 'x', parts: [{ title: 'x', objectives: [objective('x', 'S7:1')] }] },
+        {
+          lecture: 'Inventato',
+          title: 'Inventato',
+          goal: 'x',
+          parts: [{ title: 'x', objectives: [objective('x', 'S7:1')] }],
+        },
       ],
       skipped: input.existing.length ? [] : [{ pages: [pages[0]], reason: 'Copyright' }],
     }
@@ -72,10 +82,16 @@ const outputs = {
     const lang = input.lang ?? input.language ?? 'it'
     const skill = input.skill ?? 'explain'
     const en = lang === 'en'
+    const quiz = permissionQuestions(en ? '«Audits»' : '«Verifiche»', en, true)
     return {
       lang,
       skill,
       type: 'choice',
+      followUps: input.stages.slice(1).map((stage) => {
+        const [question, ...choices] = quiz[stage]
+        const options = choices.map(([text, why, correct = false]) => ({ text, why, correct }))
+        return { stage, question, options }
+      }),
       details: [],
       knowledge: en
         ? 'Recognise the purpose of limiting access'
@@ -234,7 +250,13 @@ function lesson(input) {
       objective.scope.depth === 'concept'
         ? [full.blocks[0], full.blocks.find((block) => block.type === 'example')]
         : full.blocks
-    return body.map((block) => ({ ...block, objective: objective.id, pages: objective.pages }))
+    return body
+      .filter((block) =>
+        rules.omitLesson === 'explanation'
+          ? !['text', 'definition'].includes(block.type)
+          : rules.omitLesson !== block.type,
+      )
+      .map((block) => ({ ...block, objective: objective.id, pages: objective.pages }))
   })
   const exam = input.objectives.find((o) => o.scope.depth !== 'concept')
   return {
@@ -250,6 +272,267 @@ function lesson(input) {
           },
         }
       : {}),
+  }
+}
+
+// Each quiz has a distinct resource so retries can reuse the same slot. The
+// server shuffles answers after validating the whole exercise.
+function followUps(slot, en, layers, variant) {
+  const say = (it, english) => (en ? english : it)
+  const files = {
+    inline: say('Spese', 'Expenses'),
+    core:
+      slot.seconds === 60
+        ? say('Rimborsi', 'Refunds')
+        : slot.difficulty === 3
+          ? say('Contratti', 'Contracts')
+          : say('Ordini', 'Orders'),
+    consolidation: say('Fornitori', 'Suppliers'),
+    reserve: variant
+      ? say('Visite', 'Visits')
+      : slot.skill === 'apply'
+        ? say('Consegne', 'Deliveries')
+        : say('Preventivi', 'Quotes'),
+  }
+  const suffix = /^(Tema |Zero Trust)/.test(slot.objective) ? ' ' + slot.objective : ''
+  const file = '«' + files[slot.purpose] + suffix + '»'
+  const short = slot.choiceCount === 3 && (slot.purpose === 'inline' || slot.seconds === 60)
+  const quiz = layers ? layerQuestions(file, en, short) : permissionQuestions(file, en, short)
+  return slot.stages.slice(1).map((stage) => {
+    const [question, ...choices] = quiz[stage]
+    const options = choices.map(([text, why, correct = false]) => ({ text, why, correct }))
+    return { stage, question, options }
+  })
+}
+
+function layerQuestions(file, en, short) {
+  if (short)
+    return {
+      compare: en
+        ? [
+            'Which safeguards protect ' + file + ' in different ways?',
+            ['Sign-in and encryption of ' + file, 'They protect access and the stored data.', true],
+            ['Two identical login forms', 'Both rely on the same check.'],
+            ['Two links to the same form', 'Another link adds no barrier.'],
+          ]
+        : [
+            'Quali misure proteggono ' + file + ' in modi diversi?',
+            ['Login e cifratura di ' + file, 'Proteggono l’accesso e i dati salvati.', true],
+            ['Due schermate di login identiche', 'Entrambe usano lo stesso controllo.'],
+            ['Due link alla stessa schermata', 'Un link in più non aggiunge una barriera.'],
+          ],
+      apply: en
+        ? [
+            'Someone steals a copy of ' + file + '. What still protects the contents?',
+            ['Encryption of ' + file, 'Reading the file requires a separate key.', true],
+            ['The portal password', 'The copy is already outside the portal.'],
+            ['A different portal address', 'The address does not affect the copy.'],
+          ]
+        : [
+            'Qualcuno sottrae una copia di ' + file + '. Cosa protegge ancora il contenuto?',
+            ['Cifratura di ' + file, 'Per leggere il file serve una chiave separata.', true],
+            ['La password del portale', 'La copia è già fuori dal portale.'],
+            ['Un altro indirizzo del portale', 'Il cambio di indirizzo non protegge la copia.'],
+          ],
+    }
+  return {
+    distinguish: en
+      ? [
+          'Which changes add an independent layer for ' + file + '? Select the valid measures.',
+          ['Check permissions on ' + file, 'This limits signed-in users too.', true],
+          ['Encrypt with a separate key', 'A stolen copy remains unreadable.', true],
+          ['Repeat the same check', 'One flaw can defeat both checks.'],
+        ]
+      : [
+          'Quali misure aggiungono una barriera indipendente per ' + file + '?',
+          ['Controllo dei permessi su ' + file, 'Limita anche chi ha già effettuato l’accesso.', true],
+          ['Cifratura con chiave separata', 'Un file sottratto rimane illeggibile.', true],
+          ['Ripetizione dello stesso controllo', 'Lo stesso difetto può annullare entrambe le verifiche.'],
+        ],
+    compare: en
+      ? [
+          'If the password is stolen, what still protects ' + file + '?',
+          ['Device approval for ' + file, 'The password alone is insufficient.', true],
+          ['Ask for the same password again', 'The thief can enter it twice.'],
+          ['Check the password length', 'A long password can still be stolen.'],
+        ]
+      : [
+          'Se la password è rubata, cosa protegge ancora ' + file + '?',
+          [
+            'Conferma da un dispositivo registrato per ' + file,
+            'Chi ha la password deve anche avere il dispositivo.',
+            true,
+          ],
+          ['Seconda richiesta della password', 'Chi ha rubato la password può ripeterla.'],
+          ['Controllo della lunghezza della password', 'Una password lunga può comunque essere rubata.'],
+        ],
+    infer: en
+      ? [
+          'The network filter fails. Which measures still restrict access to ' +
+            file +
+            '? Select the valid measures.',
+          ['Local permissions on ' + file, 'The server checks them independently.', true],
+          ['Sign-in inside the app', 'The app can still verify identity.', true],
+          ['Tighter rules on that filter', 'The failed filter enforces no rules.'],
+        ]
+      : [
+          'Un guasto disattiva il filtro di rete. Quali misure limitano ancora l’accesso a ' + file + '?',
+          ['Permessi locali su ' + file, 'Il server li verifica autonomamente.', true],
+          ['Autenticazione nell’applicazione', 'Rimane attiva dopo il guasto del filtro.', true],
+          ['Regola più severa nello stesso filtro', 'Il filtro inattivo non applica le regole.'],
+        ],
+    apply: en
+      ? [
+          'The portal is public. How can you restrict downloads of ' + file + '?',
+          ['Verify the role on each download of ' + file, 'The server checks direct links too.', true],
+          ['Hide the menu link', 'A direct link still works.'],
+          ['Record downloads in a log', 'A log helps after the download.'],
+        ]
+      : [
+          'Il portale è pubblico. Come eviti che chiunque scarichi ' + file + '?',
+          [
+            'Verificare il ruolo per ogni download di ' + file,
+            'La verifica sul server vale anche per i link diretti.',
+            true,
+          ],
+          ['Nascondere il collegamento nel menu', 'Il collegamento diretto resta valido.'],
+          ['Registrare i download in un diario', 'Il registro permette di indagare dopo il fatto.'],
+        ],
+    transfer: en
+      ? [
+          'A disk failure corrupts ' + file + ' and all copies on that disk. How can you ensure recovery?',
+          [
+            'Tested backup of ' + file + ' on a separate disk',
+            'A separate disk survives that failure.',
+            true,
+          ],
+          ['More copies in other folders', 'The folders still share the failed disk.'],
+          ['Encryption of local copies', 'Encryption protects confidentiality, not disk availability.'],
+        ]
+      : [
+          'Un guasto danneggia ' + file + ' e le copie sullo stesso disco. Come garantisci il recupero?',
+          [
+            'Copia verificata di ' + file + ' su un disco separato',
+            'Il secondo disco resta disponibile.',
+            true,
+          ],
+          ['Più copie in cartelle diverse', 'Le cartelle condividono il disco guasto.'],
+          ['Cifratura delle copie locali', 'La cifratura protegge la riservatezza, non recupera il disco.'],
+        ],
+  }
+}
+
+function permissionQuestions(file, en, short) {
+  if (short)
+    return {
+      compare: en
+        ? [
+            'Which action on ' + file + ' is read-only?',
+            ['View ' + file, 'Viewing leaves the data intact.', true],
+            ['Rename the file', 'The name would change.'],
+            ['Correct a line', 'The contents would change.'],
+          ]
+        : [
+            'Quale azione su ' + file + ' richiede solo la lettura?',
+            ['Consultare ' + file, 'La consultazione lascia intatti i dati.', true],
+            ['Rinominare il file', 'Cambierebbe il nome.'],
+            ['Correggere una riga', 'Cambierebbe il contenuto.'],
+          ],
+      apply: en
+        ? [
+            'An intern needs ' + file + ' for one shift. When should access end?',
+            ['When the task on ' + file + ' ends', 'The access then serves no purpose.', true],
+            ['At the end of the month', 'The need only lasts one shift.'],
+            ['When the internship ends', 'That would cover unrelated tasks too.'],
+          ]
+        : [
+            'Una stagista usa ' + file + ' per un turno. Quando scade l’accesso?',
+            ['Quando termina il lavoro su ' + file, 'Da quel momento non serve più.', true],
+            ['Alla fine del mese', 'La necessità dura un solo turno.'],
+            ['Alla fine dello stage', 'Il permesso coprirebbe anche altri compiti.'],
+          ],
+    }
+  return {
+    distinguish: en
+      ? [
+          'Which permissions exceed the need to read ' + file + '? Select all that apply.',
+          ['Edit ' + file, 'Reading needs no edits.', true],
+          ['Share the file', 'The task involves no other readers.', true],
+          ['Open the file', 'Opening the file is necessary to read it.'],
+        ]
+      : [
+          'Per leggere ' + file + ', quali permessi sono superflui?',
+          ['Modificare ' + file, 'La consultazione non richiede modifiche.', true],
+          ['Condividere il file', 'Il compito non prevede altri lettori.', true],
+          ['Aprire il file', 'Aprirlo è necessario per consultarlo.'],
+        ],
+    compare: en
+      ? [
+          'One value in ' + file + ' needs correction. Which permission is the minimum needed?',
+          ['Edit the affected value in ' + file, 'Only the relevant value can change.', true],
+          ['Read that value', 'Read access cannot change a value.'],
+          ['Edit the entire folder', 'Unrelated files could also change.'],
+        ]
+      : [
+          'Serve correggere un dato in ' + file + '. Qual è il permesso minimo necessario?',
+          [
+            'Modifica del solo dato in ' + file,
+            'La correzione è possibile e gli altri dati sono protetti.',
+            true,
+          ],
+          ['Lettura del singolo dato', 'La lettura non permette di correggerlo.'],
+          ['Modifica di tutta la cartella', 'Si potrebbero alterare anche altri file.'],
+        ],
+    infer: en
+      ? [
+          'An account must read ' + file + ' today. Which restrictions are both needed?',
+          ['Read-only access to ' + file, 'This limits both the file and the action.', true],
+          ['Expire when the task ends', 'This prevents later access.', true],
+          ['Write access during the shift', 'A short duration does not justify writes.'],
+        ]
+      : [
+          'Un account deve leggere ' + file + ' oggi. Quali vincoli servono insieme?',
+          ['Sola lettura di ' + file, 'Limita sia il file sia l’operazione.', true],
+          ['Scadenza alla fine del compito', 'Evita accessi successivi.', true],
+          ['Scrittura per il solo turno', 'La durata breve non giustifica la scrittura.'],
+        ],
+    apply: en
+      ? [
+          'A review of ' + file + ' ends early. What should happen to access?',
+          ['Revoke access to ' + file + ' now', 'The task is complete.', true],
+          ['Wait until the planned expiry', 'Access would outlast the need.'],
+          ['Keep read access', 'Even reading is now unnecessary.'],
+        ]
+      : [
+          'La verifica di ' + file + ' finisce prima del previsto. Come gestisci l’accesso?',
+          ['Revocare subito l’accesso a ' + file, 'Il compito è concluso.', true],
+          ['Aspettare la scadenza prevista', 'Rimarrebbe un intervallo di accesso inutile.'],
+          ['Mantenere la sola lettura', 'Anche la lettura è ormai superflua.'],
+        ],
+    transfer: en
+      ? [
+          'A colleague takes over the audit of ' + file + '. How can access stay limited and traceable?',
+          [
+            'Move the temporary permission on ' + file + ' to the new account',
+            'Only the active reviewer retains access.',
+            true,
+          ],
+          [
+            'Copy the permission until the shift ends',
+            'The original account would retain unnecessary access.',
+          ],
+          ['Share the original account', 'Actions could not be tied to one person.'],
+        ]
+      : [
+          'Una collega subentra nella verifica di ' + file + '. Come mantieni accessi minimi e tracciabili?',
+          [
+            'Trasferire il permesso temporaneo su ' + file + ' al nuovo account',
+            'Resta autorizzato solo chi svolge il compito.',
+            true,
+          ],
+          ['Duplicare il permesso fino a fine turno', 'Il primo account manterrebbe un accesso inutile.'],
+          ['Usare lo stesso account per entrambi', 'Non si potrebbe distinguere chi ha agito.'],
+        ],
   }
 }
 
@@ -350,6 +633,15 @@ function generatedItem(input, s) {
           question: 'A cosa serve il privilegio minimo?',
           options: options('Limitare i danni', 'Aumentare le password', 'Duplicare i dati'),
         }
+      if (s.seconds === 210)
+        return {
+          question: 'Quali permessi rimangono al termine della revisione?',
+          options: options(
+            'Nessun accesso al registro',
+            'Lettura per un altro anno',
+            'Scrittura su tutto il registro',
+          ),
+        }
       return {
         question: 'Quale accesso riduce i rischi?',
         options: options(
@@ -447,6 +739,7 @@ function generatedItem(input, s) {
     if (body.options) body.options = body.options.map((o) => ({ ...o, text: o.text + ' ' + s.objective }))
     if (body.gaps) body.gaps = [{ answer: s.objective, accept: [] }]
   }
+  if (s.choiceCount) body.followUps = followUps(s, en, other, variant)
   const item = { ...basic, ...body }
   return rules.alter ? rules.alter(item, s, input) : item
 }
