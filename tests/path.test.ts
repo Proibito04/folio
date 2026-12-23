@@ -177,6 +177,28 @@ test('a module gets lessons and exercises from the models chosen for each role',
   assert.equal(seen.length, 0)
 })
 
+test('the reasoning level follows each role and is left out when the model lacks it', async () => {
+  const models = await (await post({ action: 'models' })).json()
+  assert.deepEqual(
+    models.map((m: { efforts: string[] }) => m.efforts),
+    [
+      ['low', 'medium', 'high', 'max'],
+      ['low', 'medium'],
+    ],
+  )
+  const settings = { action: 'settings', book: 'b' }
+  assert.equal((await post({ ...settings, efforts: { teach: 'ultra' } })).status, 400)
+  assert.equal((await post({ ...settings, efforts: { teach: 'high', exercises: 'high' } })).status, 200)
+  // Changing another setting keeps the levels.
+  assert.equal((await post({ ...settings, lang: 'en' })).status, 200)
+  await generate.makeSkeleton('b', false)
+  await generate.makeModule('b', generate.readPath('b').modules[0].id, () => {})
+  assert.deepEqual(
+    seen.map((s: { kind: string; effort?: string }) => s.kind + ':' + s.effort),
+    ['skeleton:high', 'lesson:high', 'lesson:high', 'exercises:undefined', 'exercises:undefined'],
+  )
+})
+
 test('page images are used when accepted and dropped when the plan rejects them', async () => {
   generate.saveImage('slides', 3, new Uint8Array([0xff, 0xd8]))
   await generate.makeSkeleton('b', false)

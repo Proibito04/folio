@@ -5,6 +5,9 @@ import type { Exercise, GradeOutput, LessonContent, ReasonedExercise } from './p
 
 export type Role = 'teach' | 'exercises' | 'grade'
 export type Lang = 'it' | 'en'
+/** The levels the Responses API accepts. The catalogue also lists some that only work in Codex. */
+export const effortLevels = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Effort = (typeof effortLevels)[number]
 export interface PathObjective {
   id: string
   title: string
@@ -27,6 +30,8 @@ export interface StudyPath {
   /** When the student allowed Folio to send this course to the model. */
   consent?: string
   models: Partial<Record<Role, string>>
+  /** How long the model reasons. Without a level, OpenAI uses the model's default. */
+  efforts: Partial<Record<Role, Effort>>
   lang: Lang
   exam: string
   covered: string[]

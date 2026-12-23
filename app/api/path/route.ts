@@ -17,12 +17,13 @@ import {
   savedImages,
   startJob,
 } from '../../../lib/generate'
-import { isReasoned } from '../../../lib/path'
+import { effortLevels, isReasoned } from '../../../lib/path'
 import { followUp } from '../../../lib/path-schema'
 
 const book = z.string().min(1).max(100)
 const id = z.string().min(1).max(100)
 const model = z.string().max(100).optional()
+const effort = z.enum(effortLevels).optional()
 const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('consent'), book, value: z.boolean() }),
   z.object({
@@ -30,6 +31,7 @@ const action = z.discriminatedUnion('action', [
     book,
     lang: z.enum(['it', 'en']).optional(),
     models: z.object({ teach: model, exercises: model, grade: model }).optional(),
+    efforts: z.object({ teach: effort, exercises: effort, grade: effort }).optional(),
   }),
   z.object({ action: z.literal('models') }),
   z.object({ action: z.literal('skeleton'), book, extend: z.boolean() }),
@@ -81,7 +83,12 @@ export async function POST(req: Request) {
     if (body.action === 'consent')
       editPath(body.book, (p) => ({ ...p, consent: body.value ? new Date().toISOString() : undefined }))
     if (body.action === 'settings')
-      editPath(body.book, (p) => ({ ...p, lang: body.lang ?? p.lang, models: body.models ?? p.models }))
+      editPath(body.book, (p) => ({
+        ...p,
+        lang: body.lang ?? p.lang,
+        models: body.models ?? p.models,
+        efforts: body.efforts ?? p.efforts,
+      }))
     if (body.action === 'edit') {
       const path = readPath(body.book)
       const removed = path.modules.filter((m) => !body.modules.some((k) => k.id === m.id))

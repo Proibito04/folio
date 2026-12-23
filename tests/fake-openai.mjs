@@ -198,7 +198,7 @@ export function reply(body) {
           : 'grade'
   const repair = text.includes('Your previous reply was rejected')
   const input = JSON.parse(text.split('\n\nYour previous reply')[0])
-  seen.push({ kind, model: body.model, images, input, repair })
+  seen.push({ kind, model: body.model, effort: body.reasoning?.effort, images, input, repair })
   if (images && rules.rejectImages)
     return Response.json({ error: { code: 'subscription_sharing_unsupported_capability' } }, { status: 400 })
   if (
@@ -223,6 +223,7 @@ export function connect(directory) {
   writeFileSync(file, JSON.stringify({ host: 'urn:test', accounts: [account], active: 0 }), { mode: 0o600 })
 }
 
+const levels = (...efforts) => efforts.map((effort) => ({ effort, description: '' }))
 const realFetch = globalThis.fetch
 export function install() {
   globalThis.fetch = async (input, init) => {
@@ -230,8 +231,19 @@ export function install() {
     if (url.endsWith('api.openai.com/v1/models'))
       return Response.json({
         models: [
-          { slug: 'big', display_name: 'Big', visibility: 'list' },
-          { slug: 'small', display_name: 'Small', visibility: 'list' },
+          {
+            slug: 'big',
+            display_name: 'Big',
+            visibility: 'list',
+            // The API rejects "ultra", even though the real catalogue lists it.
+            supported_reasoning_levels: levels('low', 'medium', 'high', 'max', 'ultra'),
+          },
+          {
+            slug: 'small',
+            display_name: 'Small',
+            visibility: 'list',
+            supported_reasoning_levels: levels('low', 'medium'),
+          },
         ],
       })
     if (url.endsWith('api.openai.com/v1/responses')) return reply(JSON.parse(init.body))

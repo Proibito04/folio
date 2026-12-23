@@ -20,7 +20,15 @@ import {
 import type { Contents, Job, Lang, PartContent, PathModule, PathPart, Role, StudyPath } from './path'
 import type { Course, Page, Ref, Source, Workspace } from './types'
 
-const emptyPath: StudyPath = { models: {}, lang: 'it', exam: '', covered: [], skipped: [], modules: [] }
+const emptyPath: StudyPath = {
+  models: {},
+  efforts: {},
+  lang: 'it',
+  exam: '',
+  covered: [],
+  skipped: [],
+  modules: [],
+}
 
 export function courseOf(book: string): Course {
   const row = database().prepare('SELECT data FROM state WHERE id=1').get()
@@ -106,9 +114,12 @@ async function call(
   images: Image[],
   signal?: AbortSignal,
 ) {
+  const effort = path.efforts[role]
+  // Deep reasoning on a whole lesson can take longer than the usual seven minutes.
+  const timeout = effort && ['high', 'xhigh', 'max'].includes(effort) ? 1200000 : 420000
   for (let attempt = 0; ; attempt++) {
     try {
-      const options = { model: path.models[role], images, timeout: 420000, signal }
+      const options = { model: path.models[role], effort, images, timeout, signal }
       return (await infer(instructions, input, options)).text
     } catch (error) {
       if (!(error instanceof InferError)) throw error

@@ -25,6 +25,7 @@ import {
   partReviewDay,
   reviewExercises,
   type Contents,
+  type Effort,
   type Job,
   type PathModule,
   type Role,
@@ -730,6 +731,13 @@ const roles: Record<Role, string> = {
   exercises: 'Domande ed esercizi',
   grade: 'Correzione delle risposte',
 }
+const effortNames: Record<Effort, string> = {
+  low: 'Basso',
+  medium: 'Medio',
+  high: 'Alto',
+  xhigh: 'Molto alto',
+  max: 'Massimo',
+}
 function PathSettings({
   actions,
   path,
@@ -743,7 +751,7 @@ function PathSettings({
   close: () => void
   restart?: () => void
 }) {
-  const [models, setModels] = useState<{ slug: string; name: string }[]>()
+  const [models, setModels] = useState<{ slug: string; name: string; efforts: Effort[] }[]>()
   const [problem, setProblem] = useState('')
   useEffect(() => {
     if (actions.ai)
@@ -754,28 +762,61 @@ function PathSettings({
   return (
     <Modal title="Impostazioni IA" close={close}>
       <div className="stack" lang="it">
-        {(Object.keys(roles) as Role[]).map((role) => (
-          <label key={role}>
-            {roles[role]}
-            <select
-              disabled={!models}
-              value={models?.some((m) => m.slug === path.models[role]) ? path.models[role] : ''}
-              onChange={(e) =>
-                void act({
-                  action: 'settings',
-                  models: { ...path.models, [role]: e.target.value || undefined },
-                })
-              }
-            >
-              <option value="">Predefinito{models?.[0] ? ' · ' + models[0].name : ''}</option>
-              {models?.map((m) => (
-                <option key={m.slug} value={m.slug}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ))}
+        {(Object.keys(roles) as Role[]).map((role) => {
+          // An unavailable model falls back to the first one, as it does on the server.
+          const model = models?.find((m) => m.slug === path.models[role])
+          const levels = (model ?? models?.[0])?.efforts ?? []
+          const effort = path.efforts[role]
+          return (
+            <fieldset key={role} className={styles.role}>
+              <legend>{roles[role]}</legend>
+              <label>
+                Modello
+                <select
+                  disabled={!models}
+                  value={model?.slug ?? ''}
+                  onChange={(e) =>
+                    void act({
+                      action: 'settings',
+                      models: { ...path.models, [role]: e.target.value || undefined },
+                    })
+                  }
+                >
+                  <option value="">Predefinito{models?.[0] ? ' · ' + models[0].name : ''}</option>
+                  {models?.map((m) => (
+                    <option key={m.slug} value={m.slug}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Ragionamento
+                <select
+                  disabled={!levels.length}
+                  value={effort && levels.includes(effort) ? effort : ''}
+                  onChange={(e) =>
+                    void act({
+                      action: 'settings',
+                      efforts: { ...path.efforts, [role]: e.target.value || undefined },
+                    })
+                  }
+                >
+                  <option value="">Predefinito</option>
+                  {levels.map((level) => (
+                    <option key={level} value={level}>
+                      {effortNames[level]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </fieldset>
+          )
+        })}
+        <p className="small">
+          Un ragionamento più alto può migliorare il risultato, ma richiede più tempo e consuma di più il
+          piano ChatGPT.
+        </p>
         {problem && <p role="alert">{problem}</p>}
         <hr />
         {path.consent && (

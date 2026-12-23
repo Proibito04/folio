@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { dir } from './local'
+import { effortLevels, type Effort } from './path'
 
 const issuer = 'https://auth.openai.com'
 const endpoint = issuer + '/api/accounts/'
@@ -282,6 +283,14 @@ function deadline(ms: number, signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(ms)
   return signal ? AbortSignal.any([signal, timeout]) : timeout
 }
+interface Model {
+  visibility: string
+  slug: string
+  display_name?: string
+  supported_reasoning_levels?: { effort: string }[]
+}
+const effortsOf = (model: Model) =>
+  effortLevels.filter((level) => model.supported_reasoning_levels?.some((l) => l.effort === level))
 async function catalog(headers: Record<string, string>, signal?: AbortSignal) {
   const response = await fetch(resource + '/models', {
     headers,
@@ -289,18 +298,23 @@ async function catalog(headers: Record<string, string>, signal?: AbortSignal) {
     signal: deadline(15000, signal),
   })
   if (!response.ok) throw Error('Could not access models. Reconnect or check workspace permissions.')
-  const { models = [] }: { models?: { visibility: string; slug: string; display_name?: string }[] } =
-    await response.json()
+  const { models = [] }: { models?: Model[] } = await response.json()
   // Keep the server's order. The first listed model is the default.
   return models.filter((m) => m.visibility === 'list')
 }
 export async function listModels() {
-  return (await catalog(await access())).map((m) => ({ slug: m.slug, name: m.display_name || m.slug }))
+  return (await catalog(await access())).map((m) => ({
+    slug: m.slug,
+    name: m.display_name || m.slug,
+    efforts: effortsOf(m),
+  }))
 }
 
 interface InferOptions {
   /** Used only while the connected account still offers it. */
   model?: string
+  /** Used only if the model supports it. */
+  effort?: Effort
   /** JPEG pages as data URLs. */
   images?: { label: string; url: string }[]
   timeout?: number
@@ -310,8 +324,10 @@ export async function infer(instructions: string, input: string, options: InferO
   options.signal?.throwIfAborted()
   const headers = await access()
   const models = await catalog(headers, options.signal)
-  const model = (models.find((m) => m.slug === options.model) ?? models[0])?.slug
-  if (!model) throw Error('No models are available in this workspace.')
+  const chosen = models.find((m) => m.slug === options.model) ?? models[0]
+  if (!chosen) throw Error('No models are available in this workspace.')
+  const model = chosen.slug
+  const effort = effortsOf(chosen).find((level) => level === options.effort)
   const content = options.images?.length
     ? [
         { type: 'input_text', text: input },
@@ -327,6 +343,7 @@ export async function infer(instructions: string, input: string, options: InferO
     body: JSON.stringify({
       model,
       instructions,
+      ...(effort ? { reasoning: { effort } } : {}),
       input: [{ role: 'user', content }],
       store: false,
       stream: true,

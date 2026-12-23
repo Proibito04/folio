@@ -75,6 +75,7 @@ beforeEach(() => {
       ...p,
       consent: '2026-12-22',
       models: { exercises: 'small' },
+      efforts: { teach: 'high' },
       covered: [id + '-pdf'],
       modules: [{ id: 'm', title: 'Module', goal: '', parts: [] }],
     }))
@@ -151,6 +152,7 @@ test('starting over keeps settings, materials and permission but nothing studied
   const path = generate.readPath('one')
   assert.deepEqual([path.modules, path.covered, path.consent], [[], [], '2026-12-22'])
   assert.equal(path.models.exercises, 'small')
+  assert.equal(path.efforts.teach, 'high')
   assert.deepEqual(Object.keys(generate.readContents('one')), [])
   assert.deepEqual(Object.keys(generate.readContents('two')), ['two-part'])
   assert.deepEqual([count('files'), count('images')], [2, 2])

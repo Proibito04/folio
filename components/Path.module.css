@@ -604,7 +604,28 @@
 .correction s {
   color: light-dark(#7a6a63, #b5a49c);
 }
+.role {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.role legend {
+  padding: 0 0 9px;
+  font-weight: 580;
+}
+.role label {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 460;
+}
 @media (max-width: 710px) {
+  .role {
+    grid-template-columns: minmax(0, 1fr) 145px;
+  }
   .sheet {
     padding: 24px 19px;
   }

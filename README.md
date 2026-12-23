@@ -95,7 +95,7 @@ The sample explanations and examples were written for the MVP. Page 27 and 32 ar
 7. **Revisit English mistakes.** When a correction is available, **Errori di inglese** on Today and Percorso lists the original phrase, the correction and the reason. Expand an entry to compare the full answer with the rewritten version. Corrections stay with the course’s answer history, including earlier tries.
 8. **Review.** A completed lesson turns green. Amber takes priority when a review is due or a mistake is still open. The row shows when to review it. The weakest exercise of the day counts for its topic, and mistakes you were sure about come back first.
 
-Models only return JSON, defined in [lib/path-schema.ts](lib/path-schema.ts). The lesson model leaves placeholders that say what to verify, and the exercise model fills them. Choose a model for lessons, exercises and grading in **Impostazioni IA**. Prompts are in [lib/prompts.ts](lib/prompts.ts). Generation runs inside the server process: after a restart, finished parts are kept and the others can be requested again.
+Models only return JSON, defined in [lib/path-schema.ts](lib/path-schema.ts). The lesson model leaves placeholders that say what to verify, and the exercise model fills them. Choose a model and a reasoning level for lessons, exercises and grading in **Impostazioni IA**. The levels offered are the ones the account’s model catalogue lists and the Responses API accepts. Prompts are in [lib/prompts.ts](lib/prompts.ts). Generation runs inside the server process: after a restart, finished parts are kept and the others can be requested again.
 
 ## How scheduling works
 
