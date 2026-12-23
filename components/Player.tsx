@@ -383,6 +383,9 @@ export function Player({
             <div className="eyebrow">Lettura · fino a {meta ? Math.round(meta.seconds / 60) : 15} min</div>
             <h1>{part?.title}</h1>
             <LessonView
+              actions={actions}
+              part={part}
+              showExample={place.parts.length === 1}
               optionalBlocks={part ? optionalBlocks(book.course, part, contents[step.part]) : undefined}
               lesson={contents[step.part].lesson}
               id={'l-' + step.part}

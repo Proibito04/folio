@@ -10,7 +10,7 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - [x] M2 · Sessioni da 50 e 90 minuti, lingua, esercizi e varianti.
 - [x] M3 · Ripassi separati e verifica rapida con vincolo giornaliero.
 - [x] M4 · Correzione inglese indipendente, modelli e gestione degli errori.
-- [ ] M5 · Evidenziazioni e note su testo, lezioni e PDF.
+- [x] M5 · Evidenziazioni e note su testo, lezioni e PDF.
 - [ ] M6 · Conversazioni ancorate e verifica del contesto.
 - [ ] M7 · Statistiche di ritenzione e accesso alle attività.
 - [ ] M8 · Pilota, regressioni, verifica visiva e rapporto.
@@ -28,3 +28,4 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - M2. TypeScript e 116 test superati. Fixture dei due formati con 540 secondi di pratica di base, varianti, casi ridotti, ricaricamento e scadenza. La correzione di inglese resta separata nel passo M4.
 - M3. TypeScript e 122 test superati. Vincolo giornaliero e controllo sul server del risultato, dei suggerimenti e della scadenza. La verifica in browser copre errore, successo e ripasso senza richieste al modello.
 - M4. TypeScript e 131 test superati. Risposta immutabile, blocco delle richieste duplicate, identificazione per tentativo e salvataggi fuori ordine. Confronto su fixture in docs/generation.md.
+- M5. TypeScript e 136 test superati. Playwright verifica citazioni ripetute, tastiera, zoom, tema, modifica, salto e ricaricamento senza inviare note al modello.

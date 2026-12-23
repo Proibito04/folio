@@ -114,6 +114,7 @@ export interface Review {
 }
 export interface Course {
   scopes?: import('./scope').ScopeState
+  annotations?: import('./annotations').Annotation[]
   name: string
   examDate: string
   minutes: number

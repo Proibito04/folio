@@ -6,6 +6,9 @@ import type { Page, SourceKind, Ref } from '../lib/types'
 import { importSource, correctPage, textPages, type Suggestion } from '../lib/materials'
 import { extractPDF } from '../lib/pdf'
 import { Modal, Send } from './Common'
+import { Annotatable } from './Annotations'
+import { PdfPage } from './PdfPage'
+import type { Passage } from '../lib/annotations'
 
 export const kinds: Record<SourceKind, string> = {
   notes: 'Slides or notes',
@@ -363,7 +366,7 @@ export function ViewSource({
   close,
 }: {
   actions: Actions
-  initial: Ref
+  initial: Ref & { annotationId?: string }
   close: () => void
 }) {
   const { course } = actions.book
@@ -376,6 +379,14 @@ export function ViewSource({
   if (!page) return null
   const pdf = '/api/file?id=' + encodeURIComponent(source.id) + '#page=' + number
   const questions = source.questions.filter((q) => q.page === number)
+  const passage = (key: 'source' | 'pdf'): Passage => ({
+    key,
+    label: source.name + ' · ' + (source.pdf || source.sample ? 'p. ' : '¶ ') + number,
+    location: { surface: key, sourceId: source.id, page: number },
+    text: page.text,
+  })
+  const passages = [passage('source')]
+  if (source.pdf && page.text.trim()) passages.push(passage('pdf'))
   function change(n: number) {
     setValue(undefined)
     setNumber(n)
@@ -419,15 +430,28 @@ export function ViewSource({
             </button>
           </div>
         </div>
-        {source.pdf && (
-          <>
-            <iframe key={pdf} src={pdf} title={'Source page ' + number} />
-            <a className="link" href={pdf} target="_blank" rel="noreferrer">
-              Open original PDF <ArrowUpRight size={16} />
-            </a>
-          </>
-        )}
-        {page.text && <div className="inset prose">{page.text}</div>}
+        <Annotatable
+          actions={actions}
+          passages={passages}
+          key={number}
+          initial={initial.page === number ? initial.annotationId : undefined}
+        >
+          <div className="stack">
+            {source.pdf && (
+              <>
+                <PdfPage url={pdf} page={number} />
+                <a className="link" href={pdf} target="_blank" rel="noreferrer">
+                  Open original PDF <ArrowUpRight size={16} />
+                </a>
+              </>
+            )}
+            {page.text && (
+              <div className="inset prose" data-passage="source">
+                {page.text}
+              </div>
+            )}
+          </div>
+        </Annotatable>
         {page.needsAttention && !page.details && (
           <p className="warning">{page.reason} Grading needs readable evidence.</p>
         )}

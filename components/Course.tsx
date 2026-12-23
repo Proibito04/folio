@@ -23,6 +23,7 @@ import { reconcile } from '../lib/materials'
 import { estimatedMinutes, examStats, statusFor, inScope } from '../lib/planner'
 import { Modal, References } from './Common'
 import { LanguageReview } from './English'
+import { AnnotationIndex } from './Annotations'
 import { kinds } from './Materials'
 
 export function CourseForm({
@@ -789,6 +790,7 @@ export function CoursePage(actions: Actions & { showMock: () => void }) {
               </button>
             )
           })}
+          <AnnotationIndex actions={actions} />
           <button className="link" onClick={history}>
             <HistoryIcon size={16} />
             Study history

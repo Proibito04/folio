@@ -1,6 +1,10 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useMemo, type ReactNode } from 'react'
 import { AlertTriangle, BookMarked, Lightbulb } from 'lucide-react'
 import type { Block, LessonContent, Slot } from '../lib/path-schema'
+import type { Actions } from '../lib/client'
+import { lessonPassages } from '../lib/annotations'
+import type { PathPart } from '../lib/path'
+import { Annotatable } from './Annotations'
 import styles from './Path.module.css'
 
 /** Bold, code, paragraphs and lists. Anything else stays plain text. */
@@ -295,94 +299,125 @@ const Beyond = ({ block }: { block: { beyond?: boolean } }) =>
 
 export function LessonView({
   lesson,
+  actions,
   optionalBlocks,
+  showExample = false,
+  part,
   id,
   check,
 }: {
   lesson: LessonContent
+  actions?: Actions
   optionalBlocks?: Set<number>
+  showExample?: boolean
+  part?: PathPart
   id: string
   check: (slot: Slot) => ReactNode
 }) {
-  return (
+  const passages = useMemo(() => (part ? lessonPassages(part, lesson) : []), [part, lesson])
+  const content = (
     <div className={styles.lesson}>
-      {lesson.blocks.map((block, i) => {
-        const key = id + '-' + i
-        if (block.type === 'check') return <Fragment key={key}>{check(block.slot)}</Fragment>
-        if (block.type === 'text')
-          return (
-            <section key={key}>
-              {block.title && <h2>{block.title}</h2>}
-              <Beyond block={block} />
-              <Rich text={block.text} />
-            </section>
-          )
-        if (block.type === 'definition')
-          return (
-            <section key={key} className={styles.definition}>
-              <div className="spread wrap">
-                <strong className="row">
-                  <BookMarked size={17} />
-                  {block.term}
-                </strong>
+      {lesson.blocks
+        .map((block, i) => {
+          const key = id + '-' + i
+          if (block.type === 'check') return <Fragment key={key}>{check(block.slot)}</Fragment>
+          if (block.type === 'text')
+            return (
+              <section key={key} data-passage={i}>
+                {block.title && <h2>{block.title}</h2>}
                 <Beyond block={block} />
-              </div>
-              <Rich text={block.text} />
-            </section>
-          )
-        if (block.type === 'example' || block.type === 'pitfall')
+                <Rich text={block.text} />
+              </section>
+            )
+          if (block.type === 'definition')
+            return (
+              <section key={key} data-passage={i} className={styles.definition}>
+                <div className="spread wrap">
+                  <strong className="row">
+                    <BookMarked size={17} />
+                    {block.term}
+                  </strong>
+                  <Beyond block={block} />
+                </div>
+                <Rich text={block.text} />
+              </section>
+            )
+          if (block.type === 'example' || block.type === 'pitfall')
+            return (
+              <section
+                key={key}
+                data-passage={i}
+                className={block.type === 'example' ? styles.example : styles.pitfall}
+              >
+                <div className="spread wrap">
+                  <strong className="row">
+                    {block.type === 'example' ? <Lightbulb size={18} /> : <AlertTriangle size={18} />}
+                    {block.type === 'example' ? block.title : 'Attenzione a non confonderti'}
+                  </strong>
+                  <Beyond block={block} />
+                </div>
+                <Rich text={block.text} />
+              </section>
+            )
           return (
-            <section key={key} className={block.type === 'example' ? styles.example : styles.pitfall}>
-              <div className="spread wrap">
-                <strong className="row">
-                  {block.type === 'example' ? <Lightbulb size={18} /> : <AlertTriangle size={18} />}
-                  {block.type === 'example' ? block.title : 'Attenzione a non confonderti'}
-                </strong>
+            <figure key={key} data-passage={i}>
+              <figcaption className="spread wrap">
+                <strong>{block.title}</strong>
                 <Beyond block={block} />
-              </div>
-              <Rich text={block.text} />
-            </section>
-          )
-        return (
-          <figure key={key}>
-            <figcaption className="spread wrap">
-              <strong>{block.title}</strong>
-              <Beyond block={block} />
-            </figcaption>
-            {block.type === 'table' ? (
-              <div className={styles.table}>
-                <table>
-                  <thead>
-                    <tr>
-                      {block.columns.map((c, j) => (
-                        <th key={j}>{c}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {block.rows.map((row, j) => (
-                      <tr key={j}>
-                        {block.columns.map((_, k) => (
-                          <td key={k}>
-                            <Rich text={row[k] ?? ''} />
-                          </td>
+              </figcaption>
+              {block.type === 'table' ? (
+                <div className={styles.table}>
+                  <table>
+                    <thead>
+                      <tr>
+                        {block.columns.map((c, j) => (
+                          <th key={j}>{c}</th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : block.type === 'code' ? (
-              <pre>{block.code}</pre>
-            ) : block.type === 'flow' ? (
-              <Flow block={block} id={key} />
-            ) : (
-              <Sequence block={block} id={key} />
-            )}
-          </figure>
-        )
-      }).map((node,i)=>optionalBlocks?.has(i)?<details key={i}><summary>Approfondisci</summary>{node}</details>:node)}
-      <section className={styles.summary}>
+                    </thead>
+                    <tbody>
+                      {block.rows.map((row, j) => (
+                        <tr key={j}>
+                          {block.columns.map((_, k) => (
+                            <td key={k}>
+                              <Rich text={row[k] ?? ''} />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : block.type === 'code' ? (
+                <pre>{block.code}</pre>
+              ) : block.type === 'flow' ? (
+                <Flow block={block} id={key} />
+              ) : (
+                <Sequence block={block} id={key} />
+              )}
+            </figure>
+          )
+        })
+        .map((node, i) =>
+          optionalBlocks?.has(i) ? (
+            <details key={id + '-' + i}>
+              <summary>Approfondisci · facoltativo</summary>
+              {node}
+            </details>
+          ) : (
+            node
+          ),
+        )}
+      {lesson.workedExample && (
+        <details open={showExample}>
+          <summary>Esempio svolto · facoltativo</summary>
+          <section className={styles.example} data-passage="example">
+            <strong>{lesson.workedExample.title}</strong>
+            <Rich text={lesson.workedExample.text} />
+          </section>
+        </details>
+      )}
+      <section className={styles.summary} data-passage="summary">
         <strong>Da ricordare</strong>
         <ul>
           {lesson.summary.map((s, i) => (
@@ -393,5 +428,12 @@ export function LessonView({
         </ul>
       </section>
     </div>
+  )
+  return actions && part ? (
+    <Annotatable actions={actions} passages={passages}>
+      {content}
+    </Annotatable>
+  ) : (
+    content
   )
 }

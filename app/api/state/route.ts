@@ -1,3 +1,4 @@
+import { annotationList } from '../../../lib/annotation-schema'
 import { readContents } from '../../../lib/generate'
 import { validQuickSave } from '../../../lib/review'
 import { scopeState } from '../../../lib/scope-schema'
@@ -48,10 +49,7 @@ interface Save {
 
 // Check both save formats. A pause can arrive while a full answer save is queued.
 // Older sessions without a pause flag are still active.
-const lesson = z.object({
-  id: z.string().min(1),
-  paused: z.boolean().optional(),
-})
+const lesson = z.object({ id: z.string().min(1), paused: z.boolean().optional() })
 const seconds = z.number().nonnegative()
 const unique = (values: { id: string }[]) => new Set(values.map((s) => s.id)).size === values.length
 const plan = z
@@ -69,7 +67,7 @@ const plan = z
   .refine(unique)
 const timing = z.record(z.string(), seconds)
 const checkpoint = z.object({
-  course: z.object({ scopes: scopeState.optional() }).optional(),
+  course: z.object({ annotations: annotationList.optional(), scopes: scopeState.optional() }).optional(),
   runs: z
     .array(
       z.object({

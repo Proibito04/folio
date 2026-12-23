@@ -1,0 +1,146 @@
+.surface {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.notes {
+  min-width: 0;
+  max-width: 100%;
+}
+.note {
+  display: grid;
+  gap: 7px;
+  padding: 14px 0;
+  border-top: 1px solid var(--edge);
+}
+.toolbar {
+  position: fixed;
+  z-index: 20;
+  bottom: max(75px, 10dvh);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  padding: 7px;
+  gap: 6px;
+  align-items: center;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  box-shadow: 0 5px 25px #0f292229;
+  border-radius: 17px;
+  max-width: 92vw;
+}
+.toolbar button {
+  padding: 0 12px;
+}
+.quote,
+.swatch {
+  color: var(--ink);
+  margin: 0;
+  border-radius: 9px;
+  padding: 9px 11px;
+}
+.quote {
+  white-space: pre-wrap;
+  max-height: 23dvh;
+  overflow: auto;
+}
+.swatch {
+  border: 2px solid transparent;
+  min-height: 40px;
+  font-size: 14px;
+}
+.swatch[aria-pressed='true'] {
+  border-color: var(--green);
+  font-weight: 650;
+}
+.quote[data-colour='yellow'],
+.swatch[data-colour='yellow'] {
+  background-color: light-dark(#ffe27bb0, #9d7c2999);
+}
+.surface :global(::highlight(folio-yellow)) {
+  background-color: light-dark(#ffe27bb0, #9d7c2999);
+  text-decoration: underline;
+}
+.quote[data-colour='mint'],
+.swatch[data-colour='mint'] {
+  background-color: light-dark(#91e2bcb3, #40886899);
+}
+.surface :global(::highlight(folio-mint)) {
+  background-color: light-dark(#91e2bcb3, #40886899);
+  text-decoration: underline;
+}
+.quote[data-colour='blue'],
+.swatch[data-colour='blue'] {
+  background-color: light-dark(#aad9ffb3, #4a77b999);
+}
+.surface :global(::highlight(folio-blue)) {
+  background-color: light-dark(#aad9ffb3, #4a77b999);
+  text-decoration: underline;
+}
+.quote[data-colour='rose'],
+.swatch[data-colour='rose'] {
+  background-color: light-dark(#ffb5d3b3, #a54b7b99);
+}
+.surface :global(::highlight(folio-rose)) {
+  background-color: light-dark(#ffb5d3b3, #a54b7b99);
+  text-decoration: underline;
+}
+.pdf {
+  margin-top: 8px;
+  overflow: auto;
+  max-height: 60dvh;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.pdf p {
+  padding: 14px;
+}
+.frame {
+  position: relative;
+  transform-origin: 0 0;
+}
+.frame canvas {
+  display: block;
+}
+.pdf > div {
+  position: relative;
+  overflow: clip;
+}
+/* TextLayer runs use the scale and font variables set by PDF.js. */
+.layer {
+  position: absolute;
+  inset: 0;
+  line-height: 1;
+  overflow: clip;
+  color-scheme: only light;
+  mix-blend-mode: multiply;
+  transform-origin: 0 0;
+  text-size-adjust: none;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+.layer span,
+.layer br {
+  position: absolute;
+  color: transparent;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: pre;
+  transform-origin: 0 0;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.layer span::selection {
+  color: transparent;
+  background-color: #4677ec66;
+}
+.layer[data-main-rotation='90'] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.layer[data-main-rotation='180'] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.layer[data-main-rotation='270'] {
+  transform: rotate(270deg) translateX(-100%);
+}
