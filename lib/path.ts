@@ -1,8 +1,9 @@
-import { studySubmission } from './session'
+import { requiredStudy, studySubmission } from './session'
+import { compatibleAttempt } from './scope'
 import { reconcile } from './materials'
 import { reviewPriority, statusFor } from './planner'
 import type { Attempt, Course, Objective, Ref, Response } from './types'
-import type { Exercise, GradeOutput, LessonContent, ReasonedExercise } from './path-schema'
+import type { Exercise, GradeOutput, LessonContent, ReasonedExercise, Slot } from './path-schema'
 
 export type Role = 'teach' | 'exercises' | 'grade'
 export type Lang = 'it' | 'en'
@@ -23,6 +24,7 @@ export interface PathPart {
 }
 export interface Generation {
   version: 2
+  slots?: Record<string, Slot[]>
   lang: Lang
   parts: string[]
 }
@@ -118,8 +120,12 @@ export function stepsFor(parts: string[], contents: Contents): Step[] {
 }
 
 export function partProgress(part: string, contents: Contents, course: Course) {
-  const practice = contents[part]?.exercises.filter((e) => !e.quick) ?? []
-  const answered = new Set(course.attempts.filter(studySubmission).map((a) => a.exerciseId))
+  const practice = contents[part]?.exercises.filter(requiredStudy) ?? []
+  const answered = new Set(
+    course.attempts
+      .filter((a) => studySubmission(a) && compatibleAttempt(course, a))
+      .map((a) => a.exerciseId),
+  )
   const done = practice.filter((e) => answered.has(e.id)).length
   return { done, total: practice.length, complete: practice.length > 0 && done === practice.length }
 }

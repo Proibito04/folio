@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { infer, InferError } from './auth'
 import { database } from './local'
 import { shuffleOptions } from './choices'
+import { compatible, effectiveScope } from './scope'
 import { repairSymbols } from './materials'
 import { clarificationPrompt, exercisesPrompt, gradePrompt, lessonPrompt, skeletonPrompt } from './prompts'
 import {
@@ -478,6 +479,18 @@ function exercisePages(book: string, exercise: Exercise) {
   })
 }
 
+/** Re-read both the approved scope and consent on the server. Nothing in
+ * the submitted draft can change the rubric or opt a question back in. */
+function exerciseScope(book: string, exercise: Exercise) {
+  const course = courseOf(book)
+  if (!readPath(book).consent || !compatible(course, exercise))
+    throw Error('Questa domanda non è più attiva. Ricarica la lezione.')
+  return {
+    ...effectiveScope(course, exercise.objectiveId),
+    linked: exercise.linkedObjectiveId ? effectiveScope(course, exercise.linkedObjectiveId) : undefined,
+  }
+}
+
 export async function clarifyAnswer(book: string, exercise: Exercise, input: FollowUp, signal?: AbortSignal) {
   const english = input.review?.lang === 'en' && 'questionEn' in exercise
   // Keep the solution and the grading key out of a hint before a retry.
@@ -488,6 +501,7 @@ export async function clarifyAnswer(book: string, exercise: Exercise, input: Fol
     clarificationPrompt('it'),
     {
       ...input,
+      scope: exerciseScope(book, exercise),
       exercise: {
         question: english ? exercise.questionEn : exercise.question,
         context: english ? exercise.contextEn || exercise.context : exercise.context,
@@ -526,6 +540,7 @@ export async function gradeReasoned(
   truth?: boolean,
   signal?: AbortSignal,
 ) {
+  const scope = exerciseScope(book, exercise)
   const english = lang === 'en'
   const grade = await ask(
     gradeOutput,
@@ -533,6 +548,7 @@ export async function gradeReasoned(
     readPath(book),
     gradePrompt,
     {
+      scope,
       answerLanguage: lang,
       question: english ? exercise.questionEn : exercise.question,
       context: english ? exercise.contextEn : exercise.context,
@@ -546,6 +562,8 @@ export async function gradeReasoned(
     },
     { signal },
   )
+  if (JSON.stringify(exerciseScope(book, exercise)) !== JSON.stringify(scope))
+    throw Error('La profondità è cambiata. Verifica di nuovo la risposta.')
   return english ? grade : { ...grade, english: undefined }
 }
 

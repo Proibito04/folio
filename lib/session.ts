@@ -1,3 +1,4 @@
+import { scopedContents, requiresApplication } from './scope'
 import type { Contents } from './path'
 import type { Exercise } from './path-schema'
 import type { Attempt, Course, Place, PlanStep, Run } from './types'
@@ -37,10 +38,12 @@ export function buildPlan(
   }))
   const work = ready.flatMap((part) =>
     contents[part].exercises
-      .filter((e) => !remaining || !answered.has(e.id))
+      .filter((e) => !remaining || (requiredStudy(e) && !answered.has(e.id)))
       .map((e) => questionStep(e, part)),
   )
-  return remaining ? work.filter((s) => s.phase !== 'inline') : [...reading, ...work]
+  return remaining
+    ? work.map((s) => (s.phase === 'inline' ? { ...s, phase: 'practice' as const } : s))
+    : [...reading, ...work]
 }
 
 export function startPlace(
@@ -60,7 +63,7 @@ export function startPlace(
           const e = all.find((e) => e.id === id)
           return e ? [questionStep(e, undefined, true)] : []
         })
-  return { ...place, plan, minutes, startedAt: now, timing: {} }
+  return { ...place, plan, remaining, minutes, startedAt: now, timing: {} }
 }
 
 /** Exactly one bucket gets each delta, including feedback. Wall time never accrues here. */
@@ -119,4 +122,74 @@ export function itemIdentity(e: Exercise) {
     fingerprint: normal(e.question + (e.type === 'cloze' ? ' ' + e.text : '')),
     answerSet: answers.length ? answers.map(normal).sort().join('|') : undefined,
   }
+}
+
+/** Re-evaluate only on a scope edit, explicit undo or arrival of a requested
+ * replacement. Anchor the cursor and typed work to ids, even while retired. */
+export function reconcilePlan(course: Course, place: Place, raw: Contents): Place {
+  const contents = scopedContents(course, raw)
+  const before = place.plan ?? startPlace(place, raw, course, place.parts.length * 30).plan!
+  const current = visibleSteps(before)[place.step]
+  const inputs = { ...place.inputs }
+  if (current?.exerciseId && place.draft !== undefined)
+    inputs[current.exerciseId] = { ...inputs[current.exerciseId], draft: place.draft }
+  const undo = !course.scopes?.undo && place.previousPlan
+  let plan: PlanStep[]
+  if (undo) plan = undo.plan
+  else if (place.kind === 'review') {
+    const allowed = new Set(Object.values(contents).flatMap((c) => c.exercises.map((e) => e.id)))
+    plan = before.filter((s) => s.exerciseId && allowed.has(s.exerciseId))
+  } else {
+    plan = buildPlan(place.parts, place.minutes ?? 30, contents, course.attempts, place.remaining)
+    for (const part of place.parts) {
+      const ids = new Set(raw[part]?.exercises.map((e) => e.objectiveId))
+      for (const objectiveId of ids) {
+        if (!course.scopes?.objectives[objectiveId] && !course.scopes?.reports.length) continue
+        const hasCore = contents[part]?.exercises.some(
+          (e) =>
+            e.objectiveId === objectiveId &&
+            requiredStudy(e) &&
+            (!requiresApplication(course, objectiveId) || e.skill === 'apply'),
+        )
+        if (!hasCore) {
+          const last = plan.findLastIndex((s) => s.part === part)
+          plan.splice(last < 0 ? plan.length : last + 1, 0, {
+            id: 'pending:' + objectiveId,
+            part,
+            objectiveId,
+            phase: 'pending',
+            required: true,
+            seconds: 0,
+          })
+        }
+      }
+    }
+  }
+  const visible = visibleSteps(plan)
+  const match = visible.findIndex((s) => s.id === (undo ? undo.id : current?.id))
+  const alternative = visible.findIndex(
+    (s) =>
+      s.objectiveId === current?.objectiveId &&
+      s.exerciseId &&
+      !course.attempts.some((a) => a.sessionId === place.id && a.exerciseId === s.exerciseId),
+  )
+  const step = Math.max(
+    0,
+    match >= 0 ? match : alternative >= 0 ? alternative : Math.min(place.step, visible.length - 1),
+  )
+  const id = visible[step]?.exerciseId
+  return {
+    ...place,
+    plan,
+    step,
+    inputs,
+    draft: id ? inputs[id]?.draft : undefined,
+    inlineId: plan.some((s) => s.exerciseId === place.inlineId) ? place.inlineId : undefined,
+    stepStarted: match >= 0 ? place.stepStarted : place.seconds,
+    previousPlan: undo ? undefined : { plan: before, id: current?.id },
+    exercises: place.kind === 'review' ? plan.flatMap((s) => s.exerciseId ?? []) : place.exercises,
+  }
+}
+export function requiredStudy(e: Exercise) {
+  return (!e.purpose || e.purpose === 'core' || e.purpose === 'inline') && (e.required ?? !e.quick)
 }

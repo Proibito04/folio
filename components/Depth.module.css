@@ -1,0 +1,58 @@
+.row {
+  display: grid;
+  gap: 4px;
+  margin-top: 5px;
+}
+.row > button,
+.actions > button {
+  text-align: left;
+  font-size: 13px;
+  min-height: 28px;
+}
+.details {
+  display: grid;
+  gap: 9px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.details legend {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.details label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.details input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  accent-color: var(--green);
+}
+.options {
+  display: grid;
+  gap: 10px;
+}
+.options button {
+  white-space: normal;
+  padding-block: 9px;
+}
+.options button[aria-pressed='true'] {
+  background: var(--pale);
+  border-color: var(--green);
+}
+.actions {
+  justify-content: space-between;
+}
+.actions > button:last-of-type {
+  color: var(--muted);
+}
+.preview {
+  display: grid;
+  gap: 4px;
+}
+.notice {
+  margin-block: 14px;
+}

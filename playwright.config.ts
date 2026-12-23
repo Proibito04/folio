@@ -10,6 +10,7 @@ export default defineConfig({
   // One worker for each file: every spec file has its own server and database.
   workers: 2,
   use: {
+    channel: 'chromium',
     baseURL,
     launchOptions: { executablePath: existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined },
   },

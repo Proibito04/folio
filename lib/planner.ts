@@ -1,4 +1,5 @@
 import { shift } from './dates'
+import { compatibleAttempt, requiresApplication } from './scope'
 import type { Activity, Attempt, Course, Objective, Skill } from './types'
 
 export interface Plan {
@@ -17,7 +18,9 @@ export function inScope(objective: Objective) {
 }
 
 function history(course: Course, today: string) {
-  return course.attempts.filter((a) => a.day <= today).sort((a, b) => a.day.localeCompare(b.day))
+  return course.attempts
+    .filter((a) => a.day <= today && compatibleAttempt(course, a))
+    .sort((a, b) => a.day.localeCompare(b.day))
 }
 
 // Several exercises can cover one objective on the same day. Each keeps its
@@ -88,9 +91,11 @@ export function reviewPriority(status: ReturnType<typeof assess>) {
 }
 
 export function statusFor(course: Course, id: string, today: string) {
-  const attempts = course.attempts.filter((a) => a.objectiveId === id && a.day <= today)
+  const attempts = course.attempts.filter(
+    (a) => a.objectiveId === id && a.day <= today && compatibleAttempt(course, a),
+  )
   attempts.sort((a, b) => a.day.localeCompare(b.day))
-  return assess(attempts, course.objectives.find((o) => o.id === id)?.bothSkills)
+  return assess(attempts, requiresApplication(course, id))
 }
 
 // Import already rejects duplicates. Also deduplicate here so a restored
@@ -227,7 +232,8 @@ export function planSession(course: Course, today: string, minutes: number, shor
   const practice: Activity[] = []
   for (const o of ordered) {
     const objectiveId = o.id
-    const status = assess(byObjective.get(objectiveId) || [], o.bothSkills)
+    const bothSkills = requiresApplication(course, objectiveId)
+    const status = assess(byObjective.get(objectiveId) || [], bothSkills)
     const duration = Math.ceil(estimate(o, factor) / (shorter ? 2 : 1))
     if (!status.attempted) {
       remainingMinutes += duration
@@ -235,7 +241,7 @@ export function planSession(course: Course, today: string, minutes: number, shor
         atRisk.push(objectiveId)
       }
       if (!available.get(objectiveId)) continue
-      const apply = o.bothSkills && applied.has(objectiveId)
+      const apply = bothSkills && applied.has(objectiveId)
       fresh.push({
         objectiveId,
         minutes: duration,
@@ -268,7 +274,7 @@ export function planSession(course: Course, today: string, minutes: number, shor
       // Prior achievement takes precedence. Only choose a higher-value
       // format once the student has demonstrated both skills independently.
       const skill =
-        o.bothSkills && status.explain && status.apply && stats.preferredSkill
+        bothSkills && status.explain && status.apply && stats.preferredSkill
           ? stats.preferredSkill
           : status.nextSkill
       reviews.push({
@@ -277,7 +283,7 @@ export function planSession(course: Course, today: string, minutes: number, shor
         due,
         stats,
       })
-    } else if (o.bothSkills && (!status.explain || !status.apply)) {
+    } else if (bothSkills && (!status.explain || !status.apply)) {
       practice.push({
         objectiveId,
         minutes,

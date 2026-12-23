@@ -1,3 +1,4 @@
+import { scopeState } from '../../../lib/scope-schema'
 import { z } from 'zod'
 import { database, local, fail } from '../../../lib/local'
 import { demoCourse } from '../../../lib/sample'
@@ -18,7 +19,21 @@ export function GET(req: Request) {
   }
   const workspace: Workspace = JSON.parse(row.data as string)
   // Saved with the next change to the course. Until then every load gives the same result.
-  workspace.books = workspace.books.map((b) => ({ ...b, course: repairSymbols(b.course) }))
+  workspace.books = workspace.books.map((b) => {
+    const course = repairSymbols(b.course)
+    const reviews = new Set(b.completions?.filter((c) => c.kind === 'review').map((c) => c.id))
+    return {
+      ...b,
+      course: reviews.size
+        ? {
+            ...course,
+            attempts: course.attempts.map((a) =>
+              !a.origin && reviews.has(a.sessionId) ? { ...a, origin: 'review' as const } : a,
+            ),
+          }
+        : course,
+    }
+  })
   return Response.json({ rev: row.rev, workspace }, { headers: { 'Cache-Control': 'no-store' } })
 }
 interface Save {
@@ -49,6 +64,7 @@ const plan = z
   .refine(unique)
 const timing = z.record(z.string(), seconds)
 const checkpoint = z.object({
+  course: z.object({ scopes: scopeState.optional() }).optional(),
   runs: z
     .array(
       z.object({

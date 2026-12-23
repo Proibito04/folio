@@ -17,6 +17,7 @@ const restarted = ({ id, sample, course }: Notebook): Notebook => ({
   course: {
     ...course,
     guided: undefined,
+    scopes: undefined,
     objectives: [],
     attempts: [],
     sources: course.sources.map((s) => ({

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { positionDependent } from './choices'
 import type { Ref } from './types'
+import type { Detail, DepthLevel } from './scope'
 
 // The contract between the models and the app. A model only ever returns this
 // JSON. Layout, ids, scores and review dates are decided by application code.
@@ -258,6 +259,9 @@ export interface Slot {
   required?: boolean
   lang?: 'it' | 'en'
   knowledge?: string
+  details?: Detail[]
+  depth?: DepthLevel
+  scopeRevision?: number
   linkedObjectiveId?: string
   id: string
   objectiveId: string
@@ -268,7 +272,7 @@ export interface Slot {
   refs: Ref[]
 }
 type ContentBlock = z.infer<(typeof contentBlocks)[number]>
-export type Block = ContentBlock | { type: 'check'; slot: Slot }
+export type Block = (ContentBlock | { type: 'check'; slot: Slot }) & { refs?: Ref[]; objectiveId?: string }
 export interface LessonContent {
   blocks: Block[]
   summary: string[]

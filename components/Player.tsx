@@ -6,6 +6,8 @@ import { finishPatch } from '../lib/lesson-clock'
 import { partMinutes, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
 import { checkpointPlace, itemIdentity, visibleSteps } from '../lib/session'
+import { Specific, UndoScope } from './Depth'
+import { compatible, effectiveScope, optionalBlocks } from '../lib/scope'
 import { statusFor } from '../lib/planner'
 import type { Attempt, Notebook, Place, Ref } from '../lib/types'
 import { ConfirmInterrupt, interruptLabel, leaveLesson, References } from './Common'
@@ -25,12 +27,14 @@ export function Player({
   actions,
   path,
   contents,
+  raw,
   setPath,
   finished,
 }: {
   actions: Actions
   path: StudyPath
   contents: Contents
+  raw: Contents
   setPath: (change: Partial<StudyPath>) => void
   finished: (place: Place) => void
 }) {
@@ -41,8 +45,9 @@ export function Player({
   const initialSeconds = useRef(place.seconds)
   const stepStarted = place.stepStarted ?? initialSeconds.current
   const all = Object.values(contents).flatMap((c) => c.exercises)
-  const steps: (Step | undefined)[] = place.plan
+  const steps: (Step | { kind: 'pending' } | undefined)[] = place.plan
     ? visibleSteps(place.plan).map((s) => {
+        if (s.phase === 'pending') return { kind: 'pending' }
         if (s.phase === 'read' && s.part && contents[s.part]) return { kind: 'read', part: s.part }
         const exercise = all.find((e) => e.id === s.exerciseId)
         return exercise ? { kind: 'exercise', exercise } : undefined
@@ -72,9 +77,14 @@ export function Player({
   if (!step)
     return (
       <div className="panel empty">
-        <h2>Contenuto non disponibile</h2>
-        <button className="primary" onClick={() => update({ place: undefined })}>
-          Torna al percorso
+        <UndoScope actions={actions} contents={raw} />
+        <h2>Domanda non disponibile</h2>
+        <p>La bozza è conservata. Puoi aspettare una domanda compatibile oppure chiudere la sessione.</p>
+        <button className="primary" onClick={() => patch({ paused: true })}>
+          Metti in pausa
+        </button>
+        <button className="link" onClick={interrupt}>
+          Chiudi e torna al percorso
         </button>
       </div>
     )
@@ -86,6 +96,11 @@ export function Player({
     // Grading can end after the student has left this step or lesson, but not after saving or interrupting it.
     if (activity.signal.aborted) return
     update(({ course, place: current }) => {
+      if (
+        !compatible(course, e) ||
+        effectiveScope(course, e.objectiveId).revision !== effectiveScope(book.course, e.objectiveId).revision
+      )
+        return
       const previous = course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === e.id)
       const attempt: Attempt = {
         ...itemIdentity(e),
@@ -102,6 +117,8 @@ export function Player({
         retryOf: previous?.id,
         previousAssistance: !!previous || value.assisted,
         knowledge: e.knowledge,
+        details: e.details,
+        scopeRevision: effectiveScope(course, e.objectiveId).revision,
         linkedObjectiveId: e.linkedObjectiveId,
         dueBefore: place.verification?.due,
         ...value,
@@ -131,39 +148,62 @@ export function Player({
     })
   }
   const card = (e: Exercise) => (
-    <ExerciseCard
-      key={e.id}
-      exercise={e}
-      book={book.id}
-      signal={activity.signal}
-      elapsed={timer.read}
-      stepStarted={stepStarted}
-      attempt={attemptFor(e.id)}
-      online={actions.ai}
-      consent={!!path.consent}
-      lang={path.lang}
-      setLang={(lang: Lang) => {
-        setPath({ lang })
-        void request('path', { action: 'settings', book: book.id, lang }).catch(() => {})
-      }}
-      input={step.kind === 'read' ? place.inputs?.[e.id] : { ...place.inputs?.[e.id], draft: place.draft }}
-      edit={(change) => {
-        // A reading can have several independent checks. Keep the existing
-        // top-level written draft for a single exercise or review step.
-        const { draft = place.draft, ...controls } = change
-        const input = { ...place.inputs?.[e.id], ...(step.kind === 'read' ? change : controls) }
-        patch({ draft: step.kind === 'read' ? undefined : draft, inputs: { ...place.inputs, [e.id]: input } })
-      }}
-      consulted={!!place.consulted}
-      answered={(value) => record(e, value)}
-    />
+    <div key={e.id} className="stack">
+      <ExerciseCard
+        key={e.id}
+        exercise={e}
+        book={book.id}
+        signal={activity.signal}
+        elapsed={timer.read}
+        stepStarted={stepStarted}
+        attempt={attemptFor(e.id)}
+        online={actions.ai}
+        consent={!!path.consent}
+        lang={path.lang}
+        setLang={(lang: Lang) => {
+          setPath({ lang })
+          void request('path', { action: 'settings', book: book.id, lang }).catch(() => {})
+        }}
+        input={
+          step.kind === 'read'
+            ? place.inputs?.[e.id]
+            : { ...place.inputs?.[e.id], draft: place.draft ?? place.inputs?.[e.id]?.draft }
+        }
+        edit={(change) => {
+          // A reading can have several independent checks. Keep the existing
+          // top-level written draft for a single exercise or review step.
+          const { draft = place.draft } = change
+          const input = { ...place.inputs?.[e.id], ...change }
+          patch({
+            draft: step.kind === 'read' ? undefined : draft,
+            inputs: { ...place.inputs, [e.id]: input },
+          })
+        }}
+        consulted={!!place.consulted || !!place.inputs?.[e.id]?.consulted}
+        answered={(value) => record(e, value)}
+      />
+      <Specific
+        actions={actions}
+        exercise={e}
+        contents={raw}
+        skip={() => (step.kind === 'read' ? patch({ skipped: [...(place.skipped ?? []), e.id] }) : advance())}
+      />
+    </div>
   )
   const sources = (refs: Ref[]) => (
     <References
       actions={{
         ...actions,
         source: (ref) => {
-          if (step.kind === 'exercise' && !attemptFor(step.exercise.id)) patch({ consulted: true })
+          const ids =
+            step.kind === 'exercise'
+              ? [step.exercise.id]
+              : step.kind === 'read'
+                ? contents[step.part].exercises.filter((e) => e.quick).map((e) => e.id)
+                : []
+          const inputs = { ...place.inputs }
+          for (const id of ids) if (!attemptFor(id)) inputs[id] = { ...inputs[id], consulted: true }
+          patch({ inputs })
           actions.source(ref)
         },
       }}
@@ -180,7 +220,23 @@ export function Player({
     activity.abort()
   }
   function moveTo(step: number) {
-    patch({ step, stepStarted: timer.read(), draft: undefined, inlineId: undefined, consulted: undefined })
+    const from = steps[index],
+      to = steps[step]
+    const inputs = { ...place.inputs }
+    if (from?.kind === 'exercise' && (place.draft || place.consulted))
+      inputs[from.exercise.id] = {
+        ...inputs[from.exercise.id],
+        draft: place.draft,
+        consulted: place.consulted || inputs[from.exercise.id]?.consulted,
+      }
+    patch({
+      step,
+      inputs,
+      stepStarted: timer.read(),
+      draft: to?.kind === 'exercise' ? inputs[to.exercise.id]?.draft : undefined,
+      inlineId: undefined,
+      consulted: undefined,
+    })
   }
   function advance() {
     if (last) {
@@ -218,6 +274,7 @@ export function Player({
           {minutes > 0 && ' di circa ' + minutes + ' min'}
         </span>
       </div>
+      <UndoScope actions={actions} contents={raw} />
       <div className="steps">
         {steps.map((s, i) => (
           <span key={i} className={i <= index ? 'on' : ''} data-read={s?.kind === 'read' || undefined} />
@@ -229,12 +286,14 @@ export function Player({
             <div className="eyebrow">Lettura · circa 15 min</div>
             <h1>{part?.title}</h1>
             <LessonView
+              optionalBlocks={part ? optionalBlocks(book.course, part, contents[step.part]) : undefined}
               lesson={contents[step.part].lesson}
               id={'l-' + step.part}
               check={(slot) => {
                 const exercise = contents[step.part].exercises.find((e) => e.id === slot.id)
                 return (
                   exercise &&
+                  !place.skipped?.includes(exercise.id) &&
                   (!place.plan || place.plan.some((s) => s.exerciseId === exercise.id)) && (
                     <div
                       onFocusCapture={() => {
@@ -252,6 +311,14 @@ export function Player({
             />
             {sources(uniqueRefs(part?.objectives.flatMap((o) => o.refs) ?? []))}
           </>
+        ) : step.kind === 'pending' ? (
+          <div className="stack">
+            <h2>Verifica in attesa</h2>
+            <p>
+              Non ci sono domande compatibili. Dal percorso puoi generare una sostituzione per questo
+              argomento.
+            </p>
+          </div>
         ) : (
           <>
             {objective && <p className="small">{objective.title}</p>}

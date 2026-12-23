@@ -1,0 +1,275 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { approve, dueObjectives, openGaps, type Contents, type PathPart, type StudyPath } from '../lib/path'
+import type { Exercise } from '../lib/path-schema'
+import { statusFor } from '../lib/planner'
+import { scopeState } from '../lib/scope-schema'
+import {
+  changeScope,
+  compatible,
+  compatibleAttempt,
+  effectiveScope,
+  missingObjectives,
+  optionalBlocks,
+  previewScope,
+  reportError,
+  requiresApplication,
+  scopedContents,
+  standardScope,
+  suggestDepth,
+  suggestedDetail,
+  undoScope,
+  type Scope,
+} from '../lib/scope'
+import type { Attempt, Course } from '../lib/types'
+
+const refs = [{ sourceId: 'slides', page: 1 }]
+const iso = { id: 'iso', title: 'ISO 27001', description: 'Capire lo scopo degli ISMS.', apply: true, refs }
+const other = {
+  id: 'other',
+  title: 'Minacce e vulnerabilità',
+  description: 'Distinguere due scenari.',
+  apply: true,
+  refs,
+}
+const part: PathPart = { id: 'a', title: 'Sicurezza', objectives: [iso, other] }
+const path: StudyPath = {
+  modules: [{ id: 'm', title: 'Modulo', parts: [part], goal: 'Sicurezza' }],
+  models: {},
+  efforts: {},
+  lang: 'it',
+  covered: [],
+  skipped: [],
+  exam: '',
+}
+const course: Course = {
+  objectives: part.objectives.map((o) => ({
+    ...o,
+    guided: true,
+    chapter: 'm',
+    minutes: 10,
+    bothSkills: o.apply,
+    prerequisites: [],
+  })),
+  name: 'Sicurezza',
+  format: '',
+  minutes: 50,
+  examDate: '2027-01-08',
+  attempts: [],
+  sources: [
+    {
+      id: 'slides',
+      kind: 'notes',
+      name: 'Slides',
+      fingerprint: 'f',
+      questions: [],
+      pages: [{ number: 1, text: 'Scopo e applicazione.' }],
+    },
+  ],
+}
+const base = {
+  objectiveId: iso.id,
+  focus: 'Spiegare lo scopo.',
+  difficulty: 1,
+  refs,
+  skill: 'explain' as const,
+  question: 'Why would an organisation use an information security management system?',
+  hint: 'Consider the system.',
+  explanation: 'To review risks.',
+}
+const choice: Exercise = {
+  ...base,
+  id: 'c',
+  type: 'choice',
+  seconds: 60,
+  options: ['To review risks', 'To sell products', 'To remove duties'].map((text, i) => ({
+    text,
+    correct: !i,
+    why: 'A process for assessing controls.',
+  })),
+}
+const matching: Exercise = {
+  ...base,
+  id: 'iso-match',
+  type: 'match',
+  question: 'Abbina il riferimento al suo scopo.',
+  pairs: [
+    { left: 'ISO 27001', right: 'ISMS' },
+    { left: 'ISO 27002', right: 'Controlli' },
+    { left: 'ISO 27005', right: 'Rischi' },
+  ],
+}
+const scenario: Exercise = {
+  ...base,
+  id: 's',
+  type: 'case',
+  skill: 'apply',
+  question: 'What would an ISMS add?',
+  context: 'A company follows ISO 27001 but does not review risks.',
+  model: 'Assess risk regularly.',
+  modelEn: 'Assess risk regularly.',
+  questionEn: 'What would an ISMS add?',
+  criteria: ['Regular assessment.'],
+}
+const reserve: Exercise = { ...choice, id: 'future', purpose: 'reserve' }
+const sibling: Exercise = { ...scenario, id: 'sibling', objectiveId: other.id }
+const contents: Contents = {
+  a: {
+    lesson: {
+      blocks: [
+        { type: 'text', text: 'Purpose and example.', objectiveId: iso.id },
+        { type: 'check', slot: matching },
+        { type: 'text', text: 'ISO 27001', objectiveId: iso.id },
+        { type: 'text', text: 'Apply this.', objectiveId: other.id },
+      ],
+      summary: [],
+      practice: [matching, choice, scenario, sibling],
+    },
+    images: 0,
+    exercises: [matching, choice, { ...choice, id: 'extra' }, scenario, reserve, sibling],
+  },
+}
+const concept: Scope = { ...standardScope, depth: 'concept' }
+const limited: Scope = { ...standardScope, excluded: ['codes'] }
+const outcome = (e: Exercise, day: string, result: Attempt['result'] = 'correct'): Attempt => ({
+  id: day + e.id,
+  exerciseId: e.id,
+  sessionId: day,
+  objectiveId: e.objectiveId,
+  day,
+  result,
+  skill: e.skill,
+  question: e.question,
+  answer: '',
+  feedback: '',
+  assisted: false,
+  seconds: 10,
+})
+
+test('part defaults preserve explicit depth across outline approval. Undo restores one preference with a new revision', () => {
+  let next = changeScope(course, {}, iso, concept)
+  next = changeScope(next, {}, part, { ...standardScope, depth: 'advanced' })
+  next = approve(next, path)
+  assert.equal(effectiveScope(next, iso.id).depth, 'concept')
+  assert.equal(effectiveScope(next, other.id).depth, 'advanced')
+  assert.equal(requiresApplication(next, iso.id), false)
+  assert.equal(requiresApplication(next, other.id), true)
+  const saved = scopeState.parse(JSON.parse(JSON.stringify(next.scopes)))
+  const restored = undoScope({ ...next, scopes: saved })
+  assert.equal(effectiveScope(restored, iso.id).depth, 'concept')
+  assert.equal(effectiveScope(restored, other.id).depth, 'exam')
+  assert.ok(effectiveScope(restored, other.id).revision > effectiveScope(next, other.id).revision)
+  assert.equal(scopeState.safeParse({ ...saved, version: -1 }).success, false)
+  assert.equal(effectiveScope(course, iso.id).depth, 'exam')
+})
+
+test('remove number recall from direct, indirect, key, wrong answer, feedback, rubric and reserve. Context remains available', () => {
+  const next = changeScope(course, contents, iso, limited, matching.id)
+  assert.equal(suggestedDetail(matching), 'codes')
+  assert.deepEqual(previewScope(iso.title, limited), [
+    'Devi saper spiegare a cosa serve un ISMS',
+    'Puoi consultare i numeri delle norme senza impararli a memoria',
+  ])
+  const indirect: Exercise[] = [
+    matching,
+    { ...choice, details: ['codes'] },
+    { ...reserve, knowledge: 'Recall standard numbers to eliminate alternatives.' },
+    { ...choice, question: 'Which numbered standard covers network security design?' },
+    {
+      ...choice,
+      quick: true,
+      options: [...choice.options, { text: 'ISO/IEC 27001', correct: false, why: 'Wrong.' }],
+    },
+    { ...scenario, type: 'error', context: 'ISO 27002 defines the requirements.' },
+    { ...scenario, criteria: ['Requires ISO 27001.'] },
+    { ...scenario, explanation: 'Correct code is ISO 27001.' },
+    {
+      ...choice,
+      type: 'cloze',
+      text: 'ISO ___ defines the requirements.',
+      gaps: [{ answer: '27001', accept: [] }],
+    },
+  ]
+  for (const e of indirect) assert.equal(compatible(next, e), false, JSON.stringify(e))
+  assert.equal(compatible(next, scenario), true)
+  assert.equal(compatible(next, choice), true)
+  assert.equal(compatible(next, sibling), true)
+  assert.equal(
+    compatible(next, {
+      ...choice,
+      type: 'cloze',
+      text: 'Assess ___ regularly.',
+      gaps: [{ answer: 'risk', accept: [] }],
+    }),
+    true,
+  )
+  assert.equal(compatible(course, { ...matching, knowledge: 'Recall ISO codes.', details: ['codes'] }), false)
+  assert.equal(compatible(undoScope(next), matching), true)
+  assert.deepEqual([...optionalBlocks(next, part, contents.a)], [2])
+  assert.equal(scopedContents(next, contents).a.lesson.blocks.length, 4)
+})
+
+test('one question per conceptual objective, no reserve consumed. Missing evidence stays pending even offline', () => {
+  const next = changeScope(course, contents, iso, concept)
+  const active = scopedContents(next, contents).a
+  assert.deepEqual(
+    active.exercises.map((e) => e.id),
+    ['c', 'future', 'sibling'],
+  )
+  assert.deepEqual(
+    active.lesson.practice.map((e) => e.id),
+    ['c', 'sibling'],
+  )
+  assert.equal(compatible(next, { ...sibling, purpose: 'joint', linkedObjectiveId: iso.id }), false)
+  assert.deepEqual(missingObjectives(next, part, contents), [])
+  const none = { a: { ...contents.a, exercises: [matching, reserve, sibling] } }
+  assert.deepEqual(missingObjectives(next, part, none), [iso])
+  assert.equal(statusFor(next, iso.id, '2026-12-30').confirmed, false)
+  const reported = reportError(next, choice, 'Factual error.')
+  assert.equal(compatible(reported, choice), false)
+  assert.equal(compatible(undoScope(reported), choice), true)
+  assert.doesNotMatch(JSON.stringify(effectiveScope(reported, iso.id)), /Factual/)
+})
+
+test('excluded successes and mistakes cannot prove or delay concept confirmation. History and original application requirement survive', () => {
+  const today = '2026-12-30'
+  const original = {
+    ...course,
+    attempts: [outcome(matching, '2026-12-21'), outcome(matching, '2026-12-22', 'incorrect')],
+  }
+  const next = changeScope(original, contents, iso, concept)
+  assert.deepEqual(openGaps(next, today), [])
+  assert.deepEqual(dueObjectives(next, today), [])
+  assert.equal(statusFor(next, iso.id, today).attempted, false)
+  const tested = {
+    ...next,
+    attempts: [...next.attempts, outcome(choice, '2026-12-23'), outcome(reserve, '2026-12-24')],
+  }
+  assert.equal(statusFor(tested, iso.id, today).confirmed, true)
+  const undo = undoScope(tested)
+  assert.equal(undo.attempts.length, 4)
+  assert.equal(statusFor(undo, iso.id, today).confirmed, false)
+  assert.ok(compatibleAttempt(undo, original.attempts[1]))
+})
+
+test('only positive, attributed evidence from approved sources can suggest a level. Withheld copies and overrides are excluded', () => {
+  const exam = {
+    ...course.sources[0],
+    id: 'exam',
+    kind: 'exam' as const,
+    name: 'Esame',
+    fingerprint: 'examHash',
+    questions: [
+      { topic: 'ISMS', text: 'Discuss a multi-step case', task: 'Apply', page: 1, objectiveIds: [iso.id] },
+    ],
+  }
+  const active = { ...course, sources: [...course.sources, exam] }
+  assert.equal(suggestDepth(active, iso)?.depth, 'advanced')
+  assert.deepEqual(suggestDepth(active, iso)?.ref, { sourceId: 'exam', page: 1 })
+  assert.equal(suggestDepth(active, other), undefined)
+  assert.equal(suggestDepth(changeScope(active, {}, iso, concept), iso), undefined)
+  assert.equal(
+    suggestDepth({ ...active, sources: [exam, { ...exam, id: 'mock', heldOut: true }] }, iso),
+    undefined,
+  )
+})

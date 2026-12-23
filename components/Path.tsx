@@ -32,6 +32,8 @@ import {
   type Role,
   type StudyPath,
 } from '../lib/path'
+import { scopedContents, missingObjectives } from '../lib/scope'
+import { Depth, UndoScope } from './Depth'
 import { startPlace } from '../lib/session'
 import { drawPages } from '../lib/pdf'
 import { statusFor } from '../lib/planner'
@@ -52,7 +54,7 @@ interface Snapshot {
   jobErrors: JobError[]
 }
 
-function usePath(book: string) {
+export function usePath(book: string) {
   const [data, setData] = useState<Snapshot>()
   const [error, setError] = useState('')
   const url = 'path?book=' + encodeURIComponent(book)
@@ -110,13 +112,17 @@ const newPlace = (kind: Place['kind'], parts: string[], exercises: string[] = []
 /** Study and overdue reviews have independent actions. */
 function useNext(actions: Actions, data?: Snapshot) {
   const { book, today, update, go } = actions
-  const contents = data?.contents ?? {}
+  const contents = scopedContents(book.course, data?.contents ?? {})
   const start = (place: Place, remaining = false) => {
     update({ place: startPlace(place, contents, book.course, place.parts.length * partMinutes, remaining) })
     go('Percorso')
   }
   const parts = data?.path.modules.flatMap((m) => m.parts.map((p) => ({ module: m, part: p }))) ?? []
-  const missing = parts.filter(({ part }) => !partProgress(part.id, contents, book.course).complete)
+  const missing = parts.filter(
+    ({ part }) =>
+      !partProgress(part.id, contents, book.course).complete ||
+      missingObjectives(book.course, part, contents).length > 0,
+  )
   const next = missing[0]
   const review = reviewExercises(book.course, contents, today)
   return {
@@ -138,7 +144,7 @@ function useNext(actions: Actions, data?: Snapshot) {
   }
 }
 
-function NextCard({
+export function NextCard({
   actions,
   data,
   open,
@@ -189,8 +195,16 @@ function NextCard({
   const { total, done } = partProgress(part.id, contents, course)
   const job = data.jobs.find((j) => j.module === module.id)
   const left = total - done
-  const ready = !!contents[part.id]
-  const label = job?.queued ? 'In coda' : job ? 'In preparazione…' : 'Genera il prossimo modulo'
+  const needsItem = missingObjectives(course, part, contents).length > 0
+  const ready = !!contents[part.id] && !(needsItem && left === 0)
+  const label =
+    needsItem && !job
+      ? 'Verifica le sostituzioni'
+      : job?.queued
+        ? 'In coda'
+        : job
+          ? 'In preparazione…'
+          : 'Genera il prossimo modulo'
   return (
     <section aria-label="Prossima lezione" className={hero ? 'stack' : 'inset ' + styles.notice}>
       <span>
@@ -348,6 +362,9 @@ export function PathPage(actions: Actions) {
   const [drawing, setDrawing] = useState<string[]>([])
   const drawn = useRef(new Set<string>())
   const line = useRef(Promise.resolve())
+  useEffect(() => {
+    if (book.place) setEnded(undefined)
+  }, [book.place?.id])
   if (book.place?.paused) return <Paused actions={actions} />
   if (!data) return <div className="loading">{error || 'Apro il percorso…'}</div>
   const { path, jobs, jobErrors } = data
@@ -370,6 +387,7 @@ export function PathPage(actions: Actions) {
         actions={actions}
         path={path}
         contents={contents}
+        raw={data.contents}
         setPath={(change) => setData((d) => d && { ...d, path: { ...d.path, ...change } })}
         finished={setEnded}
       />
@@ -605,6 +623,7 @@ export function PathPage(actions: Actions) {
           </button>
         </div>
       )}
+      <UndoScope actions={actions} contents={data.contents} />
       {!draft && !editing && (
         <NextCard
           actions={actions}
@@ -723,21 +742,38 @@ export function PathPage(actions: Actions) {
                 <div className={styles.parts}>
                   {m.parts.map((p) => {
                     const progress = partProgress(p.id, contents, course)
+                    const missing = missingObjectives(course, p, contents).length > 0
+                    if (missing) progress.complete = false
                     const reviewDay = partReviewDay(p, course, today)
                     const state = reviewDay ? 'review' : progress.complete ? 'complete' : undefined
                     return (
                       <div key={p.id} className={styles.part} data-state={state}>
                         <span>
                           <strong>{p.title}</strong>
-                          <small>{p.objectives.map((o) => o.title).join(' · ')}</small>
+                          <Depth actions={actions} contents={data.contents} part={p} />
+                          {p.objectives.map((o) => (
+                            <span className={styles.objective} key={o.id}>
+                              <small>{o.title}</small>
+                              <Depth
+                                actions={actions}
+                                contents={data.contents}
+                                part={p}
+                                objective={o}
+                                busy={!!job || !path.consent || !actions.ai || draft}
+                                replace={(replace) => void act({ action: 'generate', module: m.id, replace })}
+                              />
+                            </span>
+                          ))}
                           {contents[p.id] && (
                             <small className={styles.progress}>
                               {reviewDay ? <RefreshCw size={14} /> : progress.complete && <Check size={15} />}
-                              {progress.complete
-                                ? 'Completata'
-                                : progress.done
-                                  ? progress.done + ' di ' + progress.total + ' esercizi'
-                                  : 'Pronta · ' + progress.total + ' esercizi'}
+                              {missing
+                                ? 'Verifica in attesa'
+                                : progress.complete
+                                  ? 'Completata'
+                                  : progress.done
+                                    ? progress.done + ' di ' + progress.total + ' esercizi'
+                                    : 'Pronta · ' + progress.total + ' esercizi'}
                               {reviewDay && ' · Da ripassare ' + dayName(reviewDay, today)}
                             </small>
                           )}

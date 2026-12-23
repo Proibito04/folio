@@ -60,6 +60,7 @@ export interface PlanStep {
   reason?: string
 }
 export interface Attempt {
+  details?: import('./scope').Detail[]
   origin?: Origin
   firstSubmission?: boolean
   retryOf?: string
@@ -108,6 +109,7 @@ export interface Review {
   }
 }
 export interface Course {
+  scopes?: import('./scope').ScopeState
   name: string
   examDate: string
   minutes: number
@@ -166,6 +168,7 @@ export interface Mock {
 }
 /** In-progress controls for one exercise, including checks embedded in a reading. */
 export interface ExerciseInput {
+  consulted?: boolean
   draft?: string
   response?: Response
   confidence?: Attempt['confidence']
@@ -177,6 +180,9 @@ export interface ExerciseInput {
 export interface Place {
   /** Missing for legacy places. The cursor addresses visible steps, excluding embedded checks. */
   plan?: PlanStep[]
+  previousPlan?: { plan: PlanStep[]; id?: string }
+  remaining?: boolean
+  skipped?: string[]
   minutes?: number
   startedAt?: number
   deadline?: number

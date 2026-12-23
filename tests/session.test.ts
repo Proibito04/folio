@@ -37,3 +37,38 @@ test('only study submissions close requirements, including wrong or ungradable w
     )
   }
 })
+
+import { reconcilePlan } from '../lib/session'
+import { changeScope, undoScope } from '../lib/scope'
+test('scope changes do not lose an open draft or move a deadline, undo returns to the retired step', () => {
+  const ex = {
+    id: 'iso',
+    objectiveId: 'standard',
+    question: 'Which numbered standard?',
+    focus: 'code',
+    type: 'match',
+    pairs: [{ left: 'ISO 27001', right: 'ISMS' }],
+    refs: [],
+    skill: 'explain',
+  }
+  const raw = {
+    p: { exercises: [ex], lesson: { blocks: [], practice: [], summary: [] } },
+  } as unknown as Contents
+  const base = { ...course, sources: [], objectives: [] }
+  const original = { ...startPlace(empty, raw, base, 50), step: 1, draft: 'my draft', deadline: 24000 }
+  const narrowed = changeScope(
+    base,
+    raw,
+    { id: 'standard', title: 'ISO', refs: [] },
+    { depth: 'concept', excluded: [], required: '' },
+    'iso',
+  )
+  const paused = reconcilePlan(narrowed, original, raw)
+  assert.equal(paused.deadline, 24000)
+  assert.equal(paused.inputs?.iso.draft, 'my draft')
+  assert.equal(paused.plan?.at(-1)?.phase, 'pending')
+  const back = reconcilePlan(undoScope(narrowed), JSON.parse(JSON.stringify(paused)), raw)
+  assert.equal(back.draft, 'my draft')
+  assert.equal(back.step, 1)
+  assert.deepEqual(back.plan, original.plan)
+})

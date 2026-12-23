@@ -295,10 +295,12 @@ const Beyond = ({ block }: { block: { beyond?: boolean } }) =>
 
 export function LessonView({
   lesson,
+  optionalBlocks,
   id,
   check,
 }: {
   lesson: LessonContent
+  optionalBlocks?: Set<number>
   id: string
   check: (slot: Slot) => ReactNode
 }) {
@@ -379,7 +381,7 @@ export function LessonView({
             )}
           </figure>
         )
-      })}
+      }).map((node,i)=>optionalBlocks?.has(i)?<details key={i}><summary>Approfondisci</summary>{node}</details>:node)}
       <section className={styles.summary}>
         <strong>Da ricordare</strong>
         <ul>

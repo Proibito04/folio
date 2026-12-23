@@ -6,7 +6,7 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 
 - [x] M0 · Piano stabile, prove, tempi per fase, salvataggi e compatibilità.
 - [x] M1 · Ordine delle opzioni, soluzione accessibile, prossima lezione.
-- [ ] M1.1 · Profondità, esclusioni, sostituzioni e rivalutazione delle prove.
+- [x] M1.1 · Profondità, esclusioni, sostituzioni e rivalutazione delle prove.
 - [ ] M2 · Sessioni da 50 e 90 minuti, lingua, esercizi e varianti.
 - [ ] M3 · Ripassi separati e verifica rapida con vincolo giornaliero.
 - [ ] M4 · Correzione inglese indipendente, modelli e gestione degli errori.
@@ -23,3 +23,5 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - M0. Test dedicati per piano salvato, risposte indicizzate, attribuzione del tempo, chiusura e conflitti di revisione. Aggiunte verifiche browser per pausa e interruzione.
 - M0 verificata sulla copia in staging. TypeScript e 98 test superati.
 - M1. TypeScript e 100 test superati. Aggiunta la verifica Playwright a 375 e 1280 px per posizione, tastiera, riprova e persistenza delle opzioni.
+- M0 e M1. Build di produzione e 4 verifiche Playwright superate, incluse pausa, interruzione e apertura della soluzione a 375 e 1280 px. Chromium completo installato usato al posto della shell assente. La revisione ha individuato perdita di bozze, aiuti e attribuzione di ripassi storici, corretti in M1.1. Verifiche residue su tempi, generazione e risposte tardive in M2 e M4.
+- M1.1. Controllo TypeScript e 106 test superati. Esempi ISO, contenuti esclusi, storico, conferma concettuale, ripristino di piano, scadenza e bozza. Generazione mirata e verifica integrata dei ripassi proseguono in M2 e M3.
