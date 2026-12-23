@@ -6,10 +6,11 @@ import {
   clarifyAnswer,
   courseOf,
   dropContents,
+  dropQueued,
   editPath,
   explain,
   gradeReasoned,
-  jobOf,
+  jobsOf,
   makeModule,
   makeSkeleton,
   readContents,
@@ -41,6 +42,7 @@ const action = z.discriminatedUnion('action', [
     modules: z.array(z.object({ id, title: z.string().trim().min(1).max(140) })).min(1),
   }),
   z.object({ action: z.literal('generate'), book, module: id }),
+  z.object({ action: z.literal('dequeue'), book, module: id }),
   z.object({ action: z.literal('clarify'), book, exercise: id, input: followUp }),
   z.object({
     action: z.literal('grade'),
@@ -57,7 +59,7 @@ function snapshot(book: string, light = false) {
   const contents = readContents(book)
   return {
     path: readPath(book),
-    ...jobOf(book),
+    ...jobsOf(book),
     ready: Object.keys(contents),
     ...(light ? {} : { contents, images: savedImages(courseOf(book)) }),
   }
@@ -80,8 +82,11 @@ export async function POST(req: Request) {
   const body = parsed.data
   try {
     if (body.action === 'models') return reply(await listModels())
-    if (body.action === 'consent')
+    if (body.action === 'dequeue') dropQueued(body.book, [body.module])
+    if (body.action === 'consent') {
+      if (!body.value) dropQueued(body.book)
       editPath(body.book, (p) => ({ ...p, consent: body.value ? new Date().toISOString() : undefined }))
+    }
     if (body.action === 'settings')
       editPath(body.book, (p) => ({
         ...p,
@@ -92,8 +97,12 @@ export async function POST(req: Request) {
     if (body.action === 'edit') {
       const path = readPath(body.book)
       const removed = path.modules.filter((m) => !body.modules.some((k) => k.id === m.id))
-      const { job } = jobOf(body.book)
-      if (job?.kind === 'skeleton') return fail('Aspetta la fine della generazione.', 409)
+      const { jobs } = jobsOf(body.book)
+      if (jobs.some((j) => j.kind === 'skeleton')) return fail('Aspetta la fine della generazione.', 409)
+      dropQueued(
+        body.book,
+        removed.map((m) => m.id),
+      )
       dropContents(removed.flatMap((m) => m.parts.map((p) => p.id)))
       editPath(body.book, (p) => ({
         ...p,

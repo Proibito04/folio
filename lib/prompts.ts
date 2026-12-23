@@ -51,6 +51,7 @@ Rules:
 - About 800 to 1200 words in total, readable in 15 minutes. Be shorter when the material is thin. Never pad.
 - Explain every objective. Say why each idea exists before listing its details, and link each idea to the previous one.
 - You may go beyond the slides only when it is needed to understand them, and briefly: a missing step, a reason, an example. Set "beyond":true on every block whose content is mostly not in the slides. Do not add side topics.
+- "otherParts" lists, in course order, what the other lessons cover. They are written separately and you cannot see them. Leave their objectives to them: when you need one of their ideas, recall it in one sentence, name the part that covers it, and give it no block, check or practice slot of its own. If a page also supports another part, use only what your objectives need.
 - When slides and general knowledge disagree, follow the slides and mention the difference.
 - Include at least one example and at least one flow, sequence or table when it makes something clearer. Diagrams have 3 to 8 nodes with labels under 6 words, and every edge id must exist.
 - Read page images carefully: they hold diagrams that the extracted text misses. If a page stays unreadable, leave it out and do not guess.

@@ -5,8 +5,8 @@ import type { Notebook, Workspace } from '../lib/types'
 
 test.use({ baseURL: 'http://127.0.0.1:3179' })
 
-async function open(page: Page) {
-  const name = 'Security ' + randomUUID().slice(0, 8)
+async function open(page: Page, prefix = 'Security') {
+  const name = prefix + ' ' + randomUUID().slice(0, 8)
   await page.goto('/')
   await page.locator('header').getByRole('button', { expanded: false }).click()
   await page.getByRole('button', { name: 'New course' }).click()
@@ -578,6 +578,26 @@ test('completing a lesson keeps earlier English errors and a due review takes pr
   await expect(complete).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Errori di inglese · 1' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+})
+
+test('several modules are generated together and a waiting one can be taken out', async ({ page }) => {
+  await open(page, 'Parallel')
+  await page.getByRole('button', { name: 'Autorizza' }).click()
+  await page.getByRole('button', { name: 'Proponi i moduli' }).click()
+  await page.getByRole('button', { name: 'Conferma il percorso' }).click()
+  for (const title of ['Uno', 'Due', 'Tre'])
+    await page
+      .getByRole('region', { name: 'Modulo ' + title })
+      .getByRole('button', { name: 'Genera il modulo' })
+      .click()
+  const third = page.getByRole('region', { name: 'Modulo Tre' })
+  await expect(page.getByText('Preparo 2 moduli · 1 in coda')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'In preparazione…' })).toHaveCount(2)
+  await expect(third.getByRole('button', { name: 'In coda' })).toBeDisabled()
+  await third.getByRole('button', { name: 'Togli dalla coda' }).click()
+  await expect(third.getByRole('button', { name: 'Genera il modulo' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: /^Studia Parte/ })).toHaveCount(2, { timeout: 15000 })
+  await expect(third.getByRole('button', { name: 'Genera il modulo' })).toBeEnabled()
 })
 
 test('withdrawing permission stops generation but not studying', async ({ page }) => {

@@ -97,7 +97,13 @@ before(async () => {
 })
 beforeEach(() => {
   seen.length = 0
-  Object.assign(rules, { rejectImages: false, breakFirst: '', dropExercise: '', failExercisesFor: '' })
+  Object.assign(rules, {
+    rejectImages: false,
+    breakFirst: '',
+    dropExercise: '',
+    failExercisesFor: '',
+    limitFor: '',
+  })
   reset()
 })
 after(() => {
@@ -247,6 +253,89 @@ test('a part that fails leaves the other one ready and its lesson is not written
     ['exercises'],
   )
   assert.equal(Object.keys(generate.readContents('b')).length, 2)
+})
+
+test('two modules are written together, the others wait and the outline runs alone', async () => {
+  const jobs = () => generate.jobsOf('b').jobs.map((j) => j.module + ':' + (j.queued ? 'waits' : 'runs'))
+  const finish = new Map<string, () => void>()
+  const start = (module: string) =>
+    generate.startJob(
+      'b',
+      { kind: 'module', module, label: 'x' },
+      () => new Promise((resolve) => finish.set(module, resolve)),
+    )
+  const outline = () => generate.startJob('b', { kind: 'skeleton', label: 'x' }, async () => {})
+  const first = start('1')
+  const [second, third, fourth, fifth] = ['2', '3', '4', '5'].map(start)
+  assert.deepEqual(jobs(), ['1:runs', '2:runs', '3:waits', '4:waits', '5:waits'])
+  assert.throws(() => start('3'), /già in preparazione/)
+  assert.throws(outline, /già in corso/)
+  // Taking one out of the line leaves the rest alone, also if it already runs.
+  assert.equal((await post({ action: 'dequeue', book: 'b', module: '3' })).status, 200)
+  assert.equal((await post({ action: 'dequeue', book: 'b', module: '1' })).status, 200)
+  await third
+  assert.deepEqual(jobs(), ['1:runs', '2:runs', '4:waits', '5:waits'])
+  finish.get('2')!()
+  await second
+  assert.deepEqual(jobs(), ['1:runs', '4:runs', '5:waits'])
+  // Nothing new is sent once permission is withdrawn.
+  await post({ action: 'consent', book: 'b', value: false })
+  await fifth
+  assert.deepEqual(jobs(), ['1:runs', '4:runs'])
+  finish.get('1')!()
+  finish.get('4')!()
+  await Promise.all([first, fourth])
+  assert.deepEqual([jobs(), finish.has('3'), finish.has('5')], [[], false, false])
+  await outline()
+})
+
+test('a failed module keeps its own error, and the usage limit clears the line', async () => {
+  const module = (id: string, work: () => Promise<void>) =>
+    generate.startJob('b', { kind: 'module', module: id, label: 'x' }, work)
+  await Promise.all([
+    module('1', async () => {
+      throw Error('Primo errore')
+    }),
+    module('2', async () => {}),
+  ])
+  assert.deepEqual(generate.jobsOf('b').jobErrors, [{ module: '1', message: 'Primo errore' }])
+  await module('1', async () => {})
+  assert.deepEqual(generate.jobsOf('b').jobErrors, [])
+
+  await generate.makeSkeleton('b', false)
+  const [{ id }] = generate.readPath('b').modules
+  rules.limitFor = 'Least privilege'
+  let release = () => {}
+  let ran = false
+  const other = module('2', () => new Promise((resolve) => (release = resolve)))
+  const limited = module(id, () => generate.makeModule('b', id, () => {}))
+  const waiting = module('3', async () => {
+    ran = true
+  })
+  await Promise.all([limited, waiting])
+  assert.equal(ran, false)
+  const { jobErrors } = generate.jobsOf('b')
+  assert.deepEqual(
+    jobErrors.map((e) => e.module),
+    [id, '3'],
+  )
+  for (const { message } of jobErrors) assert.match(message, /limite di utilizzo/)
+  release()
+  await other
+})
+
+test('a lesson knows which topics belong to the other parts', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const lessons = seen.filter((s: { kind: string }) => s.kind === 'lesson')
+  assert.deepEqual(
+    lessons.map((s: { input: { otherParts: unknown } }) => s.input.otherParts),
+    [
+      [{ module: module.title, part: 'Difendere a strati', objectives: ['Defense in depth'] }],
+      [{ module: module.title, part: 'Limitare i privilegi', objectives: ['Least privilege'] }],
+    ],
+  )
 })
 
 test('new material extends the path without touching finished modules', async () => {

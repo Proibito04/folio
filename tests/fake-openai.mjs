@@ -4,7 +4,13 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const seen = []
-export const rules = { rejectImages: false, breakFirst: '', dropExercise: '', failExercisesFor: '' }
+export const rules = {
+  rejectImages: false,
+  breakFirst: '',
+  dropExercise: '',
+  failExercisesFor: '',
+  limitFor: '',
+}
 
 const slot = (objective, type, difficulty, focus) => ({
   objective,
@@ -17,6 +23,24 @@ const slot = (objective, type, difficulty, focus) => ({
 const outputs = {
   skeleton: (input) => {
     const pages = input.sources.flatMap((s) => s.pages.map((p) => p.id))
+    // A course with this name gets three small modules, to generate them together.
+    if (input.course.startsWith('Parallel'))
+      return {
+        exam: '',
+        skipped: [],
+        modules: ['Uno', 'Due', 'Tre'].map((title, i) => ({
+          title: 'Modulo ' + title,
+          goal: 'Capire ' + title,
+          parts: [
+            {
+              title: 'Parte ' + title,
+              objectives: [
+                { title: 'Tema ' + title, description: 'Spiegare', apply: false, pages: [pages[i]] },
+              ],
+            },
+          ],
+        })),
+      }
     const objective = (title, page) => ({
       title,
       description: 'Spiegare ' + title,
@@ -183,7 +207,7 @@ const bodies = {
   },
 }
 
-export function reply(body) {
+export async function reply(body) {
   const message = body.input[0].content
   const images = Array.isArray(message) ? message.filter((c) => c.type === 'input_image').length : 0
   const text = Array.isArray(message) ? message[0].text : message
@@ -199,6 +223,9 @@ export function reply(body) {
   const repair = text.includes('Your previous reply was rejected')
   const input = JSON.parse(text.split('\n\nYour previous reply')[0])
   seen.push({ kind, model: body.model, effort: body.reasoning?.effort, images, input, repair })
+  if (kind === 'lesson' && input.course.startsWith('Parallel')) await new Promise((r) => setTimeout(r, 6000))
+  if (kind === 'lesson' && rules.limitFor && input.objectives.some((o) => o.title === rules.limitFor))
+    return Response.json({ error: { code: 'subscription_sharing_usage_limit_exceeded' } }, { status: 429 })
   if (images && rules.rejectImages)
     return Response.json({ error: { code: 'subscription_sharing_unsupported_capability' } }, { status: 400 })
   if (

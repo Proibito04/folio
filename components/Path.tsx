@@ -27,6 +27,7 @@ import {
   type Contents,
   type Effort,
   type Job,
+  type JobError,
   type PathModule,
   type Role,
   type StudyPath,
@@ -46,8 +47,8 @@ interface Snapshot {
   contents: Contents
   images: string[]
   ready: string[]
-  job?: Job
-  jobError?: string
+  jobs: Job[]
+  jobErrors: JobError[]
 }
 
 function usePath(book: string) {
@@ -67,15 +68,15 @@ function usePath(book: string) {
   }, [refresh])
   const known = useRef(0)
   known.current = data?.ready.length ?? 0
-  const running = !!data?.job
+  const running = !!data?.jobs.length
   useEffect(() => {
     if (!running) return
     const timer = setInterval(async () => {
       try {
         const next: Snapshot = await request(url + '&light=1')
         // Lessons are large. Download them again only when one is added.
-        if (!next.job || next.ready.length !== known.current) await refresh()
-        else setData((old) => old && { ...old, job: next.job })
+        if (!next.jobs.length || next.ready.length !== known.current) await refresh()
+        else setData((old) => old && { ...old, jobs: next.jobs, jobErrors: next.jobErrors })
       } catch {}
     }, 2500)
     return () => clearInterval(timer)
@@ -300,9 +301,13 @@ export function PathPage(actions: Actions) {
   const [editing, setEditing] = useState<{ id: string; title: string }[]>()
   const [settings, setSettings] = useState(false)
   const [preparing, setPreparing] = useState('')
+  // Modules whose pages are being drawn here, before the server can start on them.
+  const [drawing, setDrawing] = useState<string[]>([])
+  const drawn = useRef(new Set<string>())
+  const line = useRef(Promise.resolve())
   if (book.place?.paused) return <Paused actions={actions} />
   if (!data) return <div className="loading">{error || 'Apro il percorso…'}</div>
-  const { path, job, jobError } = data
+  const { path, jobs, jobErrors } = data
   if (ended) return <Finished actions={actions} place={ended} close={() => setEnded(undefined)} />
   if (book.place)
     return (
@@ -321,12 +326,13 @@ export function PathPage(actions: Actions) {
   )
   const fresh = teaching.filter((s) => !path.covered.includes(s.id))
   const draft = needsApproval(path, course)
-  const busy = !!job || !!preparing
+  const outline = jobs.find((j) => j.kind === 'skeleton')
+  const busy = jobs.length > 0 || !!preparing || drawing.length > 0
 
   // Diagrams are drawn here because the browser already has PDF.js. A page
   // that cannot be drawn is not a reason to stop: its text is still used.
   async function prepare(refs: Ref[]) {
-    const have = new Set(data!.images)
+    const have = new Set([...data!.images, ...drawn.current])
     for (const source of course.sources) {
       const pages = [
         ...new Set(
@@ -340,11 +346,12 @@ export function PathPage(actions: Actions) {
       try {
         await drawPages(source.id, pages, async (page, image) => {
           setPreparing('Preparo le immagini di ' + source.name + ' · ' + ++done + ' di ' + pages.length)
-          await fetch(
+          const saved = await fetch(
             '/api/path/image?' +
               new URLSearchParams({ book: book.id, source: source.id, page: String(page) }),
             { method: 'POST', body: image },
           )
+          if (saved.ok) drawn.current.add(source.id + ':' + page)
         })
       } catch {}
     }
@@ -364,14 +371,20 @@ export function PathPage(actions: Actions) {
       setPreparing('')
     }
   }
-  async function generate(module: PathModule) {
-    setPreparing('Preparo le pagine…')
-    try {
-      await prepare(module.parts.flatMap((p) => p.objectives.flatMap((o) => o.refs)))
-      await act({ action: 'generate', module: module.id })
-    } finally {
-      setPreparing('')
-    }
+  // Pages are drawn for one module at a time, because a phone has little memory.
+  // The server then writes several modules together.
+  function generate(module: PathModule) {
+    setDrawing((ids) => [...ids, module.id])
+    line.current = line.current.then(async () => {
+      setPreparing('Preparo le pagine…')
+      try {
+        await prepare(module.parts.flatMap((p) => p.objectives.flatMap((o) => o.refs)))
+        await act({ action: 'generate', module: module.id })
+      } finally {
+        setPreparing('')
+        setDrawing((ids) => ids.filter((id) => id !== module.id))
+      }
+    })
   }
   function confirmPath(next: StudyPath) {
     update({ course: approve(course, next), session: undefined })
@@ -406,19 +419,30 @@ export function PathPage(actions: Actions) {
       </div>
     </div>
   )
+  const outlineError = !outline && jobErrors.find((e) => !e.module)?.message
+  const writing = jobs.filter((j) => !j.queued).length
+  const queued = jobs.length - writing
+  const progress = outline
+    ? outline.label + '…'
+    : (writing === 1 ? 'Preparo un modulo' : 'Preparo ' + writing + ' moduli') +
+      (queued ? ' · ' + queued + ' in coda' : '…')
   const status = (
     <>
-      {(error || (jobError && !job)) && (
+      {(error || outlineError) && (
         <div role="alert" className={styles.notice}>
-          {error || jobError}
+          {error || outlineError}
         </div>
       )}
       {busy && (
         <div className={'inset ' + styles.notice} role="status">
           <span className={styles.spinner} aria-hidden />
           <span>
-            <strong>{preparing || job!.label + '…'}</strong>
-            {job && <small>Può richiedere qualche minuto. Puoi lasciare questa pagina e tornare dopo.</small>}
+            <strong>{preparing || (jobs.length ? progress : 'Preparo le pagine…')}</strong>
+            <small>
+              {preparing || drawing.length
+                ? 'Tieni aperto Folio finché le pagine non sono pronte.'
+                : 'Può richiedere qualche minuto. Puoi lasciare questa pagina e tornare dopo.'}
+            </small>
           </span>
         </div>
       )}
@@ -620,7 +644,9 @@ export function PathPage(actions: Actions) {
         <div className={styles.modules}>
           {path.modules.map((m, i) => {
             const ready = m.parts.filter((p) => contents[p.id])
-            const working = job?.module === m.id
+            const job = jobs.find((j) => j.module === m.id)
+            const pending = drawing.includes(m.id)
+            const failure = !job && !pending && jobErrors.find((e) => e.module === m.id)?.message
             return (
               <section key={m.id} className={'panel ' + styles.module} aria-label={m.title}>
                 <div>
@@ -663,22 +689,39 @@ export function PathPage(actions: Actions) {
                     )
                   })}
                 </div>
+                {failure && (
+                  <p role="alert" className="small">
+                    {failure}
+                  </p>
+                )}
                 {!draft && (
                   <div className="row wrap">
                     {ready.length < m.parts.length && (
                       <button
                         className="primary"
-                        disabled={busy || !path.consent || !actions.ai}
-                        onClick={() => void generate(m)}
+                        disabled={!!job || pending || !!outline || !path.consent || !actions.ai}
+                        onClick={() => generate(m)}
                       >
                         <Sparkles size={17} />
-                        {working
-                          ? 'In preparazione…'
-                          : ready.length
-                            ? 'Completa il modulo'
-                            : 'Genera il modulo'}
+                        {job?.queued
+                          ? 'In coda'
+                          : job || pending
+                            ? 'In preparazione…'
+                            : ready.length
+                              ? 'Completa il modulo'
+                              : 'Genera il modulo'}
                       </button>
                     )}
+                    {job?.queued && (
+                      <button
+                        className="link"
+                        aria-label={'Togli dalla coda ' + m.title}
+                        onClick={() => void act({ action: 'dequeue', module: m.id })}
+                      >
+                        Togli dalla coda
+                      </button>
+                    )}
+                    {job && !job.queued && <span className="small">{job.label}…</span>}
                     {ready.length === 2 && (
                       <button
                         className="link"

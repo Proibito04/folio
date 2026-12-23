@@ -50,6 +50,13 @@ export interface Job {
   module?: string
   label: string
   started: number
+  /** Waiting for another module to finish. */
+  queued?: boolean
+}
+export interface JobError {
+  /** Missing when the outline failed. */
+  module?: string
+  message: string
 }
 
 /** Half an hour each: a lesson of about 15 minutes and 15 minutes of exercises. */

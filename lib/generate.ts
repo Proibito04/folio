@@ -17,7 +17,17 @@ import {
   type ReasonedExercise,
   type Slot,
 } from './path-schema'
-import type { Contents, Job, Lang, PartContent, PathModule, PathPart, Role, StudyPath } from './path'
+import type {
+  Contents,
+  Job,
+  JobError,
+  Lang,
+  PartContent,
+  PathModule,
+  PathPart,
+  Role,
+  StudyPath,
+} from './path'
 import type { Course, Page, Ref, Source, Workspace } from './types'
 
 const emptyPath: StudyPath = {
@@ -270,7 +280,12 @@ async function makeLesson(
       exam: path.exam || course.format,
       module: { title: module.title, goal: module.goal },
       part: part.title,
-      otherParts: path.modules.flatMap((m) => m.parts.filter((p) => p.id !== part.id).map((p) => p.title)),
+      // Lessons can be written at the same time, so each one is told where the others begin.
+      otherParts: path.modules.flatMap((m) =>
+        m.parts
+          .filter((p) => p.id !== part.id)
+          .map((p) => ({ module: m.title, part: p.title, objectives: p.objectives.map((o) => o.title) })),
+      ),
       objectives: part.objectives.map((o, i) => ({
         id: 'O' + (i + 1),
         title: o.title,
@@ -512,17 +527,27 @@ export async function gradeReasoned(
 
 // Jobs live in this process. If it restarts, finished parts are already saved
 // and the student can ask again for the missing ones.
-const globalJobs = globalThis as typeof globalThis & {
-  folioJobs?: Map<string, Job>
-  folioErrors?: Map<string, string>
+interface Task {
+  job: Job
+  work: (progress: (label: string) => void) => Promise<void>
+  finish: () => void
 }
-const jobs = (globalJobs.folioJobs ??= new Map())
-const errors = (globalJobs.folioErrors ??= new Map())
-export const jobOf = (book: string) => ({ job: jobs.get(book), jobError: errors.get(book) })
+const globalJobs = globalThis as typeof globalThis & {
+  folioTasks?: Map<string, Task[]>
+  folioErrors?: Map<string, JobError[]>
+}
+const tasks: Map<string, Task[]> = (globalJobs.folioTasks ??= new Map())
+const errors: Map<string, JobError[]> = (globalJobs.folioErrors ??= new Map())
+const tasksOf = (book: string) => tasks.get(book) ?? []
+export const jobsOf = (book: string) => ({
+  jobs: tasksOf(book).map((t) => t.job),
+  jobErrors: errors.get(book) ?? [],
+})
 
+const usageLimit = 'subscription_sharing_usage_limit_exceeded'
 export function explain(error: unknown) {
   if (error instanceof InferError) {
-    if (error.code === 'subscription_sharing_usage_limit_exceeded')
+    if (error.code === usageLimit)
       return 'Hai raggiunto il limite di utilizzo del piano ChatGPT. Controlla ChatGPT → Impostazioni → Utilizzo e riprova più tardi.'
     return (
       'ChatGPT non ha completato la richiesta' +
@@ -534,18 +559,61 @@ export function explain(error: unknown) {
     return 'ChatGPT ha impiegato troppo tempo. Riprova.'
   return error instanceof Error ? error.message : 'Qualcosa è andato storto. Riprova.'
 }
-export function startJob(
-  book: string,
-  job: Omit<Job, 'started'>,
-  work: (progress: (label: string) => void) => Promise<void>,
-) {
-  if (jobs.has(book)) throw Error('Una generazione è già in corso per questo corso.')
-  const state: Job = { ...job, started: Date.now() }
-  jobs.set(book, state)
-  errors.delete(book)
-  return work((label) => (state.label = label))
-    .catch((error) => {
-      errors.set(book, explain(error))
-    })
-    .finally(() => jobs.delete(book))
+
+/** Modules of one course written at the same time. Each one sends two requests at once. */
+const parallelModules = 2
+
+/**
+ * Modules do not depend on each other, so several can be written together and
+ * the rest wait in line. The outline runs alone because it replaces them.
+ */
+export function startJob(book: string, job: Omit<Job, 'started' | 'queued'>, work: Task['work']) {
+  const current = tasksOf(book)
+  if (job.kind === 'skeleton' ? current.length : current.some((t) => t.job.kind === 'skeleton'))
+    throw Error('Una generazione è già in corso per questo corso.')
+  if (current.some((t) => t.job.module === job.module)) throw Error('Questo modulo è già in preparazione.')
+  // A new outline makes every earlier error pointless.
+  const old = errors.get(book) ?? []
+  errors.set(book, job.kind === 'skeleton' ? [] : old.filter((e) => e.module && e.module !== job.module))
+  return new Promise<void>((finish) => {
+    tasks.set(book, [...current, { job: { ...job, started: Date.now(), queued: true }, work, finish }])
+    startNext(book)
+  })
+}
+function startNext(book: string) {
+  const current = tasksOf(book)
+  const free = parallelModules - current.filter((t) => !t.job.queued).length
+  for (const task of current.filter((t) => t.job.queued).slice(0, Math.max(0, free))) void run(book, task)
+}
+async function run(book: string, task: Task) {
+  const { job } = task
+  job.queued = false
+  try {
+    await task.work((label) => (job.label = label))
+  } catch (error) {
+    const failed = [job]
+    // Modules still in line would only meet the same limit.
+    if (error instanceof InferError && error.code === usageLimit) {
+      failed.push(...jobsOf(book).jobs.filter((j) => j.queued))
+      dropQueued(book)
+    }
+    const message = explain(error)
+    errors.set(book, [...jobsOf(book).jobErrors, ...failed.map(({ module }) => ({ module, message }))])
+  }
+  remove(book, [task])
+  startNext(book)
+}
+function remove(book: string, gone: Task[]) {
+  const left = tasksOf(book).filter((t) => !gone.includes(t))
+  if (left.length) tasks.set(book, left)
+  else tasks.delete(book)
+  for (const task of gone) task.finish()
+}
+/** Take waiting modules out of the line. Those already being written go on. */
+export function dropQueued(book: string, modules?: string[]) {
+  const waiting = tasksOf(book).filter((t) => t.job.queued)
+  remove(
+    book,
+    waiting.filter((t) => !modules || modules.includes(t.job.module!)),
+  )
 }

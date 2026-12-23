@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { jobOf, readPath } from '../../../lib/generate'
+import { jobsOf, readPath } from '../../../lib/generate'
 import { database, fail, local } from '../../../lib/local'
 import { repairSymbols } from '../../../lib/materials'
 import type { Notebook, Workspace } from '../../../lib/types'
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return fail('Invalid request')
   const { action, book, rev } = parsed.data
   // A running job would write its modules back after they are removed.
-  if (jobOf(book).job)
+  if (jobsOf(book).jobs.length)
     return fail('Folio is still generating content for this course. Try again when it finishes.', 409)
   const db = database()
   // Everything a course owns goes in one step, so a failure leaves it intact.
