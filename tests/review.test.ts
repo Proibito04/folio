@@ -1,0 +1,260 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { Contents } from '../lib/path'
+import type { Exercise } from '../lib/path-schema'
+import { statusFor } from '../lib/planner'
+import { canVerify, planReview, quickPlace, quickUsed, reviewPlace, validQuickSave } from '../lib/review'
+import { changeScope, standardScope } from '../lib/scope'
+import { itemIdentity, reconcilePlan } from '../lib/session'
+import type { Attempt, Course, Place, Skill, Workspace } from '../lib/types'
+
+const today = '2026-03-29'
+const yesterday = '2026-03-28'
+const topic = (id: string) => ({
+  id,
+  chapter: 'study',
+  title: id,
+  minutes: 3,
+  prerequisites: [],
+  guided: true,
+  refs: [],
+})
+function attempt(id: string, extra: Partial<Attempt> = {}): Attempt {
+  return {
+    id: 'attempt-' + id,
+    day: yesterday,
+    objectiveId: id,
+    sessionId: 's',
+    origin: 'practice',
+    exerciseId: 'old-' + id,
+    result: 'correct',
+    skill: 'explain',
+    firstSubmission: true,
+    assisted: false,
+    question: 'Old ' + id,
+    answer: 'right',
+    feedback: '',
+    seconds: 40,
+    ...extra,
+  }
+}
+const course = (...ids: string[]): Course => ({
+  objectives: ids.map(topic),
+  sources: [],
+  attempts: ids.map((id) => attempt(id)),
+  name: 'Course',
+  format: '',
+  examDate: '2026-04-20',
+  minutes: 50,
+  guided: true,
+})
+function question(id: string, objectiveId: string, skill: Skill = 'explain'): Exercise {
+  return {
+    id,
+    objectiveId,
+    type: 'choice',
+    purpose: 'reserve',
+    refs: [],
+    skill,
+    required: false,
+    difficulty: 1,
+    seconds: 60,
+    focus: 'Purpose',
+    question: 'Situation ' + id,
+    explanation: 'Correct action.',
+    hint: 'Think about permissions.',
+    options: ['read', 'write', 'list'].map((action, i) => ({
+      text: action + ' ' + id,
+      correct: !i,
+      why: 'Feedback',
+    })),
+  }
+}
+const items = (...exercises: Exercise[]): Contents => ({
+  p: { images: 0, lesson: { blocks: [], practice: [], summary: [] }, exercises },
+})
+function check(id: string, extra: Partial<Attempt> = {}) {
+  return attempt(id, {
+    id: 'quick-' + id,
+    origin: 'quick',
+    day: today,
+    exerciseId: 'check-' + id,
+    sessionId: 'verification',
+    response: { selected: [0] },
+    dueBefore: today,
+    ...extra,
+  })
+}
+
+test('round-robin review reserves time for every topic before a second item and keeps its selection reasons', () => {
+  const c = course('low', 'sure', 'partial')
+  Object.assign(c.attempts[1], {
+    result: 'incorrect',
+    skill: 'apply',
+    confidence: 3,
+    gap: 'Limite di durata',
+  })
+  Object.assign(c.attempts[2], { result: 'partial' })
+  const content = items(
+    question('low-1', 'low'),
+    question('low-2', 'low'),
+    question('sure-1', 'sure'),
+    question('sure-2', 'sure', 'apply'),
+    question('partial-1', 'partial'),
+    question('partial-2', 'partial'),
+  )
+  const saved = reviewPlace(c, content, today, 5)!
+  assert.deepEqual(saved.exercises, ['sure-2', 'partial-1', 'low-1', 'sure-1', 'partial-2'])
+  assert.equal(saved.deadline! - saved.startedAt!, 300000)
+  assert.equal(
+    saved.plan!.reduce((sum, s) => sum + s.seconds, 0),
+    300,
+  )
+  assert.match(saved.plan![0].reason!, /Limite di durata/)
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), saved)
+  assert.deepEqual(
+    planReview(c, content, today, 5, { objectiveId: 'sure', skill: 'apply' }).map((s) => s.id),
+    ['sure-2'],
+  )
+  const concept = changeScope(c, content, topic('partial'), { ...standardScope, depth: 'concept' })
+  assert.equal(planReview(concept, content, today, 10).filter((s) => s.objectiveId === 'partial').length, 1)
+  const pending = { ...saved, draft: 'Do not replace', inputs: { 'sure-2': { response: { selected: [0] } } } }
+  const reconciled = reconcilePlan(concept, pending, content)
+  assert.equal(reconciled.draft, pending.draft)
+  assert.equal(reconciled.plan![0].id, 'sure-2')
+  assert.equal(reconciled.deadline, pending.deadline)
+})
+
+test('a later definition cannot clear an application error. No generic, joint, held out or unseen requirement can verify it', () => {
+  const c = course('o')
+  c.attempts.unshift(
+    attempt('o', { id: 'error', exerciseId: 'case', day: '2026-03-25', skill: 'apply', result: 'incorrect' }),
+  )
+  c.sources = [
+    {
+      id: 'secret',
+      kind: 'exam',
+      fingerprint: 'f',
+      heldOut: true,
+      pages: [{ number: 1, text: 'Private' }],
+      questions: [],
+      name: 'exam',
+    },
+  ]
+  const apply = question('application', 'o', 'apply')
+  const content = items(
+    { ...apply, required: true, purpose: 'core' },
+    { ...apply, id: 'joint', purpose: 'joint', linkedObjectiveId: 'other' },
+    { ...apply, id: 'secret', refs: [{ sourceId: 'secret', page: 1 }] },
+    question('definition', 'o'),
+  )
+  assert.equal(statusFor(c, 'o', today).nextSkill, 'apply')
+  assert.equal(canVerify(c, content, today, 'o'), false)
+  assert.deepEqual(
+    planReview(c, content, today, 10).map((s) => s.id),
+    ['definition'],
+  )
+  content.p.exercises.push({ ...apply, id: 'eligible' })
+  assert.deepEqual(quickPlace(c, content, today, 'o')?.exercises, ['eligible'])
+})
+
+test('an equivalent answer set or reused stem is not a new problem. The oldest fallback beats the most recent item', () => {
+  const c = course('o')
+  const prior = question('old-o', 'o')
+  const recent = question('recent', 'o')
+  Object.assign(c.attempts[0], itemIdentity(prior))
+  c.attempts.push(attempt('o', { id: 'recent', exerciseId: 'recent', ...itemIdentity(recent) }))
+  if (prior.type !== 'choice') throw Error('Fixture')
+  const repeated = {
+    ...prior,
+    id: 'shuffle',
+    options: [...prior.options].reverse(),
+    question: 'Different stem',
+  }
+  const content = items(recent, prior, repeated, { ...prior, id: 'same-stem' }, question('fresh', 'o'))
+  assert.deepEqual(quickPlace(c, content, today, 'o')?.exercises, ['fresh'])
+  assert.deepEqual(quickPlace(c, items(recent, prior), today, 'o')?.exercises, ['old-o'])
+})
+
+test('a clean second day advances three local days. Missed, assisted and retried quick checks keep the original deadline', () => {
+  const c = course('o')
+  const clean = { ...c, attempts: [...c.attempts, check('o')] }
+  assert.equal(statusFor(clean, 'o', today).due, '2026-04-01')
+  assert.equal(statusFor(clean, 'o', today).confirmed, true)
+  assert.equal(quickUsed(clean, today, 'o'), true)
+  for (const bad of [
+    { result: 'incorrect' as const },
+    { result: 'partial' as const },
+    { assisted: true },
+    { previousAssistance: true },
+    { firstSubmission: false },
+  ]) {
+    const original = { ...c, attempts: [...c.attempts, check('o', bad)] }
+    const saved: Course = JSON.parse(JSON.stringify(original))
+    assert.equal(statusFor(saved, 'o', today).due, today)
+    assert.equal(statusFor(saved, 'o', today).confirmed, false)
+    assert.equal(quickPlace(saved, items(question('fresh', 'o')), today, 'o'), undefined)
+    saved.attempts.push(check('o', { id: 'next', day: '2026-03-30' }))
+    assert.equal(statusFor(saved, 'o', '2026-03-30').due, '2026-03-31')
+  }
+  const ungraded = { ...c, attempts: [...c.attempts, check('o', { result: 'ungraded' })] }
+  assert.equal(quickUsed(ungraded, today, 'o'), false)
+  assert.equal(statusFor(ungraded, 'o', today).due, today)
+  // The due date is unaffected by a skipped session.
+  const scheduled = reviewPlace(c, items(question('fresh', 'o')), today, 5)
+  assert.ok(scheduled)
+  assert.equal(statusFor(c, 'o', today).due, today)
+})
+
+test('a second unresolved skill holds the date until a later clean verification or ordinary practice', () => {
+  const c = course('o')
+  c.objectives[0].bothSkills = true
+  c.attempts = [
+    attempt('o', { result: 'incorrect' }),
+    attempt('o', { id: 'a2', exerciseId: 'case', skill: 'apply', result: 'partial' }),
+    check('o'),
+  ]
+  const status = statusFor(c, 'o', today)
+  assert.equal(status.due, today)
+  assert.equal(status.nextSkill, 'apply')
+  assert.equal(status.confirmed, false)
+  const practice = {
+    ...c,
+    attempts: [
+      ...c.attempts,
+      attempt('o', { origin: 'review', id: 'review', day: today, skill: 'apply', result: 'incorrect' }),
+    ],
+  }
+  assert.equal(statusFor(practice, 'o', today).due, '2026-03-30')
+  c.attempts.push(check('o', { id: 'q2', day: '2026-03-30', skill: 'apply' }))
+  assert.equal(statusFor(c, 'o', '2026-03-30').due, '2026-04-02')
+})
+
+test('server guard validates local day, source item, latest evidence, assistance, local result and unique submission', () => {
+  const c = course('o')
+  const content = items(question('check-o', 'o'))
+  const place = quickPlace(c, content, today, 'o')!
+  const answer = check('o', { sessionId: place.id })
+  const workspace = (attempts: Attempt[], progress?: Place): Workspace => ({
+    current: 'b',
+    books: [{ id: 'b', course: { ...c, attempts }, place: progress }],
+  })
+  const before = workspace(c.attempts, place)
+  const after = (a: Attempt = answer) => workspace([...c.attempts, a], place)
+  const valid = (old: Workspace, next: Workspace, day = today) =>
+    validQuickSave(old, next, day, () => content)
+  assert.ok(valid(before, after()))
+  assert.ok(valid(workspace(c.attempts), after()))
+  assert.ok(valid(after(), after()))
+  assert.equal(valid(before, after(), '2026-03-30'), false)
+  assert.equal(valid(workspace([...c.attempts, attempt('o', { id: 'late' })], place), after()), false)
+  assert.equal(valid(before, workspace([...c.attempts, answer, { ...answer, id: 'twice' }], place)), false)
+  assert.equal(valid(before, after({ ...answer, response: { selected: [2] } })), false)
+  assert.equal(valid(before, after({ ...answer, response: { selected: [8] } })), false)
+  assert.equal(valid(before, after({ ...answer, exerciseId: 'other' })), false)
+  assert.equal(valid(before, after({ ...answer, origin: 'practice' })), false)
+  assert.equal(valid(before, after({ ...answer, skill: 'apply' })), false)
+  const hint = workspace(c.attempts, { ...place, inputs: { 'check-o': { hint: true } } })
+  assert.equal(valid(hint, after()), false)
+  assert.equal(valid(hint, after({ ...answer, assisted: true })), true)
+})

@@ -17,13 +17,11 @@ import {
 import { message, request, type Actions } from '../lib/client'
 import {
   approve,
-  dueObjectives,
   needsApproval,
   openGaps,
   partMinutes,
   partProgress,
   partReviewDay,
-  reviewExercises,
   type Contents,
   type Effort,
   type Job,
@@ -33,6 +31,7 @@ import {
   type StudyPath,
 } from '../lib/path'
 import { scopedContents, missingObjectives } from '../lib/scope'
+import { ReviewCard } from './ReviewCard'
 import { Depth, UndoScope } from './Depth'
 import { buildPlan, estimatePlan, pendingRecaps, startPlace } from '../lib/session'
 import { drawPages } from '../lib/pdf'
@@ -111,7 +110,7 @@ const newPlace = (kind: Place['kind'], parts: string[], exercises: string[] = []
 
 /** Study and overdue reviews have independent actions. */
 function useNext(actions: Actions, data?: Snapshot) {
-  const { book, today, update, go } = actions
+  const { book, update, go } = actions
   const contents = scopedContents(book.course, data?.contents ?? {})
   const start = (place: Place, remaining = false) => {
     update({
@@ -126,23 +125,12 @@ function useNext(actions: Actions, data?: Snapshot) {
       missingObjectives(book.course, part, contents).length > 0,
   )
   const next = missing[0]
-  const review = reviewExercises(book.course, contents, today)
   return {
     contents,
     start,
     parts,
     missing,
     next,
-    review,
-    due: dueObjectives(book.course, today),
-    startReview: () =>
-      start(
-        newPlace(
-          'review',
-          [],
-          review.map((e) => e.id),
-        ),
-      ),
   }
 }
 
@@ -273,7 +261,7 @@ function Recaps({ actions, data }: { actions: Actions; data: Snapshot }) {
 export function PathToday(actions: Actions) {
   const { book, today } = actions
   const { data, error } = usePath(book.id)
-  const { contents, start, parts, missing, next, review, due, startReview } = useNext(actions, data)
+  const { start, parts, missing } = useNext(actions, data)
   const { course, place } = book
   const days = course.examDate
     ? Math.round((Date.parse(course.examDate) - Date.parse(today)) / 86400000)
@@ -301,14 +289,10 @@ export function PathToday(actions: Actions) {
           {data ? <NextCard actions={actions} data={data} hero /> : <p>{error || 'Carico il percorso…'}</p>}
         </div>
       </section>
+      {data && <ReviewCard actions={actions} contents={data.contents} start={start} />}
       <div className="dashboard">
         <section className="panel stack">
           <h2>Ripassi e lacune</h2>
-          {!place && review.length > 0 && (
-            <button className="secondary" onClick={startReview}>
-              Ripassa · {due.length} argomenti <RefreshCw size={17} />
-            </button>
-          )}
           {data && !place && <Recaps actions={actions} data={data} />}
           <Gaps actions={actions} />
           {upcoming.length > 0 && (
@@ -327,7 +311,11 @@ export function PathToday(actions: Actions) {
               </span>
             </div>
             <div className="meter">
-              <div style={{ width: (parts.length ? (1 - missing.length / parts.length) * 100 : 0) + '%' }} />
+              <div
+                style={{
+                  width: (parts.length ? (1 - missing.length / parts.length) * 100 : 0) + '%',
+                }}
+              />
             </div>
           </div>
           {days !== undefined && days >= 0 && (
@@ -386,7 +374,7 @@ export function PathPage(actions: Actions) {
   const { book, today, update } = actions
   const { course } = book
   const { data, setData, error, act } = usePath(book.id)
-  const { contents, start, review, due, startReview } = useNext(actions, data)
+  const { contents, start } = useNext(actions, data)
   const [ended, setEnded] = useState<Place>()
   const [editing, setEditing] = useState<{ id: string; title: string }[]>()
   const [settings, setSettings] = useState(false)
@@ -406,11 +394,8 @@ export function PathPage(actions: Actions) {
       <>
         <Finished actions={actions} place={ended} close={() => setEnded(undefined)} />
         <NextCard actions={actions} data={data} open={() => setEnded(undefined)} />
-        {!book.place && review.length > 0 && (
-          <button className="secondary" onClick={startReview}>
-            Ripassa · {due.length} argomenti
-          </button>
-        )}
+        <Recaps actions={actions} data={data} />
+        <ReviewCard actions={actions} contents={data.contents} start={start} />
       </>
     )
   if (book.place)
@@ -453,7 +438,11 @@ export function PathPage(actions: Actions) {
           setPreparing('Preparo le immagini di ' + source.name + ' · ' + ++done + ' di ' + pages.length)
           const saved = await fetch(
             '/api/path/image?' +
-              new URLSearchParams({ book: book.id, source: source.id, page: String(page) }),
+              new URLSearchParams({
+                book: book.id,
+                source: source.id,
+                page: String(page),
+              }),
             { method: 'POST', body: image },
           )
           if (saved.ok) drawn.current.add(source.id + ':' + page)
@@ -484,7 +473,11 @@ export function PathPage(actions: Actions) {
       setPreparing('Preparo le pagine…')
       try {
         await prepare(module.parts.flatMap((p) => p.objectives.flatMap((o) => o.refs)))
-        await act({ action: 'generate', module: module.id, lang: module.generation?.lang ?? path.lang })
+        await act({
+          action: 'generate',
+          module: module.id,
+          lang: module.generation?.lang ?? path.lang,
+        })
       } finally {
         setPreparing('')
         setDrawing((ids) => ids.filter((id) => id !== module.id))
@@ -665,26 +658,28 @@ export function PathPage(actions: Actions) {
           open={(m) => document.getElementById('module-' + m.id)?.scrollIntoView({ block: 'center' })}
         />
       )}
-      {!draft && review.length > 0 && (
-        <div className={'inset ' + styles.notice}>
-          <span>
-            <strong>
-              {due.length} {due.length === 1 ? 'argomento' : 'argomenti'} da ripassare oggi
-            </strong>
-            <small>
-              {due
-                .slice(0, 4)
-                .map((d) => d.objective.title)
-                .join(', ')}
-            </small>
-          </span>
-          <button className="primary" onClick={startReview}>
-            <RefreshCw size={17} />
-            Ripassa
-          </button>
-        </div>
+      {!draft && (
+        <ReviewCard
+          actions={actions}
+          contents={data.contents}
+          start={start}
+          replenish={
+            busy || !path.consent || !actions.ai
+              ? undefined
+              : (replenish) => {
+                  const module = path.modules.find((m) =>
+                    m.parts.some((p) => p.objectives.some((o) => o.id === replenish)),
+                  )
+                  if (module)
+                    void act({
+                      action: 'generate',
+                      module: module.id,
+                      replenish,
+                    })
+                }
+          }
+        />
       )}
-
       <div className="spread wrap">
         <h2>Moduli</h2>
         {editing ? (
@@ -797,7 +792,13 @@ export function PathPage(actions: Actions) {
                                 part={p}
                                 objective={o}
                                 busy={!!job || !path.consent || !actions.ai || draft}
-                                replace={(replace) => void act({ action: 'generate', module: m.id, replace })}
+                                replace={(replace) =>
+                                  void act({
+                                    action: 'generate',
+                                    module: m.id,
+                                    replace,
+                                  })
+                                }
                               />
                             </span>
                           ))}
@@ -980,7 +981,7 @@ function PathSettings({
                   onChange={(e) =>
                     void act({
                       action: 'settings',
-                      models: { ...path.models, [role]: e.target.value || undefined },
+                      models: { [role]: e.target.value || undefined },
                     })
                   }
                 >
@@ -1000,7 +1001,7 @@ function PathSettings({
                   onChange={(e) =>
                     void act({
                       action: 'settings',
-                      efforts: { ...path.efforts, [role]: e.target.value || undefined },
+                      efforts: { [role]: e.target.value || undefined },
                     })
                   }
                 >

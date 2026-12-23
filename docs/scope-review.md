@@ -7,3 +7,11 @@ In **Percorso** scegli **Profondità** per l’obiettivo o regola la scelta pred
 Le preferenze sono salvate nel JSON del corso per ID stabile. La revisione cresce anche quando annulli una modifica. Il modello riceve solo il livello, le esclusioni e l’obiettivo attivi. Il registro delle risposte rimane integrale. Il calcolo delle lacune considera solo gli elementi compatibili e il ripristino del livello ricalcola i requisiti originali. I dati precedenti senza preferenze conservano la semantica originaria.
 
 Gli esercizi nuovi dichiarano conoscenze e dettagli necessari, comprese le alternative errate. La verifica locale controlla anche testo, chiavi, rubriche e spiegazioni. Per il materiale preesistente la verifica linguistica è prudenziale. Il controllo di codici ed espressioni in italiano e inglese non può garantire il riconoscimento di ogni implicazione semantica.
+
+## Ripasso separato
+
+In **Today** o **Percorso** scegli 5, 10 o 15 minuti. Il numero accanto al tempo indica quanti argomenti entrano nel ripasso. Folio propone per primi gli errori commessi con molta sicurezza, poi gli altri errori, le risposte parziali o con aiuto e le verifiche di mantenimento. Ognuno ha un turno prima di una seconda domanda. Gli esercizi obbligatori ancora da affrontare restano nella lezione. Il motivo della scelta si legge dopo la risposta.
+
+**Già ripassato?** usa una domanda breve già salvata sull’abilità necessaria. Al primo tentativo corretto senza aiuti la data avanza se non restano lacune. Errori, aiuti e risposte parziali mantengono la scadenza. Saltare non aggiunge una risposta. Dopo una verifica valutata occorre aspettare il giorno successivo per ritentare la scorciatoia. Il ripasso ordinario rimane disponibile. Le date oltre l’esame possono essere anticipate.
+
+Gli intervalli iniziali sono 1, 3, 7 e 14 giorni. Per la conferma servono almeno due giorni distinti ed entrambe le abilità quando l’obiettivo lo richiede. Gli intervalli sono parametri per il pilota personale. Il server ricontrolla la data locale, il tentativo più recente, gli aiuti già salvati e la chiave della domanda prima di accettare una verifica.

@@ -3,7 +3,7 @@ import { Flag, SlidersHorizontal, Undo2 } from 'lucide-react'
 import type { Actions } from '../lib/client'
 import type { Contents, PathObjective, PathPart } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
-import { reconcilePlan } from '../lib/session'
+import { questionStep, reconcilePlan } from '../lib/session'
 import {
   changeScope,
   compatibleAttempt,
@@ -12,6 +12,7 @@ import {
   missingObjectives,
   previewScope,
   reportError,
+  scopedContents,
   standardScope,
   suggestedDetail,
   suggestDepth,
@@ -100,6 +101,15 @@ export function Depth(props: DepthProps) {
   const missing = objective && missingObjectives(course, part, contents).some((o) => o.id === objective.id)
   const prior = objective && course.attempts.filter((a) => a.objectiveId === objective.id)
   const baseline = pref && prior?.length && !prior.some((a) => compatibleAttempt(course, a))
+  const check =
+    baseline &&
+    scopedContents(course, contents)[part.id]?.exercises.find(
+      (e) =>
+        e.objectiveId === target.id &&
+        e.purpose !== 'reserve' &&
+        (e.seconds ?? 60) <= 60 &&
+        (e.type === 'choice' || (e.type === 'cloze' && e.gaps.length === 1)),
+    )
   return (
     <span className={styles.row}>
       <button
@@ -111,7 +121,48 @@ export function Depth(props: DepthProps) {
         {objective ? 'Profondità' : 'Predefinita per la parte'} · {levels[scope.depth]}
         {mixed ? ' · con eccezioni' : pref?.explicit ? ' · personale' : ''}
       </button>
-      {!!baseline && <small>Serve una breve verifica sul nuovo obiettivo.</small>}
+      {!!baseline && (
+        <small>
+          Serve una breve verifica sul nuovo obiettivo.
+          {!!check && (
+            <button
+              className="link"
+              disabled={actions.saveStatus !== 'saved'}
+              onClick={() => {
+                const startedAt = Date.now()
+                actions.update((latest) =>
+                  latest.place
+                    ? undefined
+                    : {
+                        place: {
+                          id: crypto.randomUUID(),
+                          kind: 'study',
+                          parts: [part.id],
+                          exercises: [check.id],
+                          step: 0,
+                          seconds: 0,
+                          minutes: 1,
+                          startedAt,
+                          deadline: startedAt + 60000,
+                          timing: {},
+                          remaining: true,
+                          plan: [
+                            {
+                              ...questionStep(check, part.id),
+                              phase: 'practice',
+                              seconds: check.seconds ?? 60,
+                            },
+                          ],
+                        },
+                      },
+                )
+              }}
+            >
+              Verifica di partenza · 1 min
+            </button>
+          )}
+        </small>
+      )}
       {missing && (
         <small>
           Manca una domanda adatta.{' '}
@@ -252,6 +303,16 @@ export function Specific(props: Editor & { exercise: Exercise; skip: () => void 
   const existing = course.scopes?.objectives[exercise.objectiveId] ?? standardScope
   const [required, setRequired] = useState(existing.required)
   if (!topic) return null
+  const iso = /\bISO\b/i.test(
+    [
+      exercise.question,
+      exercise.focus,
+      exercise.knowledge,
+      topic.title,
+      'options' in exercise && exercise.options.map((o) => o.text).join(' '),
+      exercise.type === 'match' && exercise.pairs.map((p) => p.left + ' ' + p.right).join(' '),
+    ].join(' '),
+  )
   const scope = concept
     ? { depth: 'concept' as const, excluded: existing.excluded, required }
     : withDetail({ depth: existing.depth, excluded: existing.excluded, required }, detail, true)
@@ -269,7 +330,7 @@ export function Specific(props: Editor & { exercise: Exercise; skip: () => void 
           <strong>{topic.title}</strong>
           <div className={styles.options}>
             <button className="secondary" aria-pressed={!concept} onClick={() => setConcept(false)}>
-              {detail === 'codes' && /iso/i.test([exercise.question, topic.title, exercise.focus].join(' '))
+              {detail === 'codes' && iso
                 ? 'Non chiedermi i codici ISO per questo argomento'
                 : 'Non chiedermi ' + detailNames[detail].toLowerCase() + ' per questo argomento'}
             </button>
@@ -300,7 +361,7 @@ export function Specific(props: Editor & { exercise: Exercise; skip: () => void 
             </button>
           </div>
           <Outcome value={required} change={setRequired} />
-          <Preview title={topic.title} scope={scope} />
+          <Preview title={iso ? 'ISO' : topic.title} scope={scope} />
           <p className="small">La domanda sarà messa da parte. Le risposte restano nello storico.</p>
           <div className="row end wrap">
             <button className="secondary" onClick={close}>

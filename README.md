@@ -160,3 +160,5 @@ The [implementation log](ROADMAP.md) tracks releases and verification. New guide
 Today, Percorso and the finish screen pin the next study action independently of reviews. A partially answered part offers just its missing work. The original part button restarts the entire lesson. Solutions open below the same keyboard-accessible control.
 
 Use **Profondità** before or after approving an outline. **Troppo specifica** changes only its topic, with a preview and undo. **Segnala errore** records a separate private report. Preferences do not erase existing bodies or historical attempts. See [scope and review](docs/scope-review.md).
+
+Start a **5, 10 or 15 minute review** separately. “Già ripassato?” uses a short saved item on the unresolved skill. A first, unaided success can defer it once per local day. An unresolved skill, hint, failed check or skip keeps the original due date. A new review variant requires an explicit request.

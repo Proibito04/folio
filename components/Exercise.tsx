@@ -45,6 +45,7 @@ export const verdicts: Record<Attempt['result'], string> = {
 
 export function ExerciseCard({
   exercise: e,
+  quickCheck,
   book,
   attempt,
   online,
@@ -60,6 +61,7 @@ export function ExerciseCard({
   answered,
 }: {
   exercise: Exercise
+  quickCheck?: boolean
   book: string
   /** The latest answer given in this session, if any. */
   attempt?: Attempt
@@ -434,7 +436,11 @@ export function ExerciseCard({
           )}
           <div className={styles.verdict} data-result={attempt.result} role="status">
             <strong>{verdicts[attempt.result]}</strong>
-            {reasoned ? <p>{attempt.feedback}</p> : attempt.result === 'correct' && <p>{e.explanation}</p>}
+            {reasoned ? (
+              <p>{attempt.feedback}</p>
+            ) : (
+              (quickCheck || attempt.result === 'correct') && <p>{e.explanation}</p>
+            )}
             {!!attempt.review?.criteria.length && attempt.result !== 'ungraded' && (
               <ul className={styles.criteria}>
                 {attempt.review.criteria.map((c, i) => (
@@ -464,7 +470,7 @@ export function ExerciseCard({
           )}
           {attempt.review?.english && <EnglishFeedback english={attempt.review.english} />}
           <div className="row wrap">
-            {attempt.result !== 'correct' && (
+            {!quickCheck && attempt.result !== 'correct' && (
               <button className="secondary" onClick={again}>
                 <RotateCcw size={16} />
                 {reasoned ? 'Migliora la risposta' : 'Riprova'}
@@ -529,7 +535,7 @@ export function ExerciseCard({
                   ))}
                 </p>
               )}
-              <p>{e.explanation}</p>
+              {!quickCheck && <p>{e.explanation}</p>}
             </section>
           )}
         </>

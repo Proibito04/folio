@@ -38,34 +38,50 @@ function settle(attempts: Attempt[]) {
 // A day is counted once even if a student submits several variations. Hints
 // and mistakes break the unaided streak. Ungraded work has no effect on it.
 function assess(attempts: Attempt[], bothSkills = false) {
+  const clean = (a?: Attempt) =>
+    a?.result === 'correct' &&
+    !a.assisted &&
+    !a.previousAssistance &&
+    (a.origin !== 'quick' || (a.firstSubmission === true && !a.retryOf))
   const skill: Partial<Record<Skill, Attempt>> = {}
   const goodDays = new Set<string>()
   let last: Attempt | undefined
   for (const a of settle(attempts)) {
     if (a.result === 'ungraded') continue
     last = skill[a.skill] = a
-    if (a.result === 'correct' && !a.assisted) goodDays.add(a.day)
+    if (clean(a)) goodDays.add(a.day)
     else goodDays.clear()
   }
-  const demonstrated = (a?: Attempt) => a?.result === 'correct' && !a.assisted
-  const explain = demonstrated(skill.explain)
-  const apply = demonstrated(skill.apply)
+  const explain = clean(skill.explain)
+  const apply = clean(skill.apply)
   const weakest = (result: Attempt['result']) => Object.values(skill).find((a) => a.result === result)
   const mistake = Object.values(skill).some((a) => a.result === 'incorrect')
   const partial = Object.values(skill).some((a) => a.result === 'partial')
   // Being sure of a wrong answer is the hardest kind of mistake to notice alone.
   const sure = Object.values(skill).some((a) => a.result === 'incorrect' && a.confidence === 3)
-  const assisted = Object.values(skill).some((a) => a.assisted)
+  const assisted = Object.values(skill).some(
+    (a) => a.assisted || a.previousAssistance || (a.result === 'correct' && !clean(a)),
+  )
+  const gap =
+    Object.values(skill).find((a) => a.result === 'incorrect' && a.confidence === 3) ??
+    weakest('incorrect') ??
+    weakest('partial') ??
+    Object.values(skill).find((a) => !clean(a))
   const confirmed =
     goodDays.size >= 2 && !mistake && !partial && !assisted && (!bothSkills || (explain && apply))
   const interval = confirmed ? [3, 7, 14][Math.min(2, goodDays.size - 2)] : 1
   const baseDay = last?.day ?? attempts.at(-1)?.day
 
+  // Only an assessed ordinary attempt or a clean verification of all
+  // remaining gaps may move the date. Skips never enter attempt history.
+  const final = attempts.findLast((a) => a.result !== 'ungraded')
+  const pinned = final?.origin === 'quick' && (!clean(final) || gap || (bothSkills && !(explain && apply)))
   let nextSkill: Skill = 'explain'
   if (bothSkills) {
-    if (last && !demonstrated(last)) nextSkill = last.skill
+    if (last && !clean(last)) nextSkill = last.skill
     else if (explain && (!apply || last?.skill === 'explain')) nextSkill = 'apply'
   }
+  if (gap) nextSkill = gap.skill
   return {
     attempted: attempts.length > 0,
     revisited: attempts.length > 1 && attempts[0].day !== attempts.at(-1)?.day,
@@ -74,12 +90,12 @@ function assess(attempts: Attempt[], bothSkills = false) {
     partial,
     sure,
     /** The answer that still needs work. */
-    weakest: weakest('incorrect') ?? weakest('partial'),
+    weakest: gap,
     explain,
     apply,
     assisted,
     nextSkill,
-    due: baseDay ? shift(baseDay, interval) : '',
+    due: pinned && final.dueBefore ? final.dueBefore : baseDay ? shift(baseDay, interval) : '',
   }
 }
 

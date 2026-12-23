@@ -1,0 +1,43 @@
+.card {
+  display: grid;
+  gap: 14px;
+  margin-block: 18px;
+}
+.card h2 {
+  margin-bottom: 5px;
+}
+.topic {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.topic > div {
+  min-width: 0;
+}
+.topic button {
+  min-height: 34px;
+}
+.budget {
+  display: flex;
+  padding: 3px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.budget button {
+  min-width: 40px;
+  min-height: 38px;
+  border-radius: 10px;
+  font-weight: 600;
+  color: var(--text);
+  border: 1px solid transparent;
+}
+.budget button[aria-pressed='true'] {
+  border-color: var(--edge);
+  background: var(--card);
+  color: var(--deep);
+  box-shadow: 0 1px 3px #0f29221c;
+}
+.topic .extra {
+  min-height: 28px;
+  color: var(--muted);
+  font-size: 13px;
+}

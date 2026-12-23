@@ -267,7 +267,7 @@ export function scopedContents(course: Course, contents: Contents): Contents {
         if (e.purpose === 'reserve' || effectiveScope(course, e.objectiveId).depth !== 'concept') return [e]
         if (selected.has(e.objectiveId)) return []
         selected.add(e.objectiveId)
-        return [{ ...e, required: true, seconds: e.seconds ?? 60 }]
+        return [{ ...e, depth: 'concept' as const, required: true, seconds: e.seconds ?? 60 }]
       })
       const ids = new Set(exercises.map((e) => e.id))
       const lesson = {

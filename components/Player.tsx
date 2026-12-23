@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, X } from 'lucide-react'
 import { request, type Actions } from '../lib/client'
-import { clock, shift } from '../lib/dates'
+import { clock, shift, localDay } from '../lib/dates'
 import { finishPatch } from '../lib/lesson-clock'
-import { partMinutes, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
+import { dueObjectives, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
 import { boundary, checkpointPlace, itemIdentity, visibleSteps } from '../lib/session'
 import { Specific, UndoScope } from './Depth'
 import { compatible, effectiveScope, optionalBlocks } from '../lib/scope'
+import { reviewPlace } from '../lib/review'
 import { statusFor } from '../lib/planner'
 import type { Attempt, Notebook, Place, Ref } from '../lib/types'
 import { ConfirmInterrupt, interruptLabel, leaveLesson, References } from './Common'
@@ -21,7 +22,10 @@ export const dayName = (day: string, today: string) =>
     ? 'oggi'
     : day === shift(today, 1)
       ? 'domani'
-      : new Date(day + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })
+      : new Date(day + 'T12:00:00').toLocaleDateString('it-IT', {
+          day: 'numeric',
+          month: 'long',
+        })
 
 export function Player({
   actions,
@@ -92,6 +96,16 @@ export function Player({
   useEffect(() => {
     if (resting && index < rest) moveTo(rest)
   }, [resting, rest, index])
+  const staleQuick = place.verification && place.verification.day !== localDay(new Date(now))
+  if (staleQuick)
+    return (
+      <div className="panel stack">
+        <p>È cambiato il giorno. Riapri la verifica dalla lista dei ripassi.</p>
+        <button className="primary" onClick={interrupt}>
+          Torna ai ripassi
+        </button>
+      </div>
+    )
   if (expired || resting)
     return (
       <section className="panel studyBox center stack" lang="it">
@@ -152,6 +166,7 @@ export function Player({
       )
         return
       const previous = course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === e.id)
+      if (place.quick && (previous || place.verification?.day !== localDay())) return
       const attempt: Attempt = {
         ...itemIdentity(e),
         origin: place.quick
@@ -176,7 +191,7 @@ export function Player({
         sessionId: place.id,
         exerciseId: e.id,
         objectiveId: e.objectiveId,
-        day: today,
+        day: localDay(),
         skill: e.skill,
         question:
           value.review?.lang === 'en' && 'questionEn' in e ? (e.questionEn ?? e.question) : e.question,
@@ -185,7 +200,9 @@ export function Player({
           course.attempts.some((a) => a.objectiveId === e.objectiveId) &&
           !course.attempts.some((a) => a.exerciseId === e.id),
       }
-      const change: Partial<Notebook> = { course: { ...course, attempts: [...course.attempts, attempt] } }
+      const change: Partial<Notebook> = {
+        course: { ...course, attempts: [...course.attempts, attempt] },
+      }
       if (current?.id === place.id) {
         const inputs = { ...current.inputs }
         delete inputs[e.id]
@@ -203,6 +220,7 @@ export function Player({
       <ExerciseCard
         key={e.id}
         exercise={e}
+        quickCheck={place.quick}
         book={book.id}
         signal={activity.signal}
         elapsed={timer.read}
@@ -213,12 +231,19 @@ export function Player({
         lang={path.answerLang ?? (e.lang ? 'it' : path.lang)}
         setLang={(lang: Lang) => {
           setPath({ answerLang: lang })
-          void request('path', { action: 'settings', book: book.id, answerLang: lang }).catch(() => {})
+          void request('path', {
+            action: 'settings',
+            book: book.id,
+            answerLang: lang,
+          }).catch(() => {})
         }}
         input={
           step.kind === 'read'
             ? place.inputs?.[e.id]
-            : { ...place.inputs?.[e.id], draft: place.draft ?? place.inputs?.[e.id]?.draft }
+            : {
+                ...place.inputs?.[e.id],
+                draft: place.draft ?? place.inputs?.[e.id]?.draft,
+              }
         }
         edit={(change) => {
           // A reading can have several independent checks. Keep the existing
@@ -233,6 +258,20 @@ export function Player({
         consulted={!!place.consulted || !!place.inputs?.[e.id]?.consulted}
         answered={(value) => record(e, value)}
       />
+      {place.kind === 'review' && attemptFor(e.id) && (
+        <div className="inset">
+          <p>{meta?.reason}</p>
+          {place.quick && (
+            <QuickResult
+              actions={actions}
+              exercise={e}
+              contents={raw}
+              attempt={attemptFor(e.id)!}
+              seconds={timer.read}
+            />
+          )}
+        </div>
+      )}
       <Specific
         actions={actions}
         exercise={e}
@@ -263,7 +302,11 @@ export function Player({
   )
   // The path then shows the paused lesson, with the button to resume it.
   function pause(exit = false) {
-    patch({ paused: true, stepStarted, exitedAt: exit && place.kind === 'study' ? Date.now() : undefined })
+    patch({
+      paused: true,
+      stepStarted,
+      exitedAt: exit && place.kind === 'study' ? Date.now() : undefined,
+    })
     activity.abort()
   }
   function interrupt() {
@@ -293,7 +336,14 @@ export function Player({
     if (last) {
       const seconds = timer.read()
       const title = place.parts.flatMap((id) => partOf(id)?.title ?? []).join(' · ') || undefined
-      update((latest) => finishPatch(latest, 'place', { id: place.id, title, day: today, seconds }))
+      update((latest) =>
+        finishPatch(latest, 'place', {
+          id: place.id,
+          title,
+          day: today,
+          seconds,
+        }),
+      )
       finished({ ...place, seconds })
     } else moveTo(index + 1)
   }
@@ -447,12 +497,30 @@ export function Finished({ actions, place, close }: { actions: Actions; place: P
   const finals = [...new Map(attempts.map((a) => [a.exerciseId, a])).values()]
   const count = (result: Attempt['result']) => finals.filter((a) => a.result === result).length
   const objectives = book.course.objectives.filter((o) => attempts.some((a) => a.objectiveId === o.id))
+  const missed =
+    place.plan?.filter(
+      (s) => s.required && s.exerciseId && !finals.some((a) => a.exerciseId === s.exerciseId),
+    ).length ?? 0
   return (
     <section className="panel studyBox center stack" lang="it">
-      <div className="largeIcon">
-        <CheckCircle2 size={30} />
-      </div>
-      <h1>{place.kind === 'review' ? 'Ripasso completato' : 'Sessione completata'}</h1>
+      <div className="largeIcon">{missed ? <Clock3 size={30} /> : <CheckCircle2 size={30} />}</div>
+      <h1>
+        {place.kind === 'review'
+          ? missed
+            ? 'Ripasso incompleto'
+            : 'Ripasso completato'
+          : missed
+            ? 'Sessione conclusa'
+            : 'Sessione completata'}
+      </h1>
+      {place.kind === 'review' ? (
+        <p>
+          {finals.length} risposte · {missed} saltate · {dueObjectives(book.course, today).length} argomenti
+          ancora in scadenza
+        </p>
+      ) : (
+        !!missed && <p>Da completare · {missed} attività</p>
+      )}
       <p>
         {clock(place.seconds)} di studio
         {finals.length > 0 &&
@@ -487,5 +555,61 @@ export function Finished({ actions, place, close }: { actions: Actions; place: P
         Torna al percorso
       </button>
     </section>
+  )
+}
+
+function QuickResult({
+  actions,
+  exercise,
+  attempt,
+  contents,
+  seconds,
+}: {
+  actions: Actions
+  exercise: Exercise
+  attempt: Attempt
+  contents: Contents
+  seconds: () => number
+}) {
+  const { today, book, update } = actions
+  const objectiveId = exercise.objectiveId
+  const status = statusFor(book.course, objectiveId, today)
+  const passed = attempt.result === 'correct' && !attempt.assisted
+  const due = status.due <= today
+  const more = reviewPlace(book.course, contents, today, 5, { objectiveId })
+  const open = () =>
+    update((latest) => {
+      if (!more || latest.place?.id !== attempt.sessionId) return
+      const close = finishPatch(latest, 'place', {
+        id: attempt.sessionId,
+        day: today,
+        seconds: seconds(),
+      })
+      return close
+        ? {
+            ...close,
+            place: {
+              ...more,
+              startedAt: Date.now(),
+              deadline: Date.now() + 300000,
+            },
+          }
+        : undefined
+    })
+  return (
+    <>
+      <strong>
+        {due
+          ? passed
+            ? 'Resta da verificare · ' + (status.nextSkill === 'apply' ? 'applicazione' : 'spiegazione')
+            : 'La scadenza resta invariata.'
+          : 'Prossimo ripasso ' + dayName(status.due, today)}
+      </strong>
+      {due && more && (
+        <button className="secondary" disabled={actions.saveStatus !== 'saved'} onClick={open}>
+          Ripassa questo punto
+        </button>
+      )}
+    </>
   )
 }

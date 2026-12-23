@@ -1,3 +1,5 @@
+import { readContents } from '../../../lib/generate'
+import { validQuickSave } from '../../../lib/review'
 import { scopeState } from '../../../lib/scope-schema'
 import { z } from 'zod'
 import { database, local, fail } from '../../../lib/local'
@@ -46,7 +48,10 @@ interface Save {
 
 // Check both save formats. A pause can arrive while a full answer save is queued.
 // Older sessions without a pause flag are still active.
-const lesson = z.object({ id: z.string().min(1), paused: z.boolean().optional() })
+const lesson = z.object({
+  id: z.string().min(1),
+  paused: z.boolean().optional(),
+})
 const seconds = z.number().nonnegative()
 const unique = (values: { id: string }[]) => new Set(values.map((s) => s.id)).size === values.length
 const plan = z
@@ -139,6 +144,10 @@ export async function POST(req: Request) {
       .run(path, path, delta, rev, path + '.id', id)
   } else if (Array.isArray(workspace?.books) && workspace.books.some((b) => b?.id === workspace.current)) {
     if (workspace.books.some((b) => !checkpoint.safeParse(b).success)) return fail('Invalid lesson progress')
+    const row = db.prepare('SELECT data FROM state WHERE id=1 AND rev=?').get(rev)
+    if (!row) return fail('Another tab changed this course. Reload to see the latest saved version.', 409)
+    if (!validQuickSave(JSON.parse(row.data as string), workspace, localDay(), readContents))
+      return fail('Verifica scaduta o già registrata. Ricarica il corso.', 409)
     changed = db
       .prepare('UPDATE state SET data=?, rev=rev+1 WHERE id=1 AND rev=?')
       .run(JSON.stringify(workspace), rev)
