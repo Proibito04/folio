@@ -16,6 +16,7 @@ import {
   clarificationPrompt,
   englishPrompt,
   exercisesPrompt,
+  figurePrompt,
   gradePrompt,
   lessonPrompt,
   skeletonPrompt,
@@ -138,20 +139,20 @@ function citations(course: Course) {
   return { sources, label, refs }
 }
 
-let imagesUnsupported = false
 function imagesFor(course: Course, refs: Ref[], label: (ref: Ref) => string, limit: number) {
-  if (imagesUnsupported) return []
   const select = database().prepare('SELECT data FROM images WHERE source=? AND page=?')
-  const images: { label: string; url: string }[] = []
+  const images: (Image & { pageId: string })[] = []
   for (const ref of refs) {
     if (images.length >= limit) break
     if (!teachingPage(course, ref)) continue
-    const row = select.get(ref.sourceId, ref.page)
-    if (row)
-      images.push({
-        label: 'Image of page ' + label(ref),
-        url: 'data:image/jpeg;base64,' + Buffer.from(row.data as Uint8Array).toString('base64'),
-      })
+    const data = select.get(ref.sourceId, ref.page)?.data
+    if (!(data instanceof Uint8Array) || data[0] !== 0xff || data[1] !== 0xd8) continue
+    const pageId = label(ref)
+    images.push({
+      pageId,
+      label: 'Image of page ' + pageId,
+      url: 'data:image/jpeg;base64,' + Buffer.from(data).toString('base64'),
+    })
   }
   return images
 }
@@ -174,16 +175,17 @@ async function call(
       const background =
         role === 'exercises' || instructions === lessonPrompt || instructions === skeletonPrompt
       const options = { model: path.models[role], effort, images, timeout, signal, background, guard }
-      const response = await infer(instructions, input, options)
+      const prompt =
+        instructions === lessonPrompt && images.length ? instructions + figurePrompt : instructions
+      const response = await infer(prompt, input, options)
       guard?.()
       return response.text
     } catch (error) {
       if (!(error instanceof InferError)) throw error
       const unsupported = error.code === 'subscription_sharing_unsupported_capability'
-      if (images.length && (unsupported || error.status === 400)) {
-        // Images are not documented for plan access. Continue with the text,
-        // emptying the caller's list so it knows that no image was read.
-        if (unsupported) imagesUnsupported = true
+      if (images.length && (unsupported || [400, 413, 415].includes(error.status ?? 0))) {
+        // Only this request falls back to text. A different account, model or
+        // smaller batch may accept images. The validator sees the same list.
         images.length = 0
       } else if (error.status === 503 && attempt < 2) await wait(4000 * (attempt + 1), undefined, { signal })
       else throw error
@@ -383,9 +385,13 @@ async function makeLesson(
 ): Promise<PartContent> {
   const { label, refs } = citations(course)
   const pages = partPages(course, part)
+  // Give likely diagrams and scans priority within the existing image budget.
+  // Keep the text in the original teaching order.
   const images = imagesFor(
     course,
-    pages.map((p) => p.ref),
+    pages
+      .toSorted((a, b) => Number(!!b.page.needsAttention) - Number(!!a.page.needsAttention))
+      .map((p) => p.ref),
     label,
     14,
   )
@@ -397,12 +403,24 @@ async function makeLesson(
     scope: effectiveScope(course, o.id),
     pages: o.refs.map(label),
   }))
-  const schema = lessonOutput.superRefine((lesson, context) => {
+  // Even a repair can fall back to text after a first reply included figures.
+  // Keep the explanation and validate it independently of any stale crops.
+  const availableLesson = lessonOutput.transform((lesson) =>
+    images.length ? lesson : { ...lesson, blocks: lesson.blocks.filter((b) => b.type !== 'figure') },
+  )
+  const schema = availableLesson.superRefine((lesson, context) => {
     const blocks = [...lesson.blocks, ...(lesson.workedExample ? [lesson.workedExample] : [])]
-    for (const block of blocks) {
+    for (const [index, block] of blocks.entries()) {
       const objective = objectives.find((o) => o.id === block.objective)
       if (!objective || block.pages.some((page) => !objective.pages.includes(page)))
         context.addIssue({ code: 'custom', message: 'Use only page IDs provided for the block objective.' })
+      if ('type' in block && block.type === 'figure') {
+        const previous = lesson.blocks[index - 1]
+        if (previous?.objective !== block.objective || previous.type === 'figure')
+          context.addIssue({ code: 'custom', message: 'Place each figure after its own teaching passage.' })
+        if (!images.some((image) => image.pageId === block.pages[0]))
+          context.addIssue({ code: 'custom', message: 'Cite an attached page image or omit the figure.' })
+      }
     }
     for (const objective of objectives) {
       const own = lesson.blocks.filter((b) => b.objective === objective.id)
@@ -413,17 +431,23 @@ async function makeLesson(
         })
       if (objective.apply && !own.some((b) => b.type === 'example'))
         context.addIssue({ code: 'custom', message: 'Include a required worked example for ' + objective.id })
-      if (
-        objective.scope.depth === 'concept' &&
-        (own.length > 2 ||
-          !own.some((b) => b.type === 'example') ||
-          own.some((b) => !('text' in b) || b.text.length > 650) ||
-          lesson.workedExample?.objective === objective.id)
-      )
-        context.addIssue({
-          code: 'custom',
-          message: 'For concepts use just a brief explanation and one example.',
-        })
+      if (objective.scope.depth === 'concept') {
+        const prose = own.filter((b) => b.type !== 'figure')
+        const figures = own.filter((b) => b.type === 'figure')
+        if (
+          prose.length > 2 ||
+          !prose.some((b) => b.type === 'example') ||
+          prose.some((b) => !('text' in b) || b.text.length > 650) ||
+          lesson.workedExample?.objective === objective.id ||
+          figures.length > 1 ||
+          figures.some((b) => b.caption.length > 180)
+        )
+          context.addIssue({
+            code: 'custom',
+            message:
+              'For concepts use a brief explanation, one example and at most one figure with a caption of up to 180 characters.',
+          })
+      }
     }
     const words = lesson.blocks
       .map((b) => JSON.stringify(b))
@@ -600,7 +624,8 @@ async function makeExercises(
         language: lang,
         exam: path.exam || course.format,
         pastQuestions: past.map((q) => q.text),
-        lesson: blocks.map(({ refs, objectiveId, ...block }) => block),
+        // Exercises must be answerable without the illustration or its caption.
+        lesson: blocks.filter((b) => b.type !== 'figure').map(({ refs, objectiveId, ...block }) => block),
         pages: partPages(course, part).map(({ ref, page }) => ({
           id: label(ref),
           text: pageText(page).slice(0, 2500),

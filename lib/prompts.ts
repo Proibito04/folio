@@ -23,6 +23,7 @@ Return {"exam":string,"modules":[{"lecture","title","goal","parts":[{"title","ob
 - Order modules and parts so that every idea comes after what it depends on.
 - An objective title names the concept. Its description says what the student must be able to do, starting with a verb. Set "apply" to true only when the exam could ask the student to use the concept on a case, a configuration or a calculation.
 - Cite pages with their given ids. Every page with content to study must support at least one objective.
+- Inspect attached page images as well as text. A diagram or chart can teach a concept even when no text was extracted. Assign it to the relevant objective using the exact page ID. Skip unreadable evidence.
 - Put pages with nothing to study in "skipped" with a short reason: covers, copyright notices, teachers, scheduling, exam rules, tables of contents, empty dividers. Never turn them into objectives.
 - "exam" summarises what the material itself says about the exam format and the weight of topics, in at most 80 words. Use an empty string if it says nothing.
 - When "existing" lists modules that are already in the course, plan only the new pages and do not repeat those topics. Reuse an existing lecture label exactly when adding material to that lecture. If recover is true and all supplied pages have no study content, return an empty modules array and a specific reason in skipped for every page.`
@@ -50,7 +51,17 @@ For each objective include at least one source-backed text or definition block. 
 - {"type":"flow","title","nodes":[{"id","label"}],"edges":[{"from","to","label"?}]}
 - {"type":"sequence","title","actors":[{"id","label"}],"messages":[{"from","to","text"}]}
 
-Use a diagram only when useful, with short labels and valid references to node IDs. Read page images, skip unreadable evidence and never invent a source. Follow the slides when they disagree with general knowledge. Mark a necessary short addition with "beyond":true. Leave topics in "otherParts" to those lessons. Give 1–5 sentences in "summary". For a non-concept objective add an optional, in-scope "workedExample" outside the blocks for a single-part session (at most seven minutes). Essential tasks must not depend on it.`
+Use a diagram only when useful, with short labels and valid references to node IDs. Skip unreadable evidence and never invent a source. If no page images are attached, teach from the supplied text alone and omit figures. Follow the slides when they disagree with general knowledge. Mark a necessary short addition with "beyond":true. Leave topics in "otherParts" to those lessons. Give 1–5 sentences in "summary". For a non-concept objective add an optional, in-scope "workedExample" outside the blocks for a single-part session (at most seven minutes). Essential tasks must not depend on it.`
+
+export const figurePrompt = `
+
+Inspect the attached page images, including diagrams and labels missing from the extracted text. When an original visual helps explain an in-scope idea, insert this block immediately after the passage that discusses it:
+{"type":"figure","objective":"O1","pages":["S1:12"],"title":string,"caption":string,"box":[left,top,right,bottom]}
+- Cite exactly one image actually attached as "Image of page …" for that objective. Use its exact ID. Never supply a URL, image data, HTML or "beyond".
+- For a concept, you may illustrate the brief explanation or its example with one simple figure per objective. Use a single sentence of at most 180 characters for its caption and introduce no extra detail.
+- Give integer coordinates relative to the FULL attached page. Top left is [0,0], bottom right [1000,1000]. Round 1000 × x / page width and 1000 × y / page height. Use left < right and top < bottom. Crop closely around the visual with a small margin, keeping its labels, axes, arrows and legend. Exclude unrelated slide text and headers.
+- Prefer the original over redrawing it as a flow or sequence. Skip decoration, text-only snippets, repeated visuals, excluded details and any crop you cannot locate or read confidently.
+- Use a short title and a plain Italian caption of 1–3 sentences. Describe the key visible elements and their relationships or trend, then explain what they show about this idea. Make the caption useful to a reader who cannot see the image. Keep the surrounding explanation complete on its own.`
 
 export const exercisesPrompt =
   '[folio:exercises] ' +

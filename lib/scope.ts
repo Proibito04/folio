@@ -438,6 +438,13 @@ export function optionalBlocks(course: Course, part: PathPart, content: PartCont
       return
     }
     if (!relevant.every((s) => s.depth === 'concept')) return
+    // The original practice slots retain the depth used when writing the lesson.
+    // Keep an exam illustration optional if the student narrows the topic later.
+    if (b.type === 'figure') {
+      if (!content.lesson.practice.some((s) => s.objectiveId === b.objectiveId && s.depth === 'concept'))
+        hidden.add(i)
+      return
+    }
     const key = (b.objectiveId ?? part.id) + ':' + (b.type === 'example' ? 'example' : 'concept')
     if (seen.has(key) || !['example', 'definition', 'text'].includes(b.type)) hidden.add(i)
     else seen.add(key)

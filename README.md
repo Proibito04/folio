@@ -95,6 +95,8 @@ The sample explanations and examples were written for the MVP. Page 27 and 32 ar
 7. **Revisit English mistakes.** When a correction is available, **Errori di inglese** on Today and Percorso lists the original phrase, the correction and the reason. Expand an entry to compare the full answer with the rewritten version. Corrections stay with the course’s answer history, including earlier tries.
 8. **Review.** A completed lesson turns green. Amber takes priority when a review is due or a mistake is still open. The row shows when to review it. The weakest exercise of the day counts for its topic, and mistakes you were sure about come back first.
 
+**Figures from your PDFs.** When a diagram or image helps explain a topic, a model that accepts images can select the relevant area of a slide and describe it in the lesson. Tap the figure to open the full page and zoom in. You can highlight the caption like any other passage. If the model cannot read images, Folio continues with text. Existing lessons keep their original content.
+
 Models only return JSON, defined in [lib/path-schema.ts](lib/path-schema.ts). Folio sets budgets and exercise slots when the module enters the queue. The lesson model writes the explanation, and the exercise model fills the slots. Validation keeps accepted work and retries only the missing requirements. Choose a model and reasoning level for lessons, exercises, grading, English and selection questions in **Impostazioni IA**. The levels offered are the ones the account’s model catalogue lists and the Responses API accepts. Prompts are in [lib/prompts.ts](lib/prompts.ts). Generation runs inside the server process. After a restart, finished parts are kept and you can request the remaining parts, including queued modules, again.
 
 ## How scheduling works
@@ -160,7 +162,7 @@ The [implementation log](ROADMAP.md) tracks releases and verification. New guide
 
 Today, Percorso and the finish screen pin the next study action independently of reviews. A partially answered part offers just its missing work. The original part button restarts the entire lesson. Solutions open below the same keyboard-accessible control.
 
-Use **Profondità** before or after approving an outline. **Troppo specifica** changes only its topic, with a preview and undo. **Segnala errore** records a separate private report. Preferences do not erase existing bodies or historical attempts. See [scope and review](docs/scope-review.md).
+In **Percorso**, set the depth once per part with **Profondità**. Select a topic to give it its own level or choose **Come la parte** to restore the default. Only exceptions carry their own label. **Troppo specifica** changes only its topic, with a preview and undo. **Segnala errore** records a separate private report. Preferences do not erase existing bodies or historical attempts. See [scope and review](docs/scope-review.md).
 
 Start a **5, 10 or 15 minute review** separately. “Già ripassato?” uses a short saved item on the unresolved skill. A first, unaided success can defer it once per local day. An unresolved skill, hint, failed check or skip keeps the original due date. A new review variant requires an explicit request.
 

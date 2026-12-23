@@ -18,6 +18,16 @@ Le pagine escluse con motivazione restano consultabili. Quelle prive sia di obie
 
 Il campo facoltativo `lecture` accompagna i moduli e gli obiettivi approvati. [Il raggruppamento locale](../lib/lectures.ts) usa i titoli delle lezioni, oppure, per i percorsi precedenti, indizi nei nomi dei file numerati e nei titoli contigui. Riunisce le sezioni dell'indice senza modificare gli identificatori di obiettivi, parti o risposte. Le sessioni salvate conservano il proprio piano.
 
+## Figure dai PDF
+
+Per ogni parte Folio può inviare al modello fino a 14 immagini delle pagine citate dagli obiettivi, dando precedenza a quelle segnalate durante l’estrazione. PDF.js disegna la pagina intera, compresi i diagrammi vettoriali. Se il modello rifiuta le immagini, Folio riprova la richiesta con il solo testo.
+
+Quando una figura aiuta a capire il passaggio, il modello indica la pagina, il riquadro, il titolo e la didascalia. Il blocco `figure` può citare una sola pagina, che deve appartenere all’obiettivo ed essere stata inviata come immagine. Le coordinate `[sinistra, alto, destra, basso]` vanno da 0 a 1000 a partire dall’angolo superiore sinistro. Il lettore ritaglia l’immagine salvata localmente. Puoi aprire la pagina originale per controllare i dettagli o il contesto del ritaglio.
+
+Con **Solo concetti** ogni obiettivo può avere una figura con una didascalia di massimo 180 caratteri. Se abbassi il livello dopo la generazione, le figure della lezione più dettagliata restano consultabili come approfondimenti facoltativi.
+
+La spiegazione resta autonoma e le domande non dipendono dalla figura. Se l’anteprima non è disponibile, restano il titolo e la didascalia. I controlli verificano i riferimenti e i limiti del riquadro. La scelta del ritaglio e la sua interpretazione dipendono dal modello.
+
 ## Formato 3
 
 Ogni nuovo esercizio a scelta multipla ha 3, 4 o 5 quesiti secondo il tempo assegnato. La prima domanda mantiene i campi originali. Le altre sono in `followUps` e le selezioni in `moreSelected`. L'applicazione impone l'ordine degli stadi dal riconoscimento al confronto e all'applicazione. I gruppi più lunghi richiedono anche distinzione, deduzione o trasferimento a uno scenario diverso. L'ambito d'esame continua a valere per ogni alternativa. Per i soli concetti si resta sul riconoscimento di esempi. La pratica di ogni parte e gli esercizi scelti per il ripasso seguono livelli di difficoltà crescenti, mantenendo la priorità fra pari livello.

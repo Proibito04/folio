@@ -1,6 +1,8 @@
 # Profondità e verifiche
 
-In **Percorso** scegli **Profondità** per l’obiettivo o regola la scelta predefinita della parte. Le impostazioni personali prevalgono su quelle della parte. Prima dell’applicazione puoi verificare ciò che devi saper fare, escludere singoli tipi di dettaglio e precisare un esito. Su ogni domanda **Troppo specifica** permette anche di saltare una sola volta. **Segnala errore** conserva nel corso una nota privata su una domanda errata.
+In **Percorso** scegli **Profondità** per impostare il livello della parte. Seleziona il nome di un argomento per personalizzarlo. Il livello scelto compare accanto al nome e rimane valido anche se cambi quello della parte. Per tornare a seguire la scelta predefinita, seleziona **Come la parte**.
+
+Prima dell’applicazione puoi verificare ciò che devi saper fare, escludere singoli tipi di dettaglio e precisare un esito. Su ogni domanda **Troppo specifica** permette anche di saltare una sola volta. **Segnala errore** conserva nel corso una nota privata su una domanda errata.
 
 **Solo concetti** richiede una verifica breve dello scopo, anche quando il programma originale prevede un’applicazione. Le domande di riserva restano disponibili per i ripassi. Una domanda mancante viene segnalata e puoi richiederne una nuova quando il corso è autorizzato e connesso. **Annulla** ripristina l’ultima impostazione modificata.
 

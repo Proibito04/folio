@@ -894,17 +894,56 @@ export function PathPage(actions: Actions) {
                     {m.parts.map((p) => {
                       const progress = partProgress(p.id, contents, course)
                       const missing = missingObjectives(course, p, contents).length > 0
-                      if (missing) progress.complete = false
+                      const complete = progress.complete && !missing
                       const reviewDay = partReviewDay(p, course, today)
-                      const state = reviewDay ? 'review' : progress.complete ? 'complete' : undefined
+                      const state = reviewDay ? 'review' : complete ? 'complete' : undefined
+                      const canStudy = contents[p.id] && !draft
                       return (
-                        <div key={p.id} className={styles.part} data-state={state}>
-                          <span>
-                            <strong>{p.title}</strong>
+                        <div
+                          key={p.id}
+                          className={styles.part}
+                          data-state={state}
+                          role="group"
+                          aria-label={p.title}
+                        >
+                          <h4>{p.title}</h4>
+                          <div className={styles.meta}>
+                            {contents[p.id] && (
+                              <small className={styles.progress}>
+                                {reviewDay ? <RefreshCw size={14} /> : complete && <Check size={15} />}
+                                {missing
+                                  ? 'Verifica in attesa'
+                                  : complete
+                                    ? 'Completata'
+                                    : progress.done
+                                      ? progress.done + ' di ' + progress.total + ' esercizi'
+                                      : progress.total === 1
+                                        ? 'Pronta · 1 esercizio'
+                                        : 'Pronta · ' + progress.total + ' esercizi'}
+                                {reviewDay && ' · Da ripassare ' + dayName(reviewDay, today)}
+                              </small>
+                            )}
+                            {canStudy && !progress.done && (
+                              <small className={styles.duration}>
+                                <Clock3 size={14} />
+                                {estimatePlan(buildPlan([p.id], partMinutes, contents, course.attempts))} min
+                              </small>
+                            )}
                             <Depth actions={actions} contents={data.contents} part={p} />
+                          </div>
+                          {canStudy && (
+                            <button
+                              className={'secondary ' + styles.study}
+                              aria-label={(progress.done ? 'Rifai ' : 'Studia ') + p.title}
+                              onClick={() => start(newPlace('study', [p.id]))}
+                            >
+                              {progress.done ? 'Rifai' : 'Studia'}
+                              <ArrowRight size={16} />
+                            </button>
+                          )}
+                          <ul className={styles.objectives} aria-label="Obiettivi">
                             {p.objectives.map((o) => (
-                              <span className={styles.objective} key={o.id}>
-                                <small>{o.title}</small>
+                              <li key={o.id}>
                                 <Depth
                                   actions={actions}
                                   contents={data.contents}
@@ -915,38 +954,9 @@ export function PathPage(actions: Actions) {
                                     void act({ action: 'generate', module: m.id, replace })
                                   }
                                 />
-                              </span>
+                              </li>
                             ))}
-                            {contents[p.id] && (
-                              <small className={styles.progress}>
-                                {reviewDay ? (
-                                  <RefreshCw size={14} />
-                                ) : (
-                                  progress.complete && <Check size={15} />
-                                )}
-                                {missing
-                                  ? 'Verifica in attesa'
-                                  : progress.complete
-                                    ? 'Completata'
-                                    : progress.done
-                                      ? progress.done + ' di ' + progress.total + ' esercizi'
-                                      : 'Pronta · ' + progress.total + ' esercizi'}
-                                {reviewDay && ' · Da ripassare ' + dayName(reviewDay, today)}
-                              </small>
-                            )}
-                          </span>
-                          {contents[p.id] && !draft && (
-                            <button
-                              className="secondary"
-                              aria-label={(progress.done ? 'Rifai ' : 'Studia ') + p.title}
-                              onClick={() => start(newPlace('study', [p.id]))}
-                            >
-                              {progress.done
-                                ? 'Rifai'
-                                : estimatePlan(buildPlan([p.id], partMinutes, contents, course.attempts)) +
-                                  ' min'}
-                            </button>
-                          )}
+                          </ul>
                         </div>
                       )
                     })}
@@ -956,7 +966,7 @@ export function PathPage(actions: Actions) {
                       {failure}
                     </p>
                   )}
-                  {!draft && (
+                  {!draft && (ready.length < m.parts.length || job || ready.length === 2) && (
                     <div className="row wrap">
                       {!m.generation && ready.length < m.parts.length && (
                         <label className="small">

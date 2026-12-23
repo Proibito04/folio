@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Flag, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { Flag, Pencil, SlidersHorizontal, Undo2 } from 'lucide-react'
 import type { Actions } from '../lib/client'
 import type { Contents, PathObjective, PathPart } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
@@ -92,11 +92,12 @@ interface DepthProps extends Editor {
 export function Depth(props: DepthProps) {
   const { actions, part, objective, contents, replace, busy } = props
   const { course } = actions.book
-  const [editing, setEditing] = useState(false)
+  const [trigger, setTrigger] = useState<HTMLButtonElement>()
   const preset = course.scopes?.parts[part.id] ?? standardScope
   const pref = objective && course.scopes?.objectives[objective.id]
   const scope = pref ?? (objective ? standardScope : preset)
-  const mixed = !objective && part.objectives.some((o) => course.scopes?.objectives[o.id]?.explicit)
+  const level = levels[scope.depth]
+  const custom = pref?.explicit || scope.depth !== preset.depth
   const target = objective ?? part
   const missing = objective && missingObjectives(course, part, contents).some((o) => o.id === objective.id)
   const prior = objective && course.attempts.filter((a) => a.objectiveId === objective.id)
@@ -111,15 +112,32 @@ export function Depth(props: DepthProps) {
         (e.type === 'choice' || (e.type === 'cloze' && e.gaps.length === 1)),
     )
   return (
-    <span className={styles.row}>
+    <>
       <button
-        className="link"
-        aria-label={'Profondità ' + target.title + ' · ' + levels[scope.depth]}
-        onClick={() => setEditing(true)}
+        className={objective ? styles.topic : 'link ' + styles.preset}
+        aria-haspopup="dialog"
+        aria-label={'Profondità ' + target.title + ' · ' + level}
+        title={
+          objective
+            ? (custom ? 'Profondità personalizzata' : 'Profondità della parte') + ' · ' + level
+            : 'Modifica la profondità predefinita della parte'
+        }
+        onClick={(event) => setTrigger(event.currentTarget)}
       >
-        <SlidersHorizontal size={14} />
-        {objective ? 'Profondità' : 'Predefinita per la parte'} · {levels[scope.depth]}
-        {mixed ? ' · con eccezioni' : pref?.explicit ? ' · personale' : ''}
+        {objective ? (
+          <>
+            <span className={styles.label}>
+              <span>{objective.title}</span>
+              {custom && <span className={styles.override}>{level}</span>}
+            </span>
+            <Pencil size={13} />
+          </>
+        ) : (
+          <>
+            <SlidersHorizontal size={15} />
+            Profondità · {level}
+          </>
+        )}
       </button>
       {!!baseline && (
         <small>
@@ -177,8 +195,17 @@ export function Depth(props: DepthProps) {
           )}
         </small>
       )}
-      {editing && <DepthDialog {...props} initial={scope} close={() => setEditing(false)} />}
-    </span>
+      {trigger && (
+        <DepthDialog
+          {...props}
+          initial={scope}
+          close={() => {
+            setTrigger(undefined)
+            requestAnimationFrame(() => trigger.focus({ preventScroll: true }))
+          }}
+        />
+      )}
+    </>
   )
 }
 
@@ -191,8 +218,10 @@ function DepthDialog({ initial, close, ...props }: DepthProps & { initial: Scope
     required: initial.required,
     excluded: initial.excluded,
   })
-  const [inherit, setInherit] = useState(false)
   const inherited = course.scopes?.parts[part.id] ?? standardScope
+  const [inherit, setInherit] = useState(
+    !!objective && !course.scopes?.objectives[objective.id]?.explicit && initial.depth === inherited.depth,
+  )
   const suggestion = objective && suggestDepth(course, objective)
   const remap =
     objective &&

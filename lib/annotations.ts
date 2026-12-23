@@ -100,6 +100,8 @@ export function lessonPassages(part: PathPart, lesson: LessonContent): Passage[]
   })
   const blocks = lesson.blocks.flatMap((block, i) => {
     if (block.type === 'check') return []
+    if (block.type === 'figure')
+      return [passage(String(i), block.title + '\n' + plain(block.caption), block.refs, block.objectiveId)]
     const title =
       block.type === 'definition'
         ? block.term

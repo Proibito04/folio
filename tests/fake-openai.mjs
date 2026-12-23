@@ -243,12 +243,30 @@ const fullLesson = () => ({
   ],
   summary: ['Dai solo i permessi necessari.', 'Revocali quando non servono più.'],
 })
-function lesson(input) {
+function lesson(input, request) {
   const full = fullLesson()
+  const content = request?.input[0].content
+  if (
+    input.course.startsWith('Illustrated ') &&
+    input.objectives[0].pages.includes('S1:2') &&
+    Array.isArray(content) &&
+    content.some(
+      (item) => item.type === 'input_image' && item.image_url.startsWith('data:image/jpeg;base64,'),
+    )
+  )
+    full.blocks.splice(2, 0, {
+      type: 'figure',
+      title: 'Il permesso di Marta',
+      caption:
+        input.objectives[0].scope.depth === 'concept'
+          ? 'La freccia indica che Marta può soltanto leggere il report.'
+          : 'La freccia indica la **sola lettura** del report. Marta può consultarlo senza modificarlo.',
+      box: [50, 450, 950, 900],
+    })
   const blocks = input.objectives.flatMap((objective) => {
     const body =
       objective.scope.depth === 'concept'
-        ? [full.blocks[0], full.blocks.find((block) => block.type === 'example')]
+        ? full.blocks.filter((block) => ['text', 'figure', 'example'].includes(block.type))
         : full.blocks
     return body
       .filter((block) =>

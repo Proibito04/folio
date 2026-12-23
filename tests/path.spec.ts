@@ -1,7 +1,7 @@
 import { completeGroup } from './grouped-choices'
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument, rgb } from 'pdf-lib'
 import type { Notebook, Workspace } from '../lib/types'
 
 test.use({ baseURL: 'http://127.0.0.1:3179' })
@@ -22,6 +22,18 @@ async function open(page: Page, prefix = 'Security') {
     'Defense in depth is the use of several layers',
   ])
     pdf.addPage([400, 300]).drawText(line, { x: 20, y: 200, size: 12 })
+  if (prefix === 'Illustrated') {
+    const sheet = pdf.getPage(1)
+    const ink = rgb(0.08, 0.32, 0.27)
+    sheet.drawRectangle({ x: 40, y: 65, width: 96, height: 65, color: ink })
+    sheet.drawText('Marta', { x: 68, y: 93, size: 14, color: rgb(1, 1, 1) })
+    sheet.drawRectangle({ x: 264, y: 65, width: 96, height: 65, color: rgb(0.86, 0.94, 0.92) })
+    sheet.drawText('Report', { x: 291, y: 93, size: 14, color: ink })
+    sheet.drawText('Sola lettura', { x: 172, y: 104, size: 11, color: ink })
+    sheet.drawLine({ start: { x: 136, y: 94 }, end: { x: 258, y: 94 }, color: ink, thickness: 1.5 })
+    for (const y of [89, 99])
+      sheet.drawLine({ start: { x: 252, y }, end: { x: 259, y: 94 }, color: ink, thickness: 1.5 })
+  }
   const add = page.getByRole('dialog', { name: 'Add material' })
   await add
     .locator('input[type=file]')
@@ -36,8 +48,8 @@ async function course(page: Page) {
   return workspace.books.find((b) => b.id === workspace.current)!
 }
 
-async function prepareLesson(page: Page) {
-  const name = await open(page)
+async function prepareLesson(page: Page, prefix?: string) {
+  const name = await open(page, prefix)
   await page.getByRole('button', { name: 'Autorizza' }).click()
   await page.getByRole('button', { name: 'Proponi i moduli' }).click()
   await page.getByRole('button', { name: 'Conferma il percorso' }).click()
@@ -45,6 +57,50 @@ async function prepareLesson(page: Page) {
   await expect(page.getByRole('button', { name: 'Studia Limitare i privilegi' })).toBeVisible()
   return name
 }
+
+test('a lesson embeds the cited PDF crop, links to the original and keeps its caption if the image is unavailable', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await prepareLesson(page, 'Illustrated')
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  const figure = page.locator('figure').filter({ hasText: 'Il permesso di Marta' })
+  const crop = figure.locator('canvas')
+  await expect(crop).toBeVisible()
+  await expect(figure.locator('figcaption strong')).toHaveText(['Il permesso di Marta', 'sola lettura'])
+  const pixels = await crop.evaluate((el: HTMLCanvasElement) => {
+    const ctx = el.getContext('2d')!
+    return {
+      width: el.width,
+      height: el.height,
+      fits: el.getBoundingClientRect().right <= innerWidth,
+      left: ctx.getImageData(100, 160, 1, 1).data[0],
+      right: ctx.getImageData(870, 160, 1, 1).data[0],
+    }
+  })
+  // The page is 1100 × 825. Only the diagram in the bottom half should be shown.
+  expect(pixels).toMatchObject({ width: 990, height: 371, fits: true })
+  expect(pixels.left).toBeLessThan(50)
+  expect(pixels.right).toBeGreaterThan(180)
+  const source = figure.getByRole('button', { name: 'Apri slides.pdf a pagina 2' })
+  await source.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'slides.pdf' })
+  await expect(dialog.getByLabel('Source page', { exact: true })).toHaveValue('2')
+  await dialog.getByRole('button', { name: 'Close dialog' }).click()
+
+  await page.route('**/api/path/image?*', (route) => route.fulfill({ status: 404 }))
+  await page.reload()
+  await expect(figure.getByText('Anteprima non disponibile')).toBeVisible()
+  await expect(figure).toContainText('Marta può consultarlo senza modificarlo.')
+  await expect(source).toBeEnabled()
+  await figure.locator('figcaption p strong').evaluate((element) => {
+    document.getSelection()!.selectAllChildren(element)
+  })
+  await page.getByRole('button', { name: 'Evidenzia', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Evidenzia' }).locator('blockquote')).toHaveText(
+    'sola lettura',
+  )
+})
 
 for (const width of [375, 1280])
   test(

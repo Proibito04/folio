@@ -92,15 +92,23 @@ export async function drawPages(
   try {
     const pdf = await loading.promise
     for (const number of numbers) {
-      const page = await pdf.getPage(number)
-      const scale = 1100 / page.getViewport({ scale: 1 }).width
-      const viewport = page.getViewport({ scale })
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.round(viewport.width)
-      canvas.height = Math.round(viewport.height)
-      await page.render({ canvas, viewport, background: '#fff' }).promise
-      const image = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.75))
-      page.cleanup()
+      const page = await pdf.getPage(number).catch(() => undefined)
+      if (!page) continue
+      let image: Blob | null
+      try {
+        const size = page.getViewport({ scale: 1 })
+        const viewport = page.getViewport({ scale: Math.min(1100 / size.width, 2400 / size.height) })
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(viewport.width)
+        canvas.height = Math.round(viewport.height)
+        await page.render({ canvas, viewport, background: '#fff' }).promise
+        image = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.75))
+      } catch {
+        // One unreadable page should not prevent later diagrams from being sent.
+        continue
+      } finally {
+        page.cleanup()
+      }
       if (image) await save(number, image)
     }
   } finally {

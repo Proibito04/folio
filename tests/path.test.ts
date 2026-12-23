@@ -14,10 +14,17 @@ import {
   stepsFor,
   verdict,
 } from '../lib/path'
-import type { Exercise, GradeOutput, ReasonedExercise } from '../lib/path-schema'
+import { lessonOutput, type Exercise, type GradeOutput, type ReasonedExercise } from '../lib/path-schema'
 import type { Attempt, Course } from '../lib/types'
 import { connect, install, rules, seen } from './fake-openai.mjs'
-import { changeScope, compatibleAttempt, reviewEligible, scopedContents, suggestDepth } from '../lib/scope'
+import {
+  changeScope,
+  compatibleAttempt,
+  optionalBlocks,
+  reviewEligible,
+  scopedContents,
+  suggestDepth,
+} from '../lib/scope'
 import { planReview } from '../lib/review'
 import { planGeneration } from '../lib/generation-plan'
 import { outlineKey } from '../lib/lectures'
@@ -148,6 +155,12 @@ test('only unambiguous teaching pages survive a restored mock copy, including ca
   saveCourse(restored)
   const image = await import('../app/api/path/image/route')
   const jpeg = new Uint8Array([0xff, 0xd8])
+  const download = (source: string, page: number, book = 'b', from = origin) =>
+    image.GET(
+      new Request(origin + '/api/path/image?book=' + book + '&source=' + source + '&page=' + page, {
+        headers: { host: '127.0.0.1:3177', origin: from },
+      }),
+    )
   const upload = (source: string, page: number) =>
     image.POST(
       new Request(origin + '/api/path/image?book=b&source=' + source + '&page=' + page, {
@@ -166,8 +179,16 @@ test('only unambiguous teaching pages survive a restored mock copy, including ca
   ] as const) {
     assert.equal((await upload(source, page)).status, 404)
     generate.saveImage(source, page, jpeg)
+    assert.equal(download(source, page).status, 404)
   }
   assert.equal((await upload('slides', 3)).status, 200)
+  assert.equal(download('slides', 3, 'b', 'https://other.invalid').status, 403)
+  assert.equal(download('slides', 3, 'unknown').status, 404)
+  assert.equal(download('slides', 2).status, 404)
+  const preview = download('slides', 3)
+  assert.equal(preview.headers.get('content-type'), 'image/jpeg')
+  assert.equal(preview.headers.get('cache-control'), 'private, no-store')
+  assert.deepEqual(new Uint8Array(await preview.arrayBuffer()), jpeg)
   assert.deepEqual(generate.savedImages(restored), ['slides:3'])
   await generate.makeSkeleton('b', false)
   assert.equal(seen[0].images, 1)
@@ -443,11 +464,149 @@ test('the reasoning level follows each role and is left out when the model lacks
   )
 })
 
-test('page images are used when accepted and dropped when the plan rejects them', async () => {
+const figure = {
+  type: 'figure',
+  objective: 'O1',
+  pages: ['S1:2'],
+  title: 'Il permesso di lettura',
+  caption: 'La freccia verso il registro indica che Marta può leggerlo senza modificarlo.',
+  box: [0, 100, 1000, 900],
+}
+
+test('a figure is a bounded crop of one page, with no supplied image or markup', () => {
+  const parse = (overrides: object) =>
+    lessonOutput.safeParse({ blocks: [{ ...figure, ...overrides }], summary: ['Permessi minimi'] })
+  const result = parse({ url: 'https://other.invalid/image', html: '<img>', refs: [{ sourceId: 'secret' }] })
+  assert.deepEqual(result.data?.blocks, [figure])
+  for (const invalid of [
+    { box: [0, 0, 1000] },
+    { box: [-1, 0, 1000, 1000] },
+    { box: [0, 0, 1000, 1001] },
+    { box: [0, 0.1, 1000, 1000] },
+    { box: [2, 1, 1, 4] },
+    { box: [0, 10, 100, 10] },
+    { pages: [] },
+    { pages: ['S1:2', 'S1:3'] },
+    { title: '<img src="x">' },
+    { caption: 'https://other.invalid' },
+    { caption: '  ' },
+    { beyond: true },
+  ])
+    assert.equal(parse(invalid).success, false, JSON.stringify(invalid))
+})
+
+test('the original figure stays beside the explanation with server-owned references', async () => {
+  saveCourse({ ...course, name: 'Illustrated permissions' })
+  generate.saveImage('slides', 2, new Uint8Array([0xff, 0xd8]))
+  generate.saveImage('slides', 3, new Uint8Array([1, 2]))
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const [part, other] = module.parts
+  const contents = generate.readContents('b')
+  const { blocks } = contents[part.id].lesson
+  assert.deepEqual(
+    blocks.slice(1, 4).map((b) => b.type),
+    ['definition', 'figure', 'example'],
+  )
+  const crop = blocks[2]
+  assert.ok(crop.type === 'figure')
+  assert.deepEqual(crop.refs, [{ sourceId: 'slides', page: 2 }])
+  assert.equal(crop.objectiveId, part.objectives[0].id)
+  assert.deepEqual(crop.box, [50, 450, 950, 900])
+  assert.match(crop.caption, /Marta/)
+  assert.ok(!('pages' in crop || 'objective' in crop || 'url' in crop))
+  assert.equal(contents[other.id].images, 0)
+  assert.equal(
+    contents[other.id].lesson.blocks.some((b) => b.type === 'figure'),
+    false,
+  )
+  const narrowed = changeScope(course, contents, part, { depth: 'concept', excluded: [], required: '' })
+  assert.ok(optionalBlocks(narrowed, part, contents[part.id]).has(2))
+  for (const call of seen.filter((s: { kind: string }) => s.kind === 'exercises'))
+    assert.doesNotMatch(JSON.stringify(call.input.lesson), /"figure"|image\/jpeg/)
+})
+
+test('a concept lesson can illustrate its short explanation without adding exercises', async () => {
+  const illustrated = { ...course, name: 'Illustrated concepts' }
+  saveCourse(illustrated)
+  generate.saveImage('slides', 2, new Uint8Array([0xff, 0xd8]))
+  await generate.makeSkeleton('b', false)
+  const path = generate.readPath('b')
+  const [module] = path.modules
+  const [part] = module.parts
+  const simple = changeScope(approve(illustrated, path), {}, part, {
+    depth: 'concept',
+    excluded: [],
+    required: '',
+  })
+  saveCourse(simple)
+  await generate.makeModule('b', module.id, () => {})
+  const content = scopedContents(simple, generate.readContents('b'))[part.id]
+  assert.deepEqual(
+    content.lesson.blocks.map((b) => b.type),
+    ['text', 'figure', 'example'],
+  )
+  assert.equal(optionalBlocks(simple, part, content).size, 0)
+  assert.equal(content.exercises.filter((e) => e.purpose === 'core').length, 1)
+})
+
+test('a figure needs both an attached page image and the correct objective, including on repair', async (t) => {
+  const current = structuredClone(course)
+  const pages = Array.from({ length: 16 }, (_, i) => ({
+    number: i + 1,
+    text: 'Slide ' + (i + 1),
+    needsAttention: i === 15,
+  }))
+  current.sources[0].pages = pages
+  saveCourse(current)
+  for (const p of pages) generate.saveImage('slides', p.number, new Uint8Array([0xff, 0xd8]))
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  const [first, second] = module.parts
+  const refs = pages.map((p) => ({ sourceId: 'slides', page: p.number }))
+  first.objectives[0].refs = refs.slice(0, 15)
+  first.objectives.push({ ...second.objectives[0], refs: refs.slice(15) })
+  generate.editPath('b', (path) => ({ ...path, modules: [{ ...module, parts: [first] }] }))
+  const fake = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await fake(input, init)
+    if (!String(input).endsWith('/responses')) return response
+    const call = seen.at(-1)
+    if (call.kind !== 'lesson') return response
+    const { content } = JSON.parse(String(init?.body)).input[0]
+    // The flagged last slide gets priority within the 14-image budget.
+    assert.equal(call.images, 14)
+    assert.equal(content[1].text, 'Image of page S1:16')
+    assert.ok(!content.some((c: { text?: string }) => c.text === 'Image of page S1:15'))
+    const lesson = JSON.parse(call.output)
+    // First cite O2's image on O1, then O1's page that was sent as text only.
+    lesson.blocks.splice(1, 0, { ...figure, pages: [call.repair ? 'S1:15' : 'S1:16'] })
+    const delta = { type: 'response.output_text.delta', delta: JSON.stringify(lesson) }
+    return new Response('data: ' + JSON.stringify(delta) + '\n\ndata: {"type":"response.completed"}\n\n')
+  })
+  await assert.rejects(
+    generate.makeModule('b', module.id, () => {}),
+    /contenuto non valido/,
+  )
+  assert.equal(seen.at(-1).repair, true)
+  assert.deepEqual(generate.readContents('b'), {})
+})
+
+test('a rejected image falls back to text without disabling images for later requests', async (t) => {
   generate.saveImage('slides', 3, new Uint8Array([0xff, 0xd8]))
   await generate.makeSkeleton('b', false)
   assert.equal(seen[0].images, 1)
   const [module] = generate.readPath('b').modules
+  const fake = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/responses')) {
+      const body = JSON.parse(String(init?.body))
+      if (body.instructions.includes('[folio:lesson]'))
+        assert.equal(body.instructions.includes('"type":"figure"'), Array.isArray(body.input[0].content))
+    }
+    return fake(input, init)
+  })
   rules.rejectImages = true
   await generate.makeModule('b', module.id, () => {})
   // Only the second part has an image. It is refused once, then only text is sent.
@@ -455,7 +614,14 @@ test('page images are used when accepted and dropped when the plan rejects them'
     seen.filter((s: { kind: string }) => s.kind === 'lesson').map((s: { images: number }) => s.images),
     [0, 1, 0],
   )
-  assert.equal(generate.readContents('b')[module.parts[1].id].images, 0)
+  const part = module.parts[1].id
+  const textOnly = generate.readContents('b')[part]
+  assert.equal(textOnly.images, 0)
+  assert.ok(textOnly.lesson.blocks.every((b) => b.type !== 'figure'))
+  rules.rejectImages = false
+  generate.dropContents([part])
+  await generate.makeModule('b', module.id, () => {})
+  assert.equal(generate.readContents('b')[part].images, 1)
 })
 
 test('invalid JSON is repaired once and missing exercises are asked for again', async () => {

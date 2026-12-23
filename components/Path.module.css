@@ -18,23 +18,93 @@
   gap: 9px;
 }
 .part {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 16px;
+  gap: 3px 14px;
+  padding: 15px 18px 10px;
   border: 1px solid var(--edge);
   border-radius: 12px;
 }
-.part > span {
-  min-width: 0;
+.part h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 630;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  text-wrap: balance;
+  color: var(--title);
 }
-.progress {
+.meta {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
+}
+.progress,
+.duration {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 7px;
-  text-wrap: balance;
+  gap: 5px;
+  margin: 0;
+}
+.duration {
+  font-variant-numeric: tabular-nums;
+}
+.part .study {
+  grid-area: 1 / 2 / 3;
+  padding: 0 16px;
+}
+.objectives {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 2px 28px;
+  list-style: none;
+  margin: 5px 0 0;
+  padding: 7px 0 0;
+  border-top: 1px solid var(--edge);
+}
+.objectives li > small {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0 0 6px;
+}
+.objectives li > small button {
+  font-size: inherit;
+  min-height: 28px;
+  text-align: left;
+}
+@media (max-width: 580px) {
+  .part {
+    padding: 12px 12px 8px;
+    gap: 6px 10px;
+  }
+  .part h4 {
+    grid-column: 1 / -1;
+  }
+  .part .study {
+    grid-row: 2;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+  .meta {
+    column-gap: 10px;
+  }
+}
+@media (max-width: 410px) {
+  .study svg {
+    display: none;
+  }
+}
+@media (max-width: 355px) {
+  .part .study {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
 }
 .part[data-state='complete'] {
   background: light-dark(#e9f4e9, #1f3a2a);
@@ -51,7 +121,8 @@
 .part[data-state='review'] .progress {
   color: light-dark(#854b11, #f3c078);
 }
-.part[data-state] small:not(.progress) {
+.part[data-state] .duration,
+.part[data-state] .objectives li > small {
   color: light-dark(#536057, #b4c3b9);
 }
 .editRow {
@@ -692,14 +763,6 @@
   .sheet {
     padding: 24px 19px;
   }
-  .part {
-    align-items: flex-start;
-    padding: 12px;
-    gap: 10px;
-  }
-  .part button {
-    padding: 0 12px;
-  }
   .clarify > div > :global(.secondary) {
     flex: 1 1 auto;
     padding: 0 9px;
@@ -722,15 +785,5 @@
 @media (prefers-reduced-motion: reduce) {
   .spinner {
     animation-duration: 3s;
-  }
-}
-.objective {
-  display: block;
-  margin-top: 10px;
-}
-@media (max-width: 580px) {
-  .part {
-    flex-direction: column;
-    align-items: stretch;
   }
 }

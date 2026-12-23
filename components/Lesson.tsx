@@ -1,11 +1,13 @@
-import { Fragment, useMemo, type ReactNode } from 'react'
-import { AlertTriangle, BookMarked, Lightbulb } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, ArrowUpRight, BookMarked, FileText, Lightbulb } from 'lucide-react'
 import type { Block, LessonContent, Slot } from '../lib/path-schema'
 import type { Actions } from '../lib/client'
 import { lessonPassages } from '../lib/annotations'
+import { teachingPage } from '../lib/source-eligibility'
 import type { PathPart } from '../lib/path'
 import { Annotatable } from './Annotations'
 import styles from './Path.module.css'
+import figureStyles from './Lesson.module.css'
 
 /** Bold, code, paragraphs and lists. Anything else stays plain text. */
 export function Rich({ text }: { text: string }) {
@@ -287,6 +289,78 @@ function Sequence({ block, id }: { block: Extract<Block, { type: 'sequence' }>; 
   )
 }
 
+type FigureBlock = Extract<Block, { type: 'figure' }>
+
+/** Use the same pixels the model saw, including vector drawings and their labels. */
+function PageCrop({ url, box }: { url: string; box: FigureBlock['box'] }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [status, setStatus] = useState('Carico la figura…')
+  const [left, top, right, bottom] = box
+  useEffect(() => {
+    const image = new Image()
+    const unavailable = () => setStatus('Anteprima non disponibile')
+    image.onerror = unavailable
+    image.onload = () => {
+      const target = canvas.current
+      const ctx = target?.getContext('2d')
+      if (!target || !ctx) return unavailable()
+      const x = image.naturalWidth / 1000
+      const y = image.naturalHeight / 1000
+      const width = (right - left) * x
+      const height = (bottom - top) * y
+      target.width = Math.max(1, Math.round(width))
+      target.height = Math.max(1, Math.round(height))
+      ctx.drawImage(image, left * x, top * y, width, height, 0, 0, target.width, target.height)
+      setStatus('')
+    }
+    image.src = url
+    return () => {
+      image.onload = image.onerror = null
+    }
+  }, [url, left, top, right, bottom])
+  return (
+    <>
+      {status && <span className="small muted">{status}</span>}
+      <canvas ref={canvas} hidden={!!status} aria-hidden="true" />
+    </>
+  )
+}
+
+function LessonFigure({ block, index, actions }: { block: FigureBlock; index: number; actions?: Actions }) {
+  const ref = block.refs?.[0]
+  const source = actions && ref && teachingPage(actions.book.course, ref)?.source
+  return (
+    <figure className={figureStyles.figure}>
+      {actions && ref && source ? (
+        <button
+          type="button"
+          onClick={() => actions.source(ref)}
+          aria-label={`Apri ${source.name} a pagina ${ref.page}`}
+        >
+          <PageCrop
+            url={
+              '/api/path/image?' +
+              new URLSearchParams({ book: actions.book.id, source: ref.sourceId, page: String(ref.page) })
+            }
+            box={block.box}
+          />
+          <span className={figureStyles.source}>
+            <FileText size={14} />
+            {source.name} · p. {ref.page}
+            <ArrowUpRight size={14} />
+          </span>
+        </button>
+      ) : (
+        <span className="small muted">Figura non disponibile</span>
+      )}
+      <figcaption data-passage={index}>
+        <strong>{block.title}</strong>
+        <Rich text={block.caption} />
+      </figcaption>
+    </figure>
+  )
+}
+
 const Beyond = ({ block }: { block: { beyond?: boolean } }) =>
   block.beyond ? (
     <span
@@ -321,6 +395,8 @@ export function LessonView({
         .map((block, i) => {
           const key = id + '-' + i
           if (block.type === 'check') return <Fragment key={key}>{check(block.slot)}</Fragment>
+          if (block.type === 'figure')
+            return <LessonFigure key={key} block={block} index={i} actions={actions} />
           if (block.type === 'text')
             return (
               <section key={key} data-passage={i}>

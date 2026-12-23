@@ -10,6 +10,15 @@ const text = (max: number) => z.string().trim().min(1).max(max)
 const pages = z.array(z.string().trim().max(20)).max(40)
 const beyond = z.boolean().optional()
 
+// A figure describes a crop of a cited page. Its pixels always come from the
+// course, never from a model-supplied link or embedded markup.
+const coordinate = z.number().int().min(0).max(1000)
+const figureText = (max: number) =>
+  text(max).refine(
+    (s) => !/<[^>]*>|\/\/|\b(?:www\.|data:image|javascript:)|\]\(/i.test(s),
+    'Use plain text without markup or links.',
+  )
+
 export const exerciseTypes = [
   'choice',
   'choiceJustify',
@@ -68,6 +77,15 @@ const contentBlocks = [
   z.object({ type: z.literal('example'), title: text(160), text: text(3000), beyond }),
   z.object({ type: z.literal('pitfall'), text: text(1200), beyond }),
   z.object({
+    type: z.literal('figure'),
+    title: figureText(160),
+    caption: figureText(800),
+    box: z
+      .tuple([coordinate, coordinate, coordinate, coordinate])
+      .refine(([left, top, right, bottom]) => left < right && top < bottom, 'Use a positive crop area.'),
+    beyond: z.literal(false).optional(),
+  }),
+  z.object({
     type: z.literal('table'),
     title: text(160),
     columns: z.array(text(80)).min(2).max(5),
@@ -116,11 +134,11 @@ function connected(block: { type: string } & Record<string, unknown>, ctx: z.Ref
 }
 
 const citation = z.object({ objective: text(10), pages: pages.min(1) })
+const lessonBlock = z
+  .intersection(z.discriminatedUnion('type', contentBlocks).superRefine(connected), citation)
+  .refine((b) => b.type !== 'figure' || b.pages.length === 1, 'Cite exactly one page per figure.')
 export const lessonOutput = z.object({
-  blocks: z
-    .array(z.intersection(z.discriminatedUnion('type', contentBlocks).superRefine(connected), citation))
-    .min(1)
-    .max(40),
+  blocks: z.array(lessonBlock).min(1).max(40),
   summary: z.array(text(400)).min(1).max(7),
   workedExample: citation.extend({ title: text(160), text: text(3000) }).optional(),
 })

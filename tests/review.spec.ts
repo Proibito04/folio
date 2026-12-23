@@ -216,6 +216,47 @@ test('offline quick failure stays due, clean success advances three days, timed 
   expect(sent).toEqual([])
 })
 
+test('a lesson card shows inherited depth once and lets the keyboard set and clear an exception', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  const { path } = await prepare(page, 'Review')
+  const part = path.modules[0].parts[0]
+  const topic = part.objectives[0]
+  const card = page.getByRole('group', { name: part.title, exact: true })
+  const preset = card.getByRole('button', { name: 'Profondità ' + part.title })
+  const edit = card.getByRole('button', { name: 'Profondità ' + topic.title })
+  const dialog = page.getByRole('dialog', { name: 'Profondità' })
+  const level = dialog.getByLabel('Livello')
+  const apply = dialog.getByRole('button', { name: 'Applica' })
+  await expect(card.getByRole('button', { name: 'Studia ' + part.title })).toHaveText('Studia')
+  await expect(preset).toContainText('Da esame')
+  await expect(edit).toHaveText(topic.title)
+  await edit.press('Enter')
+  await expect(level).toHaveValue('inherit')
+  await level.selectOption('advanced')
+  await apply.press('Enter')
+  await expect(edit).toBeFocused()
+  await expect(edit).toContainText('Approfondito')
+  await preset.press('Space')
+  await level.selectOption('concept')
+  await apply.press('Enter')
+  await expect(preset).toContainText('Solo concetti')
+  await expect(edit).toContainText('Approfondito')
+  await edit.press('Enter')
+  await level.selectOption('inherit')
+  await apply.press('Enter')
+  await expect(edit).toHaveText(topic.title)
+  await expect(edit).toHaveAccessibleName('Profondità ' + topic.title + ' · Solo concetti')
+  await expect
+    .poll(async () => (await state(page)).book.course.scopes?.objectives[topic.id])
+    .toMatchObject({
+      explicit: false,
+      depth: 'concept',
+    })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+})
+
 test('advanced scope persists, requests only the missing requirement, and opens a short baseline', async ({
   page,
 }) => {

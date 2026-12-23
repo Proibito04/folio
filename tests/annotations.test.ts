@@ -75,6 +75,14 @@ test('lesson blocks exclude checks and preserve indices and meaningful spaces ac
           },
         },
         { type: 'code', title: 'Esempio', code: 'print()' },
+        {
+          type: 'figure',
+          title: 'Permessi',
+          caption: 'Il report è in **sola lettura**.',
+          box: [50, 450, 950, 900],
+          refs: [{ sourceId: 's1', page: 2 }],
+          objectiveId: 'o',
+        },
       ],
       summary: ['Idea'],
       practice: [],
@@ -82,8 +90,11 @@ test('lesson blocks exclude checks and preserve indices and meaningful spaces ac
   )
   assert.deepEqual(
     passages.map((p) => p.key),
-    ['0', '2', 'summary'],
+    ['0', '2', '3', 'summary'],
   )
+  assert.equal(passages[2].text, 'Permessi\nIl report è in sola lettura.')
+  assert.deepEqual(passages[2].refs, [{ sourceId: 's1', page: 2 }])
+  assert.equal(passages[2].objectiveId, 'o')
   assert.equal(passages[0].text, 'Motivo\nOgni privilege\nsi limita')
   assert.equal(JSON.stringify(passages).includes('PRIVATE'), false)
   assert.ok(alignText(passages[0].text, 'MotivoOgni privilegesi limita'))

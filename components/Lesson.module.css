@@ -1,0 +1,41 @@
+.figure > button {
+  display: grid;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  padding: 14px 14px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  background: var(--soft);
+}
+.figure > button:hover {
+  border-color: var(--focus);
+}
+.figure canvas {
+  max-width: 100%;
+  max-height: 520px;
+  border-radius: 5px;
+}
+.source {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 600;
+}
+.figure > button:hover .source {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+figure.figure figcaption {
+  margin: 12px 0 0;
+  line-height: 1.5;
+}
+.figure figcaption p {
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.6;
+}
