@@ -62,10 +62,30 @@ const plan = z
       phase: z.enum(['inline', 'practice', 'review', 'quick', 'recap', 'pending', 'read', 'break', 'oral']),
       seconds,
       required: z.boolean(),
+      reason: z.string().optional(),
     }),
   )
   .refine(unique)
 const timing = z.record(z.string(), seconds)
+const itemIds = z.array(z.string().min(1))
+const inputs = z.record(
+  z.string(),
+  z.object({
+    draft: z.string().optional(),
+    consulted: z.boolean().optional(),
+    hint: z.boolean().optional(),
+    solution: z.boolean().optional(),
+    retryStarted: seconds.optional(),
+    beforeOptions: seconds.optional(),
+    response: z
+      .object({
+        selected: z.array(z.number().int().nonnegative()).optional(),
+        texts: z.array(z.string()).optional(),
+        truth: z.boolean().optional(),
+      })
+      .optional(),
+  }),
+)
 const checkpoint = z.object({
   course: z.object({ annotations: annotationList.optional(), scopes: scopeState.optional() }).optional(),
   runs: z
@@ -77,8 +97,14 @@ const checkpoint = z.object({
         seconds,
         elapsed: seconds,
         planned: seconds,
+        kind: z.enum(['study', 'review']),
+        purpose: z.enum(['baseline', 'remaining', 'recap']).optional(),
         steps: plan,
         timing,
+        missed: itemIds,
+        assistedItems: itemIds.optional(),
+        exposedItems: itemIds.optional(),
+        unfinished: inputs.optional(),
       }),
     )
     .refine(unique)
@@ -97,6 +123,13 @@ const checkpoint = z.object({
       minutes: seconds.optional(),
       startedAt: seconds.optional(),
       deadline: seconds.optional(),
+      breakAt: seconds.optional(),
+      breakUntil: seconds.optional(),
+      elapsedBefore: seconds.optional(),
+      exitedAt: seconds.optional(),
+      exposedItems: itemIds.optional(),
+      optionsPilot: z.boolean().optional(),
+      inputs: inputs.optional(),
       draft: z.string().optional(),
     })
     .optional(),
@@ -105,6 +138,7 @@ const checkpoint = z.object({
       z.object({
         id: z.string().min(1),
         kind: z.enum(['study', 'review', 'session']),
+        reviewOnly: z.boolean().optional(),
         title: z.string().optional(),
         day: z.string(),
         seconds,

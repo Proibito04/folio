@@ -1,5 +1,4 @@
-import { requiredStudy, studySubmission } from './session'
-import { compatibleAttempt } from './scope'
+import { requiredStudy, studyAttempts, legacyExercises } from './session'
 import { reconcile } from './materials'
 import { reviewPriority, statusFor } from './planner'
 import type { Attempt, Course, Objective, Ref, Response } from './types'
@@ -112,20 +111,14 @@ export function stepsFor(parts: string[], contents: Contents): Step[] {
   return [
     ...ready.map((part): Step => ({ kind: 'read', part })),
     ...ready.flatMap((part) =>
-      contents[part].exercises
-        .filter((e) => !e.quick && !['reserve', 'joint', 'consolidation'].includes(e.purpose ?? ''))
-        .map((exercise): Step => ({ kind: 'exercise', exercise })),
+      legacyExercises(contents[part]).map((exercise): Step => ({ kind: 'exercise', exercise })),
     ),
   ]
 }
 
 export function partProgress(part: string, contents: Contents, course: Course) {
   const practice = contents[part]?.exercises.filter(requiredStudy) ?? []
-  const answered = new Set(
-    course.attempts
-      .filter((a) => studySubmission(a) && compatibleAttempt(course, a))
-      .map((a) => a.exerciseId),
-  )
+  const answered = new Set(studyAttempts(course).map((a) => a.exerciseId))
   const done = practice.filter((e) => answered.has(e.id)).length
   return { done, total: practice.length, complete: practice.length > 0 && done === practice.length }
 }

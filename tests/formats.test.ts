@@ -98,3 +98,55 @@ test('justification is never correct on a wrong selection or incomplete reason',
   assert.equal(verdict(e, { ...grade, criteria: [] }, undefined, 0), 'partial')
   assert.equal(verdict(e, { ...grade, gradable: false }, undefined, 0), 'ungraded')
 })
+
+import { closeRun, restoreDrafts } from '../lib/session'
+
+test('after closing B, the new block for A restores its missed selection, hint and written draft', () => {
+  const raw = contents()
+  const inputs = {
+    casea: { draft: 'Accesso temporaneo', hint: true, response: { selected: [2] } },
+    twoa: { response: { selected: [1] } },
+  }
+  const current = { ...startPlace(place, raw, course, 90), step: 6, inputs }
+  const attempts = [{ sessionId: place.id, exerciseId: 'twoa', origin: 'practice' }] as Course['attempts']
+  const run = closeRun(current, attempts, '2026-03-30', 690, 'finished')
+  assert.deepEqual(run.unfinished, { casea: inputs.casea })
+  const saved = JSON.parse(JSON.stringify({ course: { ...course, attempts }, runs: [run] })) as Notebook
+  const next = restoreDrafts(
+    startPlace({ ...place, id: 'more', parts: ['a'] }, raw, saved.course, 50, true),
+    saved,
+  )
+  assert.deepEqual(next.inputs, { casea: inputs.casea })
+  assert.equal(
+    next.plan!.some((s) => s.id === 'twoa'),
+    false,
+  )
+  assert.ok(next.plan!.some((s) => s.id === 'casea'))
+  assert.equal(closeRun(next, attempts, '2026-03-30', 60, 'expired').purpose, 'remaining')
+})
+
+test('a missed recap after an earlier success is pending again until submitted', () => {
+  const raw = contents()
+  const current = startPlace({ ...place, parts: ['a'] }, raw, course, 50)
+  const recap = current.plan!.at(-1)!
+  const attempts = [{ sessionId: current.id, exerciseId: recap.id, origin: 'recap' }] as Course['attempts']
+  const b: Notebook = {
+    id: 'course',
+    course: { ...course, attempts },
+    runs: [
+      closeRun(current, attempts, '2026-03-29', 45, 'finished'),
+      closeRun({ ...current, id: 'redo' }, attempts, '2026-03-30', 55, 'finished'),
+    ],
+  }
+  assert.deepEqual(pendingRecaps(b, raw), [recap])
+  b.runs!.push(
+    closeRun(
+      { ...current, id: 'catchup', plan: [recap] },
+      [{ ...attempts[0], sessionId: 'catchup' }],
+      '2026-03-30',
+      33,
+      'finished',
+    ),
+  )
+  assert.deepEqual(pendingRecaps(b, raw), [])
+})

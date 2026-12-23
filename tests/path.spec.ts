@@ -302,6 +302,8 @@ test('interrupting asks first: No goes on, the pause can be resumed and its time
   const { id } = (await course(page)).place!
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
 
+  // Arm the fault for the finish request specifically, once the last step has persisted.
+  await expect.poll(async () => (await course(page)).place?.step).toBe(4)
   // The completion is saved, but its answer is lost. Trying again must not count it twice.
   await page.route(
     '**/api/state',

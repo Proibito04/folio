@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowRight,
@@ -30,10 +30,19 @@ import {
   type Role,
   type StudyPath,
 } from '../lib/path'
+import { eligibleSource, teaches, teachingPage } from '../lib/source-eligibility'
 import { scopedContents, missingObjectives } from '../lib/scope'
 import { ReviewCard } from './ReviewCard'
 import { Depth, UndoScope } from './Depth'
-import { buildPlan, estimatePlan, pendingRecaps, startPlace } from '../lib/session'
+import {
+  buildPlan,
+  estimatePlan,
+  pendingRecaps,
+  startPlace,
+  restoreDrafts,
+  reconcilePlan,
+  studyAttempts,
+} from '../lib/session'
 import { drawPages } from '../lib/pdf'
 import { statusFor } from '../lib/planner'
 import type { Place, Ref } from '../lib/types'
@@ -67,9 +76,9 @@ export function usePath(book: string) {
   }, [url])
   useEffect(() => {
     void refresh()
-    const changed=()=>void refresh()
-    window.addEventListener('folio-reserve-added',changed)
-    return ()=>window.removeEventListener('folio-reserve-added',changed)
+    const changed = () => void refresh()
+    window.addEventListener('folio-reserve-added', changed)
+    return () => window.removeEventListener('folio-reserve-added', changed)
   }, [refresh])
   const known = useRef(0)
   known.current = data?.ready.length ?? 0
@@ -114,10 +123,16 @@ const newPlace = (kind: Place['kind'], parts: string[], exercises: string[] = []
 /** Study and overdue reviews have independent actions. */
 function useNext(actions: Actions, data?: Snapshot) {
   const { book, update, go } = actions
-  const contents = scopedContents(book.course, data?.contents ?? {})
+  const contents = useMemo(
+    () => scopedContents(book.course, data?.contents ?? {}),
+    [book.course, data?.contents],
+  )
   const start = (place: Place, remaining = false) => {
     update({
-      place: startPlace(place, contents, book.course, place.parts.length === 2 ? 90 : partMinutes, remaining),
+      place: restoreDrafts(
+        startPlace(place, contents, book.course, place.parts.length === 2 ? 90 : partMinutes, remaining),
+        book,
+      ),
     })
     go('Percorso')
   }
@@ -190,7 +205,7 @@ export function NextCard({
   const left = total - done
   const needsItem = missingObjectives(course, part, contents).length > 0
   const estimate = contents[part.id]
-    ? estimatePlan(buildPlan([part.id], 50, contents, course.attempts, done > 0))
+    ? estimatePlan(buildPlan([part.id], 50, contents, studyAttempts(course), done > 0))
     : partMinutes
   const ready = !!contents[part.id] && !(needsItem && left === 0)
   const label =
@@ -385,6 +400,28 @@ export function PathPage(actions: Actions) {
   useEffect(() => {
     if (book.place) setEnded(undefined)
   }, [book.place?.id])
+  const pendingStep = book.place?.plan?.find((s) => s.phase === 'pending')
+  // Only reconcile a frozen plan when a previously missing question arrives.
+  // Keep the original undo checkpoint, including its cursor and inputs.
+  useEffect(() => {
+    if (!data || !pendingStep) return
+    const resolved = book.place?.plan?.some((step) => {
+      if (step.phase !== 'pending') return false
+      const part = data.path.modules.flatMap((m) => m.parts).find((p) => p.id === step.part)
+      return (
+        part &&
+        contents[part.id] &&
+        !missingObjectives(course, part, contents).some((o) => o.id === step.objectiveId)
+      )
+    })
+    if (!resolved) return
+    update((latest) => {
+      const current = latest.place
+      if (!current || current.id !== book.place?.id) return
+      const next = reconcilePlan(latest.course, current, data.contents)
+      return { place: { ...next, previousPlan: current.previousPlan } }
+    })
+  }, [data?.contents, book.place?.id, pendingStep?.id])
   if (book.place?.paused) return <Paused actions={actions} />
   if (!data) return <div className="loading">{error || 'Apro il percorso…'}</div>
   const { path, jobs, jobErrors } = data
@@ -405,14 +442,28 @@ export function PathPage(actions: Actions) {
         path={path}
         contents={contents}
         raw={data.contents}
+        replacement={{
+          waiting: !!jobs.length,
+          request: (replace) => {
+            const module = path.modules.find((m) =>
+              m.parts.some((p) => p.objectives.some((o) => o.id === replace)),
+            )
+            if (module) void act({ action: 'generate', module: module.id, replace })
+          },
+          error:
+            error ||
+            jobErrors.find((failure) =>
+              path.modules.some(
+                (m) => m.id === failure.module && m.parts.some((p) => p.id === pendingStep?.part),
+              ),
+            )?.message,
+        }}
         setPath={(change) => setData((d) => d && { ...d, path: { ...d.path, ...change } })}
         finished={setEnded}
       />
     )
 
-  const teaching = course.sources.filter(
-    (s) => !s.heldOut && ['notes', 'solution', 'syllabus'].includes(s.kind),
-  )
+  const teaching = course.sources.filter((s) => teaches(s) && eligibleSource(course, s))
   const fresh = teaching.filter((s) => !path.covered.includes(s.id))
   const draft = needsApproval(path, course)
   const outline = jobs.find((j) => j.kind === 'skeleton')
@@ -426,7 +477,10 @@ export function PathPage(actions: Actions) {
       const pages = [
         ...new Set(
           refs
-            .filter((r) => r.sourceId === source.id && !have.has(source.id + ':' + r.page))
+            .filter(
+              (r) =>
+                r.sourceId === source.id && teachingPage(course, r) && !have.has(source.id + ':' + r.page),
+            )
             .map((r) => r.page),
         ),
       ]

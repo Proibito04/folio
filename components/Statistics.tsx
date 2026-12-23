@@ -55,6 +55,25 @@ function Recall({
         Fuori dal calcolo nel periodo · {result.assisted} con aiuti · {result.repeated}{' '}
         {result.repeated === 1 ? 'ripetizione o nuovo tentativo' : 'ripetizioni o nuovi tentativi'}
       </p>
+      {(result.options.immediate.total > 0 || result.options['recall-first'].total > 0) && (
+        <details>
+          <summary>Prova «Mostra opzioni»</summary>
+          <p className="small">
+            Solo scelte multiple dei ripassi che rispettano i criteri delle prove a distanza. Argomenti e
+            difficoltà possono variare.
+          </p>
+          <dl className={styles.list}>
+            <div>
+              <dt>Opzioni subito visibili</dt>
+              <dd>{fraction(result.options.immediate)}</dd>
+            </div>
+            <div>
+              <dt>Opzioni su richiesta</dt>
+              <dd>{fraction(result.options['recall-first'])}</dd>
+            </div>
+          </dl>
+        </details>
+      )}
       {!!result.missed.length && (
         <details>
           <summary>Rivedi le risposte errate o parziali · {result.missed.length}</summary>
@@ -340,7 +359,7 @@ function Pilot({ sessions, titles }: { sessions: Report['pilot']; titles: Map<st
             successivo.
           </p>
           <ol className={styles.sessions}>
-            {sessions.map(({ run, objectives, core, recaps, outcomes }, i) => {
+            {sessions.map(({ run, estimate, objectives, core, recaps, outcomes }, i) => {
               const observed = [...outcomes.values()].filter((item) => item.delayed.total || item.passes)
               return (
                 <li key={run.id}>
@@ -352,11 +371,11 @@ function Pilot({ sessions, titles }: { sessions: Report['pilot']; titles: Map<st
                   </div>
                   <div>
                     <strong>
-                      {duration(run.planned)} previsti · {duration(run.elapsed)} trascorsi
+                      {duration(estimate)} previsti · {duration(run.elapsed)} trascorsi
                     </strong>
                     <small>
-                      {duration(run.seconds)} attivi · Da finire alla chiusura · {core}{' '}
-                      {core === 1 ? 'esercizio' : 'esercizi'} e {recaps}{' '}
+                      Formato {duration(run.planned)} · {duration(run.seconds)} attivi · Da finire alla
+                      chiusura · {core} {core === 1 ? 'esercizio' : 'esercizi'} e {recaps}{' '}
                       {recaps === 1 ? 'riepilogo' : 'riepiloghi'}
                     </small>
                   </div>

@@ -1,3 +1,28 @@
+import type { Exercise } from './path-schema'
+import type { Attempt, Place } from './types'
+
+/** One assignment per session and item. Never resample on navigation or reload. */
+export function reviewChoiceDisplay(
+  place: Place,
+  item: Pick<Exercise, 'id' | 'type' | 'quick'>,
+): Attempt['choiceDisplay'] {
+  const step = place.plan?.[place.step]
+  if (
+    !place.optionsPilot ||
+    place.kind !== 'review' ||
+    place.quick ||
+    place.verification ||
+    step?.phase !== 'review' ||
+    step.exerciseId !== item.id ||
+    item.type !== 'choice' ||
+    item.quick
+  )
+    return
+  let hash = 2166136261
+  for (const char of place.id + ':' + item.id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
+  return (hash >>> 0) % 5 === 0 ? 'recall-first' : 'immediate'
+}
+
 /** Shuffle complete option records, including their feedback, only before first storage. */
 export function shuffleOptions<T>(options: readonly T[], random: () => number = Math.random): T[] {
   const shuffled = [...options]

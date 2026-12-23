@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { localDay, shift } from '../lib/dates'
 import { statusFor } from '../lib/planner'
+import { itemIdentity } from '../lib/session'
 import type { Contents, StudyPath } from '../lib/path'
 import type { Attempt, Notebook, Workspace } from '../lib/types'
 
@@ -288,4 +289,106 @@ test('advanced scope persists, requests only the missing requirement, and opens 
   await expect(depth).toBeVisible()
   await expect.poll(async () => (await state(page)).book.course.scopes?.objectives[id]).toBeUndefined()
   expect(statusFor((await state(page)).book.course, id, localDay()).confirmed).toBe(true)
+})
+
+test('a skipped quick hint follows the same item after reload and earns no delayed credit', async ({
+  page,
+}) => {
+  const { path, contents } = await prepare(page, 'Review')
+  const [part] = path.modules[0].parts
+  const items = contents[part.id].exercises
+  const concept = items.find((e) => e.purpose === 'inline')!
+  const prior = items.find((e) => e.purpose === 'core' && e.skill === 'apply')!
+  const quick = items.find((e) => e.purpose === 'reserve' && e.skill === 'apply')!
+  const { workspace, book, rev } = await state(page)
+  const today = localDay()
+  // Four days since the same skill was tested. Only application is missing.
+  const sessionId = randomUUID()
+  book.course.attempts = [concept, prior].map((e): Attempt => ({
+    ...itemIdentity(e),
+    id: randomUUID(),
+    sessionId,
+    exerciseId: e.id,
+    objectiveId: prior.objectiveId,
+    day: shift(today, -4),
+    skill: e.skill,
+    result: e === concept ? 'correct' : 'incorrect',
+    question: e.question,
+    answer: e === concept ? 'Permessi minimi' : 'Accesso permanente',
+    feedback: e.explanation,
+    origin: e === concept ? 'inline' : 'practice',
+    firstSubmission: true,
+    assisted: false,
+    previousAssistance: false,
+    seconds: 45,
+  }))
+  const due = shift(today, -3)
+  expect(statusFor(book.course, prior.objectiveId, today).due).toBe(due)
+  await post(page, 'state', { rev, workspace })
+  await page.goto('/')
+  const panel = page.getByRole('region', { name: 'Ripasso' })
+  const start = panel.getByRole('button', { name: 'Già ripassato?' })
+  await start.click()
+  await page.getByRole('button', { name: 'Suggerimento', exact: true }).click()
+  await expect.poll(async () => (await state(page)).book.place?.inputs?.[quick.id]?.hint).toBe(true)
+  await page.getByRole('button', { name: 'Salta e termina' }).click()
+  await expect.poll(async () => (await state(page)).book.place).toBeUndefined()
+  await page.goto('/')
+  await page.reload()
+  const skipped = (await state(page)).book
+  expect(skipped.course.attempts).toHaveLength(2)
+  expect(skipped.runs?.at(-1)?.assistedItems).toEqual([quick.id])
+  await start.click()
+  await expect.poll(async () => (await state(page)).book.place?.exercises).toEqual([quick.id])
+  await page.getByRole('button', { name: /Lettura della fattura fino a stasera/ }).click()
+  await page.getByRole('button', { name: 'Correggi', exact: true }).click()
+  await expect(page.getByText('La scadenza resta invariata.')).toBeVisible()
+  await page.getByRole('button', { name: 'Termina', exact: true }).click()
+  await expect.poll(async () => (await state(page)).book.place).toBeUndefined()
+  await page.goto('/')
+  await page.reload()
+  const saved = (await state(page)).book
+  expect(saved.course.attempts).toHaveLength(3)
+  expect(saved.course.attempts.at(-1)).toMatchObject({
+    exerciseId: quick.id,
+    origin: 'quick',
+    result: 'correct',
+    firstSubmission: true,
+    assisted: true,
+    previousAssistance: true,
+    previewed: true,
+    dueBefore: due,
+  })
+  expect(statusFor(saved.course, prior.objectiveId, today).due).toBe(due)
+  await expect(panel).toContainText('Verifica già usata oggi')
+  await page.getByRole('navigation').getByRole('button', { name: 'Statistiche' }).click()
+  await expect(page.getByText('Dati insufficienti', { exact: true })).toBeVisible()
+})
+
+test('an active scope replacement fills the pending step without restarting, undo restores the exact former plan', async ({
+  page,
+}) => {
+  await prepare(page, 'Scope')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Studia Limitare i privilegi').click()
+  await button('Troppo specifica').click()
+  const original = (await state(page)).book.place!
+  await button('Solo concetti per questo argomento').click()
+  await button('Applica').click()
+  await button('Passa agli esercizi').click()
+  await expect(page.getByRole('heading', { name: 'Verifica in attesa' })).toBeVisible()
+  await button('Genera una sostituzione').click()
+  const stem = page.getByText('A cosa serve il privilegio minimo?', { exact: true })
+  await expect(stem).toBeVisible({ timeout: 10000 })
+  await expect
+    .poll(async () => (await state(page)).book.place?.plan?.some((s) => s.phase === 'pending'))
+    .toBe(false)
+  await page.reload()
+  await expect(stem).toBeVisible()
+  const placed = (await state(page)).book.place!
+  expect(placed.deadline).toBe(original.deadline)
+  expect(placed.plan!.filter((s) => s.required && s.exerciseId)).toHaveLength(1)
+  await button('Annulla').click()
+  await expect.poll(async () => (await state(page)).book.place?.plan).toEqual(original.plan)
+  await expect(page.getByRole('button', { name: /ISO 27001/ })).toBeVisible()
 })

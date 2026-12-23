@@ -111,6 +111,9 @@ export function reconcileClocks(base: Workspace, local: Workspace, remote: Works
     const other = source.books.find((b) => b.id === book.id)
     const { place, session } = other ?? {}
     const p = place && timePatch(book, 'place', place.id, place.seconds)
+    // Keep the winning clock's attribution. The edit can already point at the
+    // next question, which did not receive any of the clock-only interval.
+    if (p?.place && place?.timing) p.place.timing = place.timing
     const s = session && timePatch(book, 'session', session.id, session.elapsed)
     if (!p && !s) return book
     changed = true

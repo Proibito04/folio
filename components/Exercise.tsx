@@ -1,5 +1,6 @@
-import { useId, useSyncExternalStore } from 'react'
+import { useId, useRef, useSyncExternalStore } from 'react'
 import { ArrowDown, ArrowUp, Check, Lightbulb, RotateCcw, X } from 'lucide-react'
+import { reviewChoiceDisplay } from '../lib/choices'
 import { correctEnglish, once, pending, storeEnglish, subscribe } from '../lib/correction'
 import { message, request, type Actions } from '../lib/client'
 import { answerText, autoGrade, isReasoned, shuffled, verdict, type Lang } from '../lib/path'
@@ -23,6 +24,8 @@ export type Answered = Pick<
   | 'review'
   | 'response'
   | 'reasonText'
+  | 'choiceDisplay'
+  | 'beforeOptions'
   | 'id'
 >
 
@@ -84,7 +87,13 @@ export function ExerciseCard({
 }) {
   const { draft = '', response = initial(e), confidence, hint, retryStarted, solution } = input
   const panelId = useId()
+  const focusChoices = useRef(false)
   const retry = retryStarted !== undefined
+  const choiceDisplay =
+    !attempt && !retry && !quickCheck ? reviewChoiceDisplay(actions.book.place!, e) : undefined
+  const waiting =
+    choiceDisplay === 'recall-first' && input.beforeOptions === undefined && !response.selected?.length
+  const unavailable = !online || !consent
   const setResponse = (response: Response) => edit({ response })
   const key = book + ':' + actions.book.place!.id + ':' + e.id
   const busy = useSyncExternalStore(
@@ -108,16 +117,32 @@ export function ExerciseCard({
     reasonText: reasoned ? draft.trim() : undefined,
     response,
     confidence,
+    choiceDisplay,
+    beforeOptions: choiceDisplay === 'recall-first' ? input.beforeOptions : undefined,
     assisted: hint || retry || consulted,
     seconds: Math.min(1200, Math.max(0, elapsed() - (retryStarted ?? stepStarted))),
   })
   function submit() {
-    if (!ready || busy || showing) return
+    if (!ready || busy || showing || waiting) return
     const id = crypto.randomUUID()
     const sent = { ...shared(), id }
     if (!isReasoned(e)) {
       const { result } = autoGrade(e, response)
       answered({ ...sent, result, feedback: e.explanation, gap: result === 'correct' ? undefined : e.focus })
+      return
+    }
+    const saveWithoutGrade = (feedback: string, english?: NonNullable<Attempt['review']>['english']) =>
+      answered({
+        ...sent,
+        result:
+          e.type === 'choiceJustify' && !e.options[response.selected![0]].correct ? 'incorrect' : 'ungraded',
+        feedback,
+        review: { lang, criteria: [], english },
+      })
+    if (unavailable) {
+      saveWithoutGrade(
+        'Risposta salvata. Potrai richiedere la correzione quando ChatGPT sarà disponibile e autorizzato.',
+      )
       return
     }
     const answer = draft.trim()
@@ -138,7 +163,7 @@ export function ExerciseCard({
         },
         signal,
       )
-      if (lang === 'en' && online && consent)
+      if (lang === 'en')
         void correctEnglish(
           book,
           e.id,
@@ -170,16 +195,7 @@ export function ExerciseCard({
           },
         })
       } catch (problem) {
-        if (!signal.aborted)
-          answered({
-            ...sent,
-            result:
-              e.type === 'choiceJustify' && !e.options[response.selected![0]].correct
-                ? 'incorrect'
-                : 'ungraded',
-            feedback: 'Correzione non disponibile. ' + message(problem),
-            review: { lang, criteria: [], english: early },
-          })
+        if (!signal.aborted) saveWithoutGrade('Correzione non disponibile. ' + message(problem), early)
       } finally {
         recorded = true
       }
@@ -227,9 +243,25 @@ export function ExerciseCard({
       <h3 className="question" lang={e.lang ?? (english ? 'en' : 'it')}>
         <Rich text={question} />
       </h3>
-      {multiple && !showing && <p className="small">Puoi scegliere più risposte.</p>}
+      {waiting && (
+        <div className="stack">
+          <p>Prova a rispondere a mente prima di leggere le alternative.</p>
+          <div>
+            <button
+              className="secondary"
+              onClick={() => {
+                focusChoices.current = true
+                edit({ beforeOptions: Math.max(0, elapsed() - stepStarted) })
+              }}
+            >
+              Mostra opzioni
+            </button>
+          </div>
+        </div>
+      )}
+      {multiple && !showing && !waiting && <p className="small">Puoi scegliere più risposte.</p>}
 
-      {'options' in e && (
+      {'options' in e && !waiting && (
         <div className={styles.options}>
           {e.options.map((o, i) => {
             const chosen = !!given.selected?.includes(i)
@@ -237,6 +269,12 @@ export function ExerciseCard({
             return (
               <div key={i}>
                 <button
+                  ref={(button) => {
+                    if (button && i === 0 && focusChoices.current) {
+                      focusChoices.current = false
+                      button.focus()
+                    }
+                  }}
                   className={styles.option}
                   data-mark={mark || undefined}
                   aria-pressed={chosen}
@@ -385,7 +423,7 @@ export function ExerciseCard({
         />
       )}
 
-      {!showing && (
+      {!showing && !waiting && (
         <>
           {hint && (
             <div className="inset">
@@ -411,9 +449,10 @@ export function ExerciseCard({
               })}
             </div>
           )}
-          {reasoned && !online && (
+          {reasoned && unavailable && (
             <p className="warning">
-              ChatGPT non è collegato: collegalo dalle impostazioni per la correzione.
+              {online ? 'Autorizza ChatGPT nel percorso' : 'Collega ChatGPT dalle impostazioni'} per
+              correggere la risposta scritta. Puoi salvarla anche senza correzione.
             </p>
           )}
           <div className="spread wrap">
@@ -422,7 +461,7 @@ export function ExerciseCard({
               Suggerimento
             </button>
             <button className="primary" disabled={!ready || busy} onClick={() => void submit()}>
-              {busy ? 'Correggo…' : 'Correggi'}
+              {busy ? 'Correggo…' : reasoned && unavailable ? 'Salva risposta' : 'Correggi'}
             </button>
           </div>
         </>

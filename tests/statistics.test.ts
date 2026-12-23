@@ -447,3 +447,38 @@ test('catch-up and baseline activities do not consume a pilot slot or bias mode 
   assert.equal(time.review, 250)
   assert.equal(time.unknown, 0)
 })
+
+test('a concept-only pilot tracks the short estimate separately from the format limit', () => {
+  const b = book(prior)
+  b.runs = [
+    run('short', {
+      steps: [
+        { id: 'read', phase: 'read', seconds: 180, required: true },
+        { id: 'q', phase: 'practice', seconds: 60, required: true },
+        { id: 'oral', phase: 'oral', seconds: 60, required: false },
+      ],
+    }),
+  ]
+  const [short] = courseStatistics(b, today).pilot
+  assert.equal(short.run.planned, 3000)
+  assert.equal(short.estimate, 300)
+})
+
+test('option pilot denominators include only eligible delayed ordinary review choices', () => {
+  const b = book(
+    attempt('first', 15),
+    attempt('shown', 12, { origin: 'review', choiceDisplay: 'immediate' }),
+    attempt('prompted', 9, {
+      origin: 'review',
+      choiceDisplay: 'recall-first',
+      beforeOptions: 4,
+      result: 'incorrect',
+    }),
+    attempt('help', 6, { origin: 'review', choiceDisplay: 'recall-first', assisted: true }),
+    attempt('quick', 3, { origin: 'quick', choiceDisplay: 'immediate' }),
+  )
+  const { options } = courseStatistics(b, today).delayed
+  assert.deepEqual(options.immediate, { correct: 1, total: 1 })
+  assert.deepEqual(options['recall-first'], { correct: 0, total: 1 })
+  assert.equal(courseStatistics(b, today, shift(today, -10)).delayed.options.immediate.total, 0)
+})

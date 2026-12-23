@@ -68,6 +68,19 @@ test('a revision conflict can combine a clock with an edit, never two conflictin
   assert.equal(reconcileClocks(base, edited, workspace({ draft: 'different' })), undefined)
 })
 
+test('a remote reading checkpoint keeps its phase after the local cursor changes', () => {
+  const plan: NonNullable<Place['plan']> = [
+    { id: 'read', phase: 'read', required: true, seconds: 600 },
+    { id: 'q', phase: 'practice', required: true, seconds: 60, exerciseId: 'q' },
+  ]
+  const base = workspace({ plan, timing: {} })
+  const tick = workspace({ plan, seconds: 30, timing: { read: 30 } })
+  const edited = workspace({ plan, step: 1, seconds: 20, timing: { read: 20 }, draft: 'answer' })
+  const expected = workspace({ plan, step: 1, seconds: 30, timing: { read: 30 }, draft: 'answer' })
+  assert.deepEqual(reconcileClocks(base, tick, edited), expected)
+  assert.deepEqual(reconcileClocks(base, edited, tick), expected)
+})
+
 test('a lost acknowledgement, replacement or completion needs no replay of the old clock', () => {
   const base = workspace()
   const tick = workspace({ seconds: 30 })

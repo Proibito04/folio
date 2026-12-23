@@ -1,8 +1,8 @@
 import { autoGrade, dueObjectives, type Contents } from './path'
 import type { Exercise } from './path-schema'
 import { statusFor } from './planner'
-import { compatible, compatibleAttempt, effectiveScope } from './scope'
-import { itemIdentity } from './session'
+import { reviewEligible, compatibleAttempt, effectiveScope } from './scope'
+import { itemIdentity, previouslyHelped } from './session'
 import type { Attempt, Course, Objective, Place, PlanStep, Skill, Workspace } from './types'
 
 export interface ReviewFilter {
@@ -59,23 +59,6 @@ function sameItem(a: Attempt, e: Exercise) {
   )
 }
 
-function allowedSource(course: Course, e: Exercise) {
-  return e.refs.every((r) => {
-    const source = course.sources.find((s) => s.id === r.sourceId)
-    return (
-      source &&
-      !source.heldOut &&
-      !!source.pages.some((p) => p.number === r.page) &&
-      !course.sources.some(
-        (s) =>
-          s.heldOut &&
-          ((s.fingerprint && s.fingerprint === source.fingerprint) ||
-            (s.examId && s.examId.trim().toLowerCase() === source.examId?.trim().toLowerCase())),
-      )
-    )
-  })
-}
-
 function rank(course: Course, all: Exercise[], topic: Topic, today: string, skill?: Skill, quick = false) {
   const { objective, status } = topic
   const target = skill ?? status.weakest?.skill ?? status.nextSkill
@@ -86,14 +69,7 @@ function rank(course: Course, all: Exercise[], topic: Topic, today: string, skil
   const concept = effectiveScope(course, objective.id).depth === 'concept'
   return all
     .flatMap((e) => {
-      if (
-        e.objectiveId !== objective.id ||
-        e.linkedObjectiveId ||
-        e.purpose === 'joint' ||
-        !allowedSource(course, e) ||
-        !compatible(course, e)
-      )
-        return []
+      if (e.objectiveId !== objective.id || !reviewEligible(course, e)) return []
       if ((quick || skill) && e.skill !== target) return []
       if ((quick || concept) && !short(e)) return []
       // A due review must never expose an unattempted lesson requirement.
@@ -200,7 +176,7 @@ export function reviewPlace(
   filter?: ReviewFilter,
 ) {
   const plan = planReview(course, contents, today, minutes, filter)
-  return plan.length ? review(plan, minutes) : undefined
+  return plan.length ? { ...review(plan, minutes), optionsPilot: true } : undefined
 }
 
 export function quickUsed(course: Course, today: string, id: string) {
@@ -336,7 +312,14 @@ export function validQuickSave(
       )
         return false
       const input = place?.inputs?.[candidate.e.id]
-      if ((input?.hint || input?.consulted || place?.consulted || a.previousAssistance) && !a.assisted)
+      if (
+        (input?.hint ||
+          input?.consulted ||
+          place?.consulted ||
+          a.previousAssistance ||
+          previouslyHelped(previous, today, candidate.e.id)) &&
+        !a.assisted
+      )
         return false
       if (candidate.e.type === 'choice') {
         const selected = a.response.selected

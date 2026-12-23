@@ -304,3 +304,99 @@ test('appending a reserve to an open quick check does not move an in-progress an
   assert.deepEqual(quickPlace(c, updated, today, 'o')?.exercises, ['new'])
   assert.ok(validQuickSave(workspace(c.attempts), workspace([...c.attempts, answer]), today, () => updated))
 })
+
+import { closeRun, previouslyHelped, startPlace, visibleSteps } from '../lib/session'
+import { partProgress } from '../lib/path'
+
+test('a skipped quick hint survives reopening, without a fabricated answer or free verification', () => {
+  const c = course('o')
+  const raw = items(question('check-o', 'o'))
+  const first = quickPlace(c, raw, today, 'o')!
+  first.inputs = { 'check-o': { hint: true } }
+  const run = closeRun(first, c.attempts, today, 8, 'finished')
+  const place = quickPlace(c, raw, today, 'o')!
+  const before: Workspace = { current: 'b', books: [{ id: 'b', course: c, runs: [run], place }] }
+  const after = structuredClone(before)
+  const answer = check('o', { sessionId: place.id })
+  after.books[0].course.attempts.push(answer)
+  assert.ok(previouslyHelped(before.books[0], today, 'check-o'))
+  assert.equal(previouslyHelped(before.books[0], '2026-03-30', 'check-o'), false)
+  assert.equal(
+    validQuickSave(before, after, today, () => raw),
+    false,
+  )
+  answer.assisted = true
+  assert.ok(validQuickSave(before, after, today, () => raw))
+  assert.equal(statusFor(after.books[0].course, 'o', today).due, today)
+})
+
+test('a newly limited review uses one compatible item from the raw pool, preserving the draft', () => {
+  const c = course('o')
+  const q1 = question('one', 'o'),
+    q2 = question('two', 'o')
+  const raw = items(q1, q2)
+  const place = reviewPlace(c, raw, today, 5)!
+  assert.equal(place.plan!.length, 2)
+  const limited = changeScope(c, raw, topic('o'), { depth: 'concept', excluded: [], required: '' })
+  const saved = reconcilePlan(limited, { ...place, draft: 'my draft' }, raw)
+  assert.equal(saved.plan!.length, 1)
+  assert.equal(saved.draft, 'my draft')
+  const second = { ...q2, purpose: 'core' as const, required: true }
+  const pool = items({ ...q1, purpose: 'core', required: true }, second)
+  const single = reconcilePlan(limited, { ...place, plan: [place.plan![1]] }, pool)
+  assert.deepEqual(single.exercises, [second.id])
+})
+
+test('old two-part order resolves the draft by exercise and keeps recap catchup isolated', () => {
+  const c = course('o', 'b')
+  const core = (id: string, o: string) => ({ ...question(id, o), purpose: 'core' as const, required: true })
+  const raw = { ...items(core('a1', 'o'), core('a2', 'o')), b: items(core('b1', 'b')).p }
+  const legacy: Place = {
+    id: 'legacy',
+    kind: 'study',
+    parts: ['p', 'b'],
+    step: 2,
+    exercises: [],
+    seconds: 17,
+    draft: 'A1',
+    consulted: true,
+  }
+  const limited = changeScope(c, raw, topic('b'), { depth: 'concept', excluded: [], required: '' })
+  const changed = reconcilePlan(limited, legacy, raw)
+  assert.equal(visibleSteps(changed.plan!)[changed.step].id, 'a1')
+  assert.deepEqual(changed.inputs?.a1, { draft: 'A1', consulted: true })
+  assert.equal(changed.inputs?.a2, undefined)
+  const back = reconcilePlan(c, changed, raw)
+  assert.equal(back.step, 2)
+  assert.equal(back.draft, 'A1')
+  assert.deepEqual(
+    visibleSteps(back.plan!).map((s) => s.id),
+    ['read:p', 'read:b', 'a1', 'a2', 'b1'],
+  )
+  const recap: Place = {
+    ...legacy,
+    step: 0,
+    parts: ['p'],
+    plan: [{ id: 'a1', phase: 'recap', required: true, exerciseId: 'a1', seconds: 360 }],
+  }
+  assert.deepEqual(reconcilePlan(limited, recap, raw).plan, recap.plan)
+})
+
+test('incompatible legacy evidence is excluded from both the remaining plan and progress', () => {
+  const c = course('o')
+  const raw = items({ ...question('only', 'o'), purpose: 'core', required: true })
+  c.attempts = [attempt('o', { exerciseId: 'only', question: 'Which numbered standard defines ISO 27001?' })]
+  const limited = changeScope(c, raw, topic('o'), { depth: 'exam', excluded: ['codes'], required: '' })
+  assert.equal(partProgress('p', raw, limited).done, 0)
+  const next = startPlace(
+    { id: 's', kind: 'study', parts: ['p'], step: 0, seconds: 0, exercises: [] },
+    raw,
+    limited,
+    50,
+    true,
+  )
+  assert.deepEqual(
+    next.plan!.map((s) => s.id),
+    ['only'],
+  )
+})

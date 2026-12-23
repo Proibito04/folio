@@ -230,3 +230,89 @@ test('saved steps, option indices, timing and bilingual drafts survive full and 
   assert.deepEqual(saved(), workspace)
   assert.equal((await post(save, 'state')).status, 409)
 })
+
+test('a restorable SQLite snapshot reopens an old bilingual course before the first additive write', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const workspace = saved()
+  const b = workspace.books[0]
+  const ref = { sourceId: b.course.sources[0].id, page: 1 }
+  const legacy = {
+    lesson: { blocks: [{ type: 'text', text: 'Accesso temporaneo' }], practice: [], summary: [] },
+    images: 0,
+    exercises: [
+      {
+        id: 'q',
+        objectiveId: 'o',
+        type: 'open',
+        skill: 'explain',
+        question: 'Perché?',
+        questionEn: 'Why?',
+        contextEn: 'Yesterday',
+        criteria: ['Spiega'],
+        model: 'Limita i danni',
+        modelEn: 'Limit damage',
+        refs: [ref],
+      },
+    ],
+  }
+  b.place = {
+    ...b.place!,
+    paused: true,
+    seconds: 73,
+    step: 1,
+    parts: ['one-part'],
+    draft: 'Only grant',
+    inputs: { q: { hint: true } },
+  }
+  b.course.sources[0].pages[0].details = 'Original note'
+  b.completions = [{ id: 's', day: '2026-12-22', kind: 'review', seconds: 52 }]
+  db.prepare('UPDATE contents SET data=? WHERE part=?').run(JSON.stringify(legacy), 'one-part')
+  db.prepare('UPDATE state SET data=? WHERE id=1').run(JSON.stringify(workspace))
+  const backup = join(data, 'legacy-backup.sqlite')
+  db.prepare('VACUUM INTO ?').run(backup)
+  const open = state.GET(new Request(origin + '/api/state', { headers: { host: '127.0.0.1:3177' } }))
+  const read = await open.json()
+  assert.equal(read.rev, 7)
+  assert.deepEqual(read.workspace.books[0].place, b.place)
+  assert.equal(read.workspace.books[0].course.attempts[0].origin, 'review')
+  assert.deepEqual(saved(), workspace)
+  assert.deepEqual(generate.readContents(b.id)['one-part'], legacy)
+  read.workspace.books[0].course.annotations = []
+  assert.equal((await post(read, 'state')).status, 200)
+  assert.deepEqual(saved(), read.workspace)
+  assert.deepEqual(generate.readContents(b.id)['one-part'], legacy)
+  const restored = new DatabaseSync(backup, { readOnly: true })
+  try {
+    assert.equal(restored.prepare('PRAGMA quick_check').get()!.quick_check, 'ok')
+    assert.deepEqual(
+      JSON.parse(restored.prepare('SELECT data FROM state WHERE id=1').get()!.data as string),
+      workspace,
+    )
+    assert.deepEqual(
+      JSON.parse(restored.prepare('SELECT data FROM contents WHERE part=?').get('one-part')!.data as string),
+      legacy,
+    )
+    assert.equal(restored.prepare('SELECT length(data) AS n FROM files WHERE id=?').get(ref.sourceId)!.n, 1)
+  } finally {
+    restored.close()
+  }
+})
+
+test('invalid phase and draft clocks in new checkpoints cannot replace saved work', async () => {
+  const initial = saved()
+  const b = initial.books[0]
+  for (const change of [
+    { breakAt: -1 },
+    { elapsedBefore: -1 },
+    { inputs: { q: { beforeOptions: -1 } } },
+    { inputs: { q: { response: { selected: [-1] } } } },
+  ]) {
+    const place = { ...b.place, ...change }
+    assert.equal((await post({ index: 0, id: b.id, progress: { place }, rev: 7 }, 'state')).status, 400)
+    assert.equal(
+      (await post({ workspace: { ...initial, books: [{ ...b, place }] }, rev: 7 }, 'state')).status,
+      400,
+    )
+  }
+  assert.deepEqual(initial, saved())
+})

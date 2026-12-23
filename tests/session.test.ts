@@ -26,6 +26,7 @@ test('saved plans do not shift on resume and running time belongs to exactly one
     steps: place.plan,
     timing: { 'read:p': 12, q: 8 },
     missed: ['q'],
+    exposedItems: ['q'],
   })
 })
 test('only study submissions close requirements, including wrong or ungradable work', () => {

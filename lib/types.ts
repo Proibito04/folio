@@ -60,6 +60,10 @@ export interface PlanStep {
   reason?: string
 }
 export interface Attempt {
+  /** First submissions on sampled and control review choices only. */
+  choiceDisplay?: 'recall-first' | 'immediate'
+  /** Active seconds in this step before revealing the alternatives. */
+  beforeOptions?: number
   depth?: import('./scope').DepthLevel
   requiredOutcome?: string
   previewed?: boolean
@@ -173,6 +177,8 @@ export interface Mock {
 }
 /** In-progress controls for one exercise, including checks embedded in a reading. */
 export interface ExerciseInput {
+  /** Presence, including zero, means the choices were revealed. */
+  beforeOptions?: number
   consulted?: boolean
   draft?: string
   response?: Response
@@ -183,11 +189,14 @@ export interface ExerciseInput {
 }
 /** Where the student is in a study path. Answers live in course.attempts. */
 export interface Place {
+  /** Opt new ordinary review queues in without changing a paused legacy session. */
+  optionsPilot?: boolean
   /** Missing for legacy places. The cursor addresses visible steps, excluding embedded checks. */
   plan?: PlanStep[]
   previousPlan?: { plan: PlanStep[]; id?: string }
   remaining?: boolean
   skipped?: string[]
+  exposedItems?: string[]
   minutes?: number
   startedAt?: number
   deadline?: number
@@ -226,6 +235,10 @@ export interface Completion {
   seconds: number
 }
 export interface Run {
+  /** No answers or marks are fabricated when a question is skipped. */
+  assistedItems?: string[]
+  exposedItems?: string[]
+  unfinished?: Record<string, ExerciseInput>
   purpose?: 'baseline' | 'remaining' | 'recap'
   id: string
   kind: Place['kind']

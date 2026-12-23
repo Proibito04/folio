@@ -1,4 +1,10 @@
-import { scopedContents, requiresApplication } from './scope'
+import {
+  scopedContents,
+  requiresApplication,
+  compatibleAttempt,
+  effectiveScope,
+  reviewEligible,
+} from './scope'
 import type { Contents } from './path'
 import type { Exercise } from './path-schema'
 import type { Attempt, Course, Notebook, Place, PlanStep, Run } from './types'
@@ -7,6 +13,9 @@ export const visibleSteps = (plan: PlanStep[]) => plan.filter((s) => s.phase !==
 export function studySubmission(a: Attempt) {
   return !a.origin || a.origin === 'practice' || a.origin === 'inline'
 }
+export const studyAttempts = (course: Course) =>
+  course.attempts.filter((a) => studySubmission(a) && compatibleAttempt(course, a))
+
 export function questionStep(e: Exercise, part?: string, review = false): PlanStep {
   return {
     id: e.id,
@@ -47,7 +56,8 @@ export function buildPlan(
     (full && recaps.find(({ e }) => e.purpose === 'joint')) ||
     recaps.findLast(({ e }) => e.purpose === 'recap')
   const plan: PlanStep[] = []
-  let written = !!recap
+  let written = !!recap && !remaining
+  let justified = false
   for (const [index, part] of ready.entries()) {
     const exercises = contents[part].exercises
     const core = exercises.filter((e) => !e.purpose || e.purpose === 'core' || e.purpose === 'inline')
@@ -66,6 +76,7 @@ export function buildPlan(
       const step = questionStep(e, part)
       // A new plan may reuse an old bilingual lesson. Keep every item
       // addressable via remaining work, but never stack long answers.
+      if (e.type === 'choiceJustify' && justified) continue
       if ('criteria' in e && e.type !== 'choiceJustify') {
         if (written) continue
         written = true
@@ -74,6 +85,7 @@ export function buildPlan(
         if (step.seconds > budget) continue
         budget -= step.seconds
       }
+      if (e.type === 'choiceJustify') justified = true
       if (remaining && step.phase === 'inline') step.phase = 'practice'
       plan.push(step)
     }
@@ -107,17 +119,19 @@ export function buildPlan(
 
 export function pendingRecaps(book: Notebook, contents: Contents): PlanStep[] {
   const available = new Set(Object.values(contents).flatMap((c) => c.exercises.map((e) => e.id)))
-  const submitted = new Set(book.course.attempts.filter((a) => a.origin === 'recap').map((a) => a.exerciseId))
   const pending = new Map<string, PlanStep>()
-  for (const run of book.runs ?? [])
-    for (const step of run.steps)
-      if (
-        step.phase === 'recap' &&
-        run.missed.includes(step.id) &&
-        available.has(step.id) &&
-        !submitted.has(step.id)
-      )
-        pending.set(step.id, step)
+  const recorded = new Set<string>()
+  for (const run of book.runs ?? []) {
+    recorded.add(run.id)
+    for (const step of run.steps) {
+      if (step.phase !== 'recap' || !available.has(step.id)) continue
+      if (run.missed.includes(step.id)) pending.set(step.id, step)
+      else pending.delete(step.id)
+    }
+  }
+  // Old notebooks can contain recap submissions without a corresponding run.
+  for (const a of book.course.attempts)
+    if (a.origin === 'recap' && a.exerciseId && !recorded.has(a.sessionId)) pending.delete(a.exerciseId)
   return Array.from(pending.values())
 }
 export function estimatePlan(plan: PlanStep[]) {
@@ -135,7 +149,7 @@ export function startPlace(
   const all = Object.values(contents).flatMap((c) => c.exercises)
   const plan =
     place.kind === 'study'
-      ? buildPlan(place.parts, minutes, contents, course.attempts, remaining)
+      ? buildPlan(place.parts, minutes, contents, studyAttempts(course), remaining)
       : place.exercises.flatMap((id) => {
           const e = all.find((e) => e.id === id)
           return e ? [questionStep(e, undefined, true)] : []
@@ -173,10 +187,22 @@ export function closeRun(
   now = Date.now(),
 ): Run {
   const { plan = [], timing = {} } = checkpointPlace(place, seconds)
+  const inputs = activeInputs(place, plan)
+  const assistedItems = Object.keys(inputs).filter(
+    (id) => inputs[id].hint || inputs[id].consulted || inputs[id].solution,
+  )
+  const current = visibleSteps(plan)[place.step]?.exerciseId
+  const exposedItems = [...new Set([...(place.exposedItems ?? []), ...(current ? [current] : [])])]
   const submitted = new Set(attempts.filter((a) => a.sessionId === place.id).map((a) => a.exerciseId))
+  const unfinished = Object.fromEntries(Object.entries(inputs).filter(([id]) => !submitted.has(id)))
   return {
     id: place.id,
     kind: place.kind,
+    ...(assistedItems.length ? { assistedItems } : {}),
+    ...(exposedItems.length ? { exposedItems } : {}),
+    ...(place.kind === 'study' && status !== 'interrupted' && Object.keys(unfinished).length
+      ? { unfinished }
+      : {}),
     day,
     status,
     ...(place.remaining
@@ -202,6 +228,51 @@ export function closeRun(
       .map((s) => s.id),
   }
 }
+function activeInputs(place: Place, plan: PlanStep[]) {
+  const inputs = { ...place.inputs }
+  const id = visibleSteps(plan)[place.step]?.exerciseId
+  if (id && (place.draft !== undefined || place.consulted)) {
+    inputs[id] = {
+      ...inputs[id],
+      ...(place.draft !== undefined ? { draft: place.draft } : {}),
+      ...(place.consulted ? { consulted: true } : {}),
+    }
+  }
+  return inputs
+}
+
+/** Restore only work that has not been submitted since it was saved. */
+export function restoreDrafts(place: Place, book: Notebook): Place {
+  if (place.kind !== 'study' || !place.plan || !book.runs) return place
+  const inputs = { ...place.inputs }
+  const completed = new Set(
+    book.course.attempts.filter(studySubmission).map((a) => a.sessionId + ':' + a.exerciseId),
+  )
+  for (const step of place.plan) {
+    const id = step.exerciseId
+    if (!id || inputs[id]) continue
+    for (let i = book.runs.length - 1; i >= 0; i--) {
+      const run = book.runs[i]
+      if (run.kind !== 'study') continue
+      if (run.unfinished?.[id]) {
+        inputs[id] = run.unfinished[id]
+        break
+      }
+      if (completed.has(run.id + ':' + id)) break
+    }
+  }
+  const id = visibleSteps(place.plan)[place.step]?.exerciseId
+  return Object.keys(inputs).length ? { ...place, inputs, draft: id ? inputs[id]?.draft : undefined } : place
+}
+export function previouslyHelped(book: Notebook, day: string, id: string) {
+  return (
+    !!book.runs?.some((r) => r.day === day && r.assistedItems?.includes(id)) ||
+    book.course.attempts.some(
+      (a) => a.day === day && a.exerciseId === id && (a.assisted || a.previousAssistance),
+    )
+  )
+}
+
 export function itemIdentity(e: Exercise) {
   const normal = (t: string) =>
     t
@@ -225,23 +296,65 @@ export function itemIdentity(e: Exercise) {
   }
 }
 
+export function legacyExercises(content: Contents[string]) {
+  return content.exercises.filter(
+    (e) => !e.quick && !['reserve', 'joint', 'consolidation'].includes(e.purpose ?? ''),
+  )
+}
+function legacyPlan(place: Place, raw: Contents): PlanStep[] {
+  if (place.kind === 'review') {
+    const all = Object.values(raw).flatMap((c) => c.exercises)
+    return place.exercises.flatMap((id) => {
+      const e = all.find((e) => e.id === id)
+      return e ? [questionStep(e, undefined, true)] : []
+    })
+  }
+  const parts = place.parts.filter((id) => raw[id])
+  return [
+    ...parts.map((part): PlanStep => ({
+      id: 'read:' + part,
+      part,
+      phase: 'read',
+      seconds: 900,
+      required: true,
+    })),
+    ...parts.flatMap((part) => legacyExercises(raw[part]).map((e) => questionStep(e, part))),
+  ]
+}
+
 /** Re-evaluate only on a scope edit, explicit undo or arrival of a requested
  * replacement. Anchor the cursor and typed work to ids, even while retired. */
 export function reconcilePlan(course: Course, place: Place, raw: Contents): Place {
   const contents = scopedContents(course, raw)
-  const before = place.plan ?? startPlace(place, raw, course, place.parts.length * 30).plan!
+  const before = place.plan ?? legacyPlan(place, raw)
   const current = visibleSteps(before)[place.step]
-  const inputs = { ...place.inputs }
-  if (current?.exerciseId && place.draft !== undefined)
-    inputs[current.exerciseId] = { ...inputs[current.exerciseId], draft: place.draft }
+  const inputs = activeInputs(place, before)
   const undo = !course.scopes?.undo && place.previousPlan
   let plan: PlanStep[]
   if (undo) plan = undo.plan
   else if (place.kind === 'review') {
-    const allowed = new Set(Object.values(contents).flatMap((c) => c.exercises.map((e) => e.id)))
-    plan = before.filter((s) => s.exerciseId && allowed.has(s.exerciseId))
+    const allowed = new Map(
+      Object.values(raw)
+        .flatMap((c) => c.exercises)
+        .filter((e) => reviewEligible(course, e))
+        .map((e) => [e.id, e]),
+    )
+    const used = new Set<string>()
+    plan = before.filter((s) => {
+      const e = s.exerciseId && allowed.get(s.exerciseId)
+      if (!e) return false
+      if (effectiveScope(course, e.objectiveId).depth === 'concept') {
+        if (used.has(e.objectiveId)) return false
+        used.add(e.objectiveId)
+      }
+      return true
+    })
+  } else if (before.length === 1 && before[0].phase === 'recap') {
+    plan = before.filter((s) =>
+      Object.values(contents).some((c) => c.exercises.some((e) => e.id === s.exerciseId)),
+    )
   } else {
-    plan = buildPlan(place.parts, place.minutes ?? 30, contents, course.attempts, place.remaining)
+    plan = buildPlan(place.parts, place.minutes ?? 30, contents, studyAttempts(course), place.remaining)
     for (const part of place.parts) {
       const ids = new Set(raw[part]?.exercises.map((e) => e.objectiveId))
       for (const objectiveId of ids) {
@@ -285,6 +398,7 @@ export function reconcilePlan(course: Course, place: Place, raw: Contents): Plac
     step,
     inputs,
     draft: id ? inputs[id]?.draft : undefined,
+    consulted: undefined,
     inlineId: plan.some((s) => s.exerciseId === place.inlineId) ? place.inlineId : undefined,
     stepStarted: match >= 0 ? place.stepStarted : place.seconds,
     previousPlan: undo ? undefined : { plan: before, id: current?.id },

@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, X } from 'lucide-react'
 import { request, type Actions } from '../lib/client'
 import { clock, shift, localDay } from '../lib/dates'
 import { finishPatch } from '../lib/lesson-clock'
 import { dueObjectives, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
-import { boundary, checkpointPlace, itemIdentity, visibleSteps } from '../lib/session'
+import { boundary, checkpointPlace, itemIdentity, previouslyHelped, visibleSteps } from '../lib/session'
 import { Specific, UndoScope } from './Depth'
-import { compatible, effectiveScope, optionalBlocks } from '../lib/scope'
+import { compatible, effectiveScope, optionalBlocks, reviewEligible } from '../lib/scope'
 import { reviewPlace } from '../lib/review'
 import { statusFor } from '../lib/planner'
 import type { Attempt, Notebook, Place, Ref } from '../lib/types'
@@ -30,6 +30,7 @@ export function Player({
   contents,
   raw,
   setPath,
+  replacement,
   finished,
 }: {
   actions: Actions
@@ -37,6 +38,7 @@ export function Player({
   contents: Contents
   raw: Contents
   setPath: (change: Partial<StudyPath>) => void
+  replacement: { waiting: boolean; request: (objectiveId: string) => void; error?: string }
   finished: (place: Place) => void
 }) {
   const { book, today, update } = actions
@@ -45,7 +47,15 @@ export function Player({
   const [confirming, setConfirming] = useState(false)
   const initialSeconds = useRef(place.seconds)
   const stepStarted = place.stepStarted ?? initialSeconds.current
-  const all = Object.values(contents).flatMap((c) => c.exercises)
+  const all = useMemo(
+    () =>
+      place.kind === 'review'
+        ? Object.values(raw)
+            .flatMap((c) => c.exercises)
+            .filter((e) => reviewEligible(book.course, e))
+        : Object.values(contents).flatMap((c) => c.exercises),
+    [contents, raw, book.course, place.kind],
+  )
   const steps: (Step | { kind: 'pending' } | { kind: 'oral' } | { kind: 'break' } | undefined)[] = place.plan
     ? visibleSteps(place.plan).map((s) => {
         if (s.phase === 'break') return { kind: 'break' }
@@ -67,7 +77,12 @@ export function Player({
   const [now, setNow] = useState(Date.now)
   const { rest, pause: resting, expired, canResume } = boundary(place, now)
   const meta = place.plan && visibleSteps(place.plan)[index]
-  const timer = useLessonClock(actions, 'place', !!step && !resting && !expired)
+  const timer = useLessonClock(
+    actions,
+    'place',
+    !!step && !resting && !expired,
+    rest >= 0 && index < rest ? place.breakAt : place.deadline,
+  )
   useEffect(() => {
     if (!place.deadline) return
     const tick = () => setNow(Date.now())
@@ -103,16 +118,27 @@ export function Player({
         </button>
       </div>
     )
+  const early = resting && place.breakAt !== undefined && now < place.breakAt
   if (expired || resting)
     return (
       <section className="panel studyBox center stack" lang="it">
         <Clock3 size={28} />
-        <h1>{expired ? 'Tempo terminato' : 'Pausa · 10 minuti'}</h1>
+        <h1>
+          {expired ? 'Tempo terminato' : early ? 'Hai finito la parte A in anticipo' : 'Pausa · 10 minuti'}
+        </h1>
         <p>
           {expired
             ? 'Puoi riprendere dal punto in cui sei arrivato. Le risposte mancanti restano da completare.'
-            : 'Il lavoro della parte A è conservato. La parte B si apre dal minuto 50.'}
+            : early
+              ? 'Puoi concludere qui e studiare la parte B in un’altra sessione. Se prosegui con il modulo, la pausa è dal minuto 40 al 50.'
+              : 'Il lavoro della parte A è conservato. La parte B si apre dal minuto 50.'}
         </p>
+        {early && (
+          <button className="primary" onClick={finish}>
+            Concludi qui e studia la parte B più tardi
+          </button>
+        )}
+        {early && <small>Tempo prima della parte B</small>}
         {!expired && !canResume && (
           <strong role="timer">{clock(Math.ceil(((place.breakUntil ?? now) - now) / 1000))}</strong>
         )}
@@ -130,9 +156,11 @@ export function Player({
         >
           Salva ed esci
         </button>
-        <button className="link" onClick={interrupt}>
-          Chiudi la sessione
-        </button>
+        {!early && (
+          <button className="link" onClick={interrupt}>
+            Chiudi la sessione
+          </button>
+        )}
       </section>
     )
   if (!step)
@@ -150,7 +178,9 @@ export function Player({
       </div>
     )
 
-  const partOf = (id: string) => path.modules.flatMap((m) => m.parts).find((p) => p.id === id)
+  function partOf(id: string) {
+    return path.modules.flatMap((m) => m.parts).find((p) => p.id === id)
+  }
   const attemptFor = (id: string) =>
     book.course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === id)
   function record(e: Exercise, value: Answered) {
@@ -184,7 +214,7 @@ export function Player({
         retryOf: previous?.id,
         previousAssistance: !!previous || value.assisted,
         knowledge: e.knowledge,
-        previewed:e.previewed,
+        previewed: e.previewed || book.runs?.some((r) => r.exposedItems?.includes(e.id)),
         depth: e.depth,
         requiredOutcome: effectiveScope(course, e.objectiveId).required,
         details: e.details,
@@ -221,9 +251,16 @@ export function Player({
         }
       }
       if (runs?.some((r) => r.id === place.id))
-        change.runs = runs.map((r) =>
-          r.id === place.id ? { ...r, missed: r.missed.filter((id) => id !== e.id) } : r,
-        )
+        change.runs = runs.map((r) => {
+          if (r.id !== place.id) return r
+          const unfinished = { ...r.unfinished }
+          delete unfinished[e.id]
+          return {
+            ...r,
+            unfinished: Object.keys(unfinished).length ? unfinished : undefined,
+            missed: r.missed.filter((id) => id !== e.id),
+          }
+        })
       return change
     })
   }
@@ -261,7 +298,9 @@ export function Player({
             inputs: { ...place.inputs, [e.id]: input },
           })
         }}
-        consulted={!!place.consulted || !!place.inputs?.[e.id]?.consulted}
+        consulted={
+          !!place.consulted || !!place.inputs?.[e.id]?.consulted || previouslyHelped(book, today, e.id)
+        }
         answered={(value) => record(e, value)}
       />
       {place.kind === 'review' && attemptFor(e.id) && (
@@ -309,11 +348,13 @@ export function Player({
   // The path then shows the paused lesson, with the button to resume it.
   function pause(exit = false) {
     patch({ paused: true, stepStarted, exitedAt: exit && place.kind === 'study' ? Date.now() : undefined })
-    if (!resting) activity.abort()
+    if (!resting && !expired) activity.abort()
   }
   function interrupt() {
-    leaveLesson(actions, timer.read())
-    activity.abort()
+    const seconds = timer.read()
+    leaveLesson(actions, seconds, expired)
+    if (expired) finished({ ...place, seconds })
+    else activity.abort()
   }
   function moveTo(step: number) {
     const from = steps[index],
@@ -327,6 +368,10 @@ export function Player({
       }
     patch({
       step,
+      exposedItems:
+        from?.kind === 'exercise'
+          ? [...new Set([...(place.exposedItems ?? []), from.exercise.id])]
+          : place.exposedItems,
       inputs,
       stepStarted: timer.read(),
       draft: to?.kind === 'exercise' ? inputs[to.exercise.id]?.draft : undefined,
@@ -334,13 +379,17 @@ export function Player({
       consulted: undefined,
     })
   }
+  function finish() {
+    const seconds = timer.read()
+    const title =
+      (early ? place.parts.slice(0, 1) : place.parts).flatMap((id) => partOf(id)?.title ?? []).join(' · ') ||
+      undefined
+    update((latest) => finishPatch(latest, 'place', { id: place.id, title, day: today, seconds }))
+    finished({ ...place, seconds })
+  }
   function advance() {
-    if (last) {
-      const seconds = timer.read()
-      const title = place.parts.flatMap((id) => partOf(id)?.title ?? []).join(' · ') || undefined
-      update((latest) => finishPatch(latest, 'place', { id: place.id, title, day: today, seconds }))
-      finished({ ...place, seconds })
-    } else moveTo(index + 1)
+    if (last) finish()
+    else moveTo(index + 1)
   }
 
   const next = steps[index + 1]
@@ -349,6 +398,7 @@ export function Player({
     step.kind === 'exercise'
       ? book.course.objectives.find((o) => o.id === step.exercise.objectiveId)
       : undefined
+  // Only a pre-plan checkpoint retains the historical 30-minute estimate.
   const minutes = place.minutes ?? (place.kind === 'study' ? place.parts.length * 30 : 0)
   return (
     <div className={styles.player} lang="it">
@@ -421,9 +471,21 @@ export function Player({
           <div className="stack">
             <h2>Verifica in attesa</h2>
             <p>
-              Non ci sono domande compatibili. Dal percorso puoi generare una sostituzione per questo
-              argomento.
+              {book.course.objectives.find((o) => o.id === meta?.objectiveId)?.title} · Nessuna domanda
+              compatibile con la profondità scelta.
             </p>
+            {replacement.error && <p role="alert">{replacement.error}</p>}
+            {actions.ai && path.consent && meta?.objectiveId ? (
+              <button
+                className="secondary"
+                disabled={replacement.waiting || actions.saveStatus !== 'saved'}
+                onClick={() => replacement.request(meta.objectiveId!)}
+              >
+                {replacement.waiting ? 'In preparazione…' : 'Genera una sostituzione'}
+              </button>
+            ) : (
+              <small>Puoi richiedere una sostituzione quando il corso è autorizzato e connesso.</small>
+            )}
           </div>
         ) : (
           <>
@@ -497,7 +559,9 @@ export function Finished({ actions, place, close }: { actions: Actions; place: P
   const objectives = book.course.objectives.filter((o) => attempts.some((a) => a.objectiveId === o.id))
   const missed =
     place.plan?.filter(
-      (s) => s.required && s.exerciseId && !finals.some((a) => a.exerciseId === s.exerciseId),
+      (s) =>
+        s.required &&
+        (s.phase === 'pending' || (s.exerciseId && !finals.some((a) => a.exerciseId === s.exerciseId))),
     ).length ?? 0
   return (
     <section className="panel studyBox center stack" lang="it">

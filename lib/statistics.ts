@@ -52,6 +52,7 @@ function sessionPilot(run: Run) {
   const missing = run.steps.filter((s) => s.required && missed.has(s.id))
   return {
     run,
+    estimate: run.steps.reduce((sum, step) => sum + step.seconds, 0) || run.planned,
     core: missing.filter((s) => s.phase === 'practice' || s.phase === 'inline' || s.phase === 'pending')
       .length,
     recaps: missing.filter((s) => s.phase === 'recap').length,
@@ -107,6 +108,7 @@ function evidence(course: Course, since: string, pilot: Pilot[]) {
     explain: score(),
     apply: score(),
     missed: [] as Attempt[],
+    options: { immediate: score(), 'recall-first': score() },
     assisted: 0,
     repeated: 0,
   }
@@ -151,6 +153,8 @@ function evidence(course: Course, since: string, pilot: Pilot[]) {
     if (!eligible) continue
     add(delayed, a)
     add(delayed[a.skill], a)
+    if (a.origin === 'review' && (a.choiceDisplay === 'immediate' || a.choiceDisplay === 'recall-first'))
+      add(delayed.options[a.choiceDisplay], a)
     if (a.result !== 'correct') delayed.missed.push(a)
   }
   return delayed
