@@ -8,7 +8,50 @@ The `folio.service` systemd unit starts the production build on boot. Caddy serv
 
 All devices use the same SQLite library. Reload when switching devices to pick up saved changes. Manage ChatGPT connections on the host at `http://127.0.0.1:3177` because the authorization callback uses loopback. Reload the private site to use the connected account.
 
-Run `systemctl status folio` to check the service. After code changes, run `sudo systemctl restart folio`. It builds the new version first, and starts the previous one if the build fails. `journalctl -u folio` shows the build output. The installed unit matches [deploy/folio.service](deploy/folio.service) and uses the Node executable installed on this host. It enables the private origin with `FOLIO_ORIGIN=https://folio.edo`. Without that setting the API only accepts loopback hosts.
+Run `systemctl status folio` to check the service. After local code changes, run `sudo systemctl restart folio`. It builds the new version first, and starts the previous one if the build fails. `journalctl -u folio` shows the build output. The installed unit matches [deploy/folio.service](deploy/folio.service) and uses the Node executable installed on this host. It enables the private origin with `FOLIO_ORIGIN=https://folio.edo`. Without that setting the API only accepts loopback hosts.
+
+## Automatic deployment
+
+Every push to `main` of the GitHub repository updates this host.
+
+1. GitHub sends a signed webhook to `https://<host>.ts.net:10000/hooks/folio-github`. Tailscale Funnel makes that one path public and forwards it to `folio-webhook.service` on `127.0.0.1:3458`. Folio itself stays private behind Caddy.
+2. [deploy/webhook.mjs](deploy/webhook.mjs) checks the HMAC signature, repository, branch and that the delivery is new. Then it writes a flag file. Nothing else from the request is used. It runs as a temporary user without access to the home folder.
+3. `folio-deploy.path` sees the flag and starts `folio-deploy.service`, one deployment at a time. A push that arrives meanwhile is deployed next.
+4. [deploy/autodeploy.mjs](deploy/autodeploy.mjs) fetches `main`, then installs and builds it in a separate copy. If that works, it backs up the database, fast-forwards this checkout, restarts `folio.service` and waits until `/api/state` answers.
+
+A commit that does not build never reaches the running app. If the new version fails after the restart, the previous build and dependencies are restored. `main` stays on the new commit, ready for a fix. Pushes that change nothing the build uses, such as this file, update the checkout without a restart. A restart takes a few seconds and stops any lesson being generated.
+
+A deployment stops without changing anything if this checkout has uncommitted or untracked files, is on another branch, or has commits that are not on GitHub. Work in a separate worktree, or commit and push.
+
+### Set up
+
+Run as the Folio user, with `sudo` and a signed-in GitHub CLI:
+
+```sh
+deploy/autodeploy.sh install OWNER/REPO
+```
+
+It creates the secret and a read-only deploy key, installs the units, opens the Funnel path and registers the key and webhook on GitHub. It can be run again at any time. Do so after changing a file in `deploy/` other than `build.sh` and `folio.service`, because the installed copies belong to root and a push does not update them. To change the secret, delete `/etc/folio-deploy/webhook.secret` first.
+
+The secret, key and repository name are in `/etc/folio-deploy`, outside Git. A polkit rule lets the deployment restart `folio.service` and no other unit.
+
+### Logs and recovery
+
+```sh
+journalctl -u folio-webhook         # deliveries received
+journalctl -u folio-deploy          # deployments
+systemctl status folio-deploy       # result of the last one
+sudo systemctl start folio-deploy   # deploy the current main now
+```
+
+- **After a failed deployment**, fix the cause and push, or start `folio-deploy` again. **Redeliver** on GitHub is ignored if the delivery had already been accepted.
+- **After a push while the host was offline**, start `folio-deploy`. GitHub does not send missed deliveries again on its own.
+- **To undo a version**, run `git revert` and push. Do not force-push: a rewritten `main` is refused.
+- **To restore the database**, stop `folio`, move `.data/folio.sqlite` and its `-wal` and `-shm` files elsewhere, copy a backup from `/var/lib/folio-deploy/backups` to `.data/folio.sqlite` and start `folio`. The last three are kept.
+
+### Turn it off
+
+`deploy/autodeploy.sh disable` stops both units, closes the Funnel path and deactivates the webhook. Folio keeps running. Run `install` to turn it on again. To pause it only until the next boot, run `sudo systemctl stop folio-deploy.path folio-webhook`.
 
 ## Start a standalone copy
 
