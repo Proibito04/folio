@@ -22,10 +22,7 @@ export const dayName = (day: string, today: string) =>
     ? 'oggi'
     : day === shift(today, 1)
       ? 'domani'
-      : new Date(day + 'T12:00:00').toLocaleDateString('it-IT', {
-          day: 'numeric',
-          month: 'long',
-        })
+      : new Date(day + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })
 
 export function Player({
   actions,
@@ -159,7 +156,12 @@ export function Player({
   function record(e: Exercise, value: Answered) {
     // Grading can end after the student has left this step or lesson, but not after saving or interrupting it.
     if (activity.signal.aborted) return
-    update(({ course, place: current }) => {
+    update(({ course, place: current, runs }) => {
+      if (
+        course.attempts.some((a) => a.id === value.id) ||
+        runs?.some((r) => r.id === place.id && r.status === 'interrupted')
+      )
+        return
       if (
         !compatible(course, e) ||
         effectiveScope(course, e.objectiveId).revision !== effectiveScope(book.course, e.objectiveId).revision
@@ -182,12 +184,13 @@ export function Player({
         retryOf: previous?.id,
         previousAssistance: !!previous || value.assisted,
         knowledge: e.knowledge,
+        depth: e.depth,
+        requiredOutcome: effectiveScope(course, e.objectiveId).required,
         details: e.details,
         scopeRevision: effectiveScope(course, e.objectiveId).revision,
         linkedObjectiveId: e.linkedObjectiveId,
         dueBefore: place.verification?.due,
         ...value,
-        id: crypto.randomUUID(),
         sessionId: place.id,
         exerciseId: e.id,
         objectiveId: e.objectiveId,
@@ -200,18 +203,26 @@ export function Player({
           course.attempts.some((a) => a.objectiveId === e.objectiveId) &&
           !course.attempts.some((a) => a.exerciseId === e.id),
       }
-      const change: Partial<Notebook> = {
-        course: { ...course, attempts: [...course.attempts, attempt] },
-      }
+      const change: Partial<Notebook> = { course: { ...course, attempts: [...course.attempts, attempt] } }
       if (current?.id === place.id) {
         const inputs = { ...current.inputs }
         delete inputs[e.id]
         change.place = {
           ...checkpointPlace(current, timer.read()),
           inputs,
-          draft: current.step === index ? undefined : current.draft,
+          draft: current.plan
+            ? visibleSteps(current.plan)[current.step]?.exerciseId === e.id
+              ? undefined
+              : current.draft
+            : current.step === index
+              ? undefined
+              : current.draft,
         }
       }
+      if (runs?.some((r) => r.id === place.id))
+        change.runs = runs.map((r) =>
+          r.id === place.id ? { ...r, missed: r.missed.filter((id) => id !== e.id) } : r,
+        )
       return change
     })
   }
@@ -219,6 +230,7 @@ export function Player({
     <div key={e.id} className="stack">
       <ExerciseCard
         key={e.id}
+        actions={actions}
         exercise={e}
         quickCheck={place.quick}
         book={book.id}
@@ -231,19 +243,12 @@ export function Player({
         lang={path.answerLang ?? (e.lang ? 'it' : path.lang)}
         setLang={(lang: Lang) => {
           setPath({ answerLang: lang })
-          void request('path', {
-            action: 'settings',
-            book: book.id,
-            answerLang: lang,
-          }).catch(() => {})
+          void request('path', { action: 'settings', book: book.id, answerLang: lang }).catch(() => {})
         }}
         input={
           step.kind === 'read'
             ? place.inputs?.[e.id]
-            : {
-                ...place.inputs?.[e.id],
-                draft: place.draft ?? place.inputs?.[e.id]?.draft,
-              }
+            : { ...place.inputs?.[e.id], draft: place.draft ?? place.inputs?.[e.id]?.draft }
         }
         edit={(change) => {
           // A reading can have several independent checks. Keep the existing
@@ -302,12 +307,8 @@ export function Player({
   )
   // The path then shows the paused lesson, with the button to resume it.
   function pause(exit = false) {
-    patch({
-      paused: true,
-      stepStarted,
-      exitedAt: exit && place.kind === 'study' ? Date.now() : undefined,
-    })
-    activity.abort()
+    patch({ paused: true, stepStarted, exitedAt: exit && place.kind === 'study' ? Date.now() : undefined })
+    if (!resting) activity.abort()
   }
   function interrupt() {
     leaveLesson(actions, timer.read())
@@ -336,14 +337,7 @@ export function Player({
     if (last) {
       const seconds = timer.read()
       const title = place.parts.flatMap((id) => partOf(id)?.title ?? []).join(' · ') || undefined
-      update((latest) =>
-        finishPatch(latest, 'place', {
-          id: place.id,
-          title,
-          day: today,
-          seconds,
-        }),
-      )
+      update((latest) => finishPatch(latest, 'place', { id: place.id, title, day: today, seconds }))
       finished({ ...place, seconds })
     } else moveTo(index + 1)
   }
@@ -580,20 +574,9 @@ function QuickResult({
   const open = () =>
     update((latest) => {
       if (!more || latest.place?.id !== attempt.sessionId) return
-      const close = finishPatch(latest, 'place', {
-        id: attempt.sessionId,
-        day: today,
-        seconds: seconds(),
-      })
+      const close = finishPatch(latest, 'place', { id: attempt.sessionId, day: today, seconds: seconds() })
       return close
-        ? {
-            ...close,
-            place: {
-              ...more,
-              startedAt: Date.now(),
-              deadline: Date.now() + 300000,
-            },
-          }
+        ? { ...close, place: { ...more, startedAt: Date.now(), deadline: Date.now() + 300000 } }
         : undefined
     })
   return (

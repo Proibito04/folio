@@ -731,3 +731,52 @@ test('a course can start over from its materials, and a late correction does not
   await expect(page.getByRole('button', { name: 'New course' })).toBeVisible()
   await expect(page.getByText(name)).toHaveCount(0)
 })
+
+for (const slow of ['grade', 'english'])
+  test('independent corrections when ' + slow + ' finishes last', async ({ page }) => {
+    await prepareLesson(page)
+    await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+    await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+    await page.getByRole('button', { name: 'English' }).click()
+    await page.getByLabel('La tua risposta').fill('You must to give read-only access')
+    await expect.poll(async () => (await course(page)).place?.draft).toContain('read-only')
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const ids: string[] = []
+    await page.route('**/api/path', async (route) => {
+      const { action, attemptId } = route.request().postDataJSON()
+      if (action === 'grade' || action === 'english') ids.push(attemptId)
+      if (action === slow) await gate
+      await route.continue()
+    })
+    const first = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/api/path') &&
+        r.request().postDataJSON()?.action === (slow === 'grade' ? 'english' : 'grade'),
+    )
+    await page.getByRole('button', { name: 'Correggi' }).click()
+    await first
+    await expect.poll(() => ids.length).toBe(2)
+    expect(ids[0]).toBeTruthy()
+    expect(ids[0]).toBe(ids[1])
+    if (slow === 'grade') {
+      expect((await course(page)).course.attempts).toHaveLength(0)
+      await expect(page.getByRole('button', { name: 'Correggo…' })).toBeDisabled()
+    } else {
+      await expect(page.getByText('Parzialmente corretta')).toBeVisible()
+      await expect(page.getByText('Correzione inglese in corso…')).toBeVisible()
+      await page.getByRole('button', { name: 'Termina' }).click()
+    }
+    release()
+    await expect
+      .poll(async () => (await course(page)).course.attempts[0]?.review?.english?.clarity)
+      .toBe('understandable')
+    expect((await course(page)).course.attempts).toMatchObject([
+      { id: ids[0], result: 'partial', answer: 'You must to give read-only access' },
+    ])
+    await page.reload()
+    expect((await course(page)).course.attempts).toHaveLength(1)
+  })

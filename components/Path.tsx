@@ -230,7 +230,7 @@ export function NextCard({
   )
 }
 
-function Recaps({ actions, data }: { actions: Actions; data: Snapshot }) {
+export function Recaps({ actions, data }: { actions: Actions; data: Snapshot }) {
   const { contents, start } = useNext(actions, data)
   const recaps = pendingRecaps(actions.book, contents)
   return recaps.map((step) => (
@@ -311,11 +311,7 @@ export function PathToday(actions: Actions) {
               </span>
             </div>
             <div className="meter">
-              <div
-                style={{
-                  width: (parts.length ? (1 - missing.length / parts.length) * 100 : 0) + '%',
-                }}
-              />
+              <div style={{ width: (parts.length ? (1 - missing.length / parts.length) * 100 : 0) + '%' }} />
             </div>
           </div>
           {days !== undefined && days >= 0 && (
@@ -438,11 +434,7 @@ export function PathPage(actions: Actions) {
           setPreparing('Preparo le immagini di ' + source.name + ' · ' + ++done + ' di ' + pages.length)
           const saved = await fetch(
             '/api/path/image?' +
-              new URLSearchParams({
-                book: book.id,
-                source: source.id,
-                page: String(page),
-              }),
+              new URLSearchParams({ book: book.id, source: source.id, page: String(page) }),
             { method: 'POST', body: image },
           )
           if (saved.ok) drawn.current.add(source.id + ':' + page)
@@ -473,11 +465,7 @@ export function PathPage(actions: Actions) {
       setPreparing('Preparo le pagine…')
       try {
         await prepare(module.parts.flatMap((p) => p.objectives.flatMap((o) => o.refs)))
-        await act({
-          action: 'generate',
-          module: module.id,
-          lang: module.generation?.lang ?? path.lang,
-        })
+        await act({ action: 'generate', module: module.id, lang: module.generation?.lang ?? path.lang })
       } finally {
         setPreparing('')
         setDrawing((ids) => ids.filter((id) => id !== module.id))
@@ -670,12 +658,7 @@ export function PathPage(actions: Actions) {
                   const module = path.modules.find((m) =>
                     m.parts.some((p) => p.objectives.some((o) => o.id === replenish)),
                   )
-                  if (module)
-                    void act({
-                      action: 'generate',
-                      module: module.id,
-                      replenish,
-                    })
+                  if (module) void act({ action: 'generate', module: module.id, replenish })
                 }
           }
         />
@@ -792,13 +775,7 @@ export function PathPage(actions: Actions) {
                                 part={p}
                                 objective={o}
                                 busy={!!job || !path.consent || !actions.ai || draft}
-                                replace={(replace) =>
-                                  void act({
-                                    action: 'generate',
-                                    module: m.id,
-                                    replace,
-                                  })
-                                }
+                                replace={(replace) => void act({ action: 'generate', module: m.id, replace })}
                               />
                             </span>
                           ))}
@@ -933,6 +910,8 @@ const roles: Record<Role, string> = {
   teach: 'Moduli, lezioni e chiarimenti',
   exercises: 'Domande ed esercizi',
   grade: 'Correzione delle risposte',
+  english: 'Correzione inglese',
+  selection: 'Domande sulla selezione',
 }
 const effortNames: Record<Effort, string> = {
   low: 'Basso',
@@ -973,6 +952,19 @@ function PathSettings({
           return (
             <fieldset key={role} className={styles.role}>
               <legend>{roles[role]}</legend>
+              {models?.length && path.models[role] && !model ? (
+                <p role="status" className="warning">
+                  Modello non disponibile. Ora usi {models[0].name}.
+                </p>
+              ) : null}
+              {role === 'english' && models?.length ? (
+                <small>
+                  Modello in uso · {(model ?? models[0]).name}
+                  {(model ?? models[0]).slug ===
+                    (models.find((m) => m.slug === path.models.grade) ?? models[0]).slug &&
+                    ' · Uguale al correttore dei contenuti'}
+                </small>
+              ) : null}
               <label>
                 Modello
                 <select
@@ -981,7 +973,7 @@ function PathSettings({
                   onChange={(e) =>
                     void act({
                       action: 'settings',
-                      models: { [role]: e.target.value || undefined },
+                      models: { [role]: e.target.value || null },
                     })
                   }
                 >
@@ -1001,7 +993,7 @@ function PathSettings({
                   onChange={(e) =>
                     void act({
                       action: 'settings',
-                      efforts: { [role]: e.target.value || undefined },
+                      efforts: { [role]: e.target.value || null },
                     })
                   }
                 >

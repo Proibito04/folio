@@ -210,6 +210,12 @@ export const exerciseBody = z.discriminatedUnion('type', [
   z.object({ type: z.literal('case'), ...reasoned }),
 ])
 
+export const englishOutput = z.object({
+  clarity: z.enum(['clear', 'understandable', 'unclear']),
+  corrections: z.array(z.object({ original: text(400), better: text(400), why: text(400) })).max(6),
+  improved: text(10000),
+})
+
 export const gradeOutput = z.object({
   gradable: z.boolean(),
   criteria: z
@@ -223,13 +229,7 @@ export const gradeOutput = z.object({
     .max(8),
   feedback: text(1500),
   gap: z.string().trim().max(300).optional(),
-  english: z
-    .object({
-      clarity: z.enum(['clear', 'understandable', 'unclear']),
-      corrections: z.array(z.object({ original: text(400), better: text(400), why: text(400) })).max(6),
-      improved: text(2500),
-    })
-    .optional(),
+  english: englishOutput.optional(),
 })
 export type GradeOutput = z.infer<typeof gradeOutput>
 

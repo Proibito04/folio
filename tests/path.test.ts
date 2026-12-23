@@ -434,7 +434,20 @@ test('an English answer gets separate language feedback and the English question
     (await post({ action: 'grade', book: 'b', exercise: exercise.id, answer, lang })).json()
   const english = await send('You must to give read-only access', 'en')
   assert.equal(seen.at(-1).input.question, 'Which permissions do you give Marta?')
-  assert.equal(english.english.corrections.length, 1)
+  assert.ok(!english.english)
+  const review = await (
+    await post({
+      action: 'english',
+      book: 'b',
+      exercise: exercise.id,
+      attemptId: 'legacy',
+      answer: 'You must to give read-only access',
+      lang: 'en',
+    })
+  ).json()
+  assert.equal(review.english.corrections.length, 1)
+  assert.equal(review.attemptId, 'legacy')
+  assert.deepEqual(seen.at(-1).input, { studentAnswer: 'You must to give read-only access' })
   assert.equal(verdict(exercise as ReasonedExercise, english), 'partial')
   const italian = await send('Sola lettura fino a fine giornata', 'it')
   assert.equal(italian.english, undefined)
@@ -886,3 +899,204 @@ test('all combinations of one to six objectives stay within nine minutes without
       }
     }
 })
+
+test('model and reasoning overrides merge per role, can be cleared, and fall back at dispatch', async () => {
+  const base = { action: 'settings', book: 'b' }
+  await post({ ...base, models: { english: 'small' }, efforts: { english: 'low' } })
+  await post({
+    ...base,
+    models: { selection: 'big', grade: 'gone' },
+    efforts: { selection: 'high', grade: 'medium' },
+  })
+  const updated = generate.readPath('b')
+  assert.deepEqual(updated.models, { exercises: 'small', english: 'small', selection: 'big', grade: 'gone' })
+  assert.deepEqual(updated.efforts, { english: 'low', selection: 'high', grade: 'medium' })
+  assert.equal((await post({ ...base, efforts: { selection: 'unknown' } })).status, 400)
+  await post({ ...base, models: { selection: null }, efforts: { selection: null }, answerLang: 'en' })
+  assert.deepEqual(generate.readPath('b').models, { exercises: 'small', english: 'small', grade: 'gone' })
+  assert.deepEqual(generate.readPath('b').efforts, { english: 'low', grade: 'medium' })
+  assert.deepEqual([generate.readPath('b').lang, generate.readPath('b').answerLang], ['it', 'en'])
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const exercise = generate.readContents('b')[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+  const submission = {
+    book: 'b',
+    exercise: exercise.id,
+    attemptId: 'submission-id',
+    lang: 'en',
+    answer: 'You must to give read-only access',
+  }
+  seen.length = 0
+  const responses = await Promise.all(
+    ['grade', 'english'].map(async (action) => (await post({ ...submission, action })).json()),
+  )
+  assert.ok(responses.every((r) => r.attemptId === submission.attemptId))
+  assert.equal(responses[0].english, undefined)
+  assert.equal(responses[1].criteria, undefined)
+  const calls = seen.map((s: { kind: string; model: string; effort: string }) => [s.kind, s.model, s.effort])
+  assert.deepEqual(calls.sort(), [
+    ['english', 'small', 'low'],
+    ['grade', 'big', 'medium'],
+  ])
+  const correction = seen.find((s: { kind: string }) => s.kind === 'english')
+  assert.deepEqual(correction.input, { studentAnswer: submission.answer })
+  assert.equal(correction.images, 0)
+})
+
+test('English rejects non-written items, Italian, blank submissions and revoked consent before sending', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const { exercises } = generate.readContents('b')[module.parts[0].id]
+  const submission = {
+    action: 'english',
+    book: 'b',
+    lang: 'en',
+    exercise: exercises.find((e) => e.type === 'case')!.id,
+    attemptId: 'test',
+    answer: 'Original text',
+  }
+  seen.length = 0
+  for (const invalid of [{ lang: 'it' }, { answer: ' ' }, { attemptId: '' }, { exercise: exercises[0].id }])
+    assert.equal((await post({ ...submission, ...invalid })).ok, false)
+  await post({ action: 'consent', book: 'b', value: false })
+  assert.equal((await post(submission)).status, 403)
+  assert.equal(seen.length, 0)
+})
+
+test('consent withdrawn while looking up models prevents the later answer upload', async (t) => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const exercise = generate.readContents('b')[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+  const fake = globalThis.fetch
+  seen.length = 0
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/models')) generate.editPath('b', (path) => ({ ...path, consent: undefined }))
+    return fake(input, init)
+  })
+  const result = await post({
+    action: 'english',
+    book: 'b',
+    lang: 'en',
+    exercise: exercise.id,
+    attemptId: 'test',
+    answer: 'Original text',
+  })
+  assert.equal(result.ok, false)
+  assert.equal(seen.length, 0)
+})
+
+test('a language timeout does not block the grade, an independent retry never regrades', async (t) => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const exercise = generate.readContents('b')[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+  const submission = {
+    book: 'b',
+    exercise: exercise.id,
+    attemptId: 'independent',
+    lang: 'en',
+    answer: 'Read-only access until end of day',
+  }
+  const fake = globalThis.fetch
+  seen.length = 0
+  const fetch = t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/responses') && String(init?.body).includes('[folio:english]'))
+      throw new DOMException('Timed out', 'TimeoutError')
+    return fake(input, init)
+  })
+  const [grade, failed] = await Promise.all(
+    ['grade', 'english'].map((action) => post({ ...submission, action })),
+  )
+  assert.equal(verdict(exercise, await grade.json()), 'correct')
+  assert.match((await failed.json()).error, /troppo tempo/)
+  fetch.mock.restore()
+  const retry = await post({ ...submission, action: 'english' })
+  assert.equal((await retry.json()).attemptId, 'independent')
+  assert.deepEqual(
+    seen.map((call: { kind: string }) => call.kind),
+    ['grade', 'english'],
+  )
+})
+
+test('four background jobs leave capacity for both grade and English, a queued abort sends nothing', async (t) => {
+  const { infer } = await import('../lib/auth')
+  const fake = globalThis.fetch
+  let release!: () => void
+  const held = new Promise<void>((done) => {
+    release = done
+  })
+  let started = 0
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/responses') && String(init?.body).includes('background')) {
+      started++
+      await held
+    }
+    return fake(input, init)
+  })
+  const background = (signal?: AbortSignal) =>
+    infer('[folio:grade]', JSON.stringify({ studentAnswer: 'background' }), { background: true, signal })
+  const controller = new AbortController()
+  const pending = Array.from({ length: 5 }, () => background())
+  const cancelled = background(controller.signal)
+  controller.abort()
+  await assert.rejects(cancelled, /abort/i)
+  try {
+    await Promise.all(
+      ['grade', 'english'].map((role) =>
+        infer('[folio:' + role + ']', JSON.stringify({ studentAnswer: 'interactive' })),
+      ),
+    )
+    assert.equal(started, 4)
+    assert.equal(seen.length, 2)
+  } finally {
+    release()
+    await Promise.all(pending)
+  }
+  assert.equal(started, 5)
+  assert.equal(seen.length, 7)
+})
+
+for (const later of ['grade', 'english'])
+  test('parallel corrections return the original ID independently with ' + later + ' last', async (t) => {
+    await generate.makeSkeleton('b', false)
+    const [module] = generate.readPath('b').modules
+    await generate.makeModule('b', module.id, () => {})
+    const exercise = generate.readContents('b')[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+    const submission = {
+      book: 'b',
+      exercise: exercise.id,
+      attemptId: 'submission-' + later,
+      lang: 'en',
+      answer: 'Read-only access until end of day',
+    }
+    let release!: () => void
+    const held = new Promise<void>((done) => {
+      release = done
+    })
+    const fake = globalThis.fetch
+    t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/responses') && String(init?.body).includes('[folio:' + later + ']'))
+        await held
+      return fake(input, init)
+    })
+    const pending = ['grade', 'english'].map(async (action) => ({
+      action,
+      reply: await (await post({ ...submission, action })).json(),
+    }))
+    try {
+      const first = await Promise.race(pending)
+      assert.notEqual(first.action, later)
+      assert.equal(first.reply.attemptId, submission.attemptId)
+    } finally {
+      release()
+    }
+    const [grade, english] = await Promise.all(pending)
+    assert.equal(grade.reply.attemptId, english.reply.attemptId)
+    assert.equal(verdict(exercise, grade.reply), 'correct')
+    assert.equal(english.reply.english.clarity, 'understandable')
+    assert.equal(grade.reply.english, undefined)
+    assert.equal(english.reply.gradable, undefined)
+  })

@@ -162,3 +162,5 @@ Today, Percorso and the finish screen pin the next study action independently of
 Use **Profondità** before or after approving an outline. **Troppo specifica** changes only its topic, with a preview and undo. **Segnala errore** records a separate private report. Preferences do not erase existing bodies or historical attempts. See [scope and review](docs/scope-review.md).
 
 Start a **5, 10 or 15 minute review** separately. “Già ripassato?” uses a short saved item on the unresolved skill. A first, unaided success can defer it once per local day. An unresolved skill, hint, failed check or skip keeps the original due date. A new review variant requires an explicit request.
+
+**Impostazioni IA** supports distinct English and selection models. Written English answers start two concurrent checks. The grade is available independently. When language feedback fails or was interrupted, choose **Riprova solo inglese** on the answer or in history. See the [synthetic benchmark and its limits](docs/generation.md).

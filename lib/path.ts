@@ -5,7 +5,7 @@ import { reviewPriority, statusFor } from './planner'
 import type { Attempt, Course, Objective, Ref, Response } from './types'
 import type { Exercise, GradeOutput, LessonContent, ReasonedExercise, Slot } from './path-schema'
 
-export type Role = 'teach' | 'exercises' | 'grade'
+export type Role = 'teach' | 'exercises' | 'grade' | 'english' | 'selection'
 export type Lang = 'it' | 'en'
 /** The levels the Responses API accepts. The catalogue also lists some that only work in Codex. */
 export const effortLevels = ['low', 'medium', 'high', 'xhigh', 'max'] as const

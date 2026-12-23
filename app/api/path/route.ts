@@ -5,6 +5,7 @@ import { fail, local } from '../../../lib/local'
 import {
   captureGeneration,
   clarifyAnswer,
+  correctEnglish,
   courseOf,
   dropContents,
   dropQueued,
@@ -20,13 +21,23 @@ import {
   savedImages,
   startJob,
 } from '../../../lib/generate'
-import { effortLevels, isReasoned } from '../../../lib/path'
+import { effortLevels, isReasoned, type Role } from '../../../lib/path'
 import { followUp } from '../../../lib/path-schema'
 
 const book = z.string().min(1).max(100)
 const id = z.string().min(1).max(100)
-const model = z.string().max(100).optional()
-const effort = z.enum(effortLevels).optional()
+const model = z.string().trim().min(1).max(100).nullish()
+const effort = z.enum(effortLevels).nullish()
+function updateRoles<T>(saved: Partial<Record<Role, T>>, changes?: Partial<Record<Role, T | null>>) {
+  const next = { ...saved }
+  if (changes)
+    for (const role of Object.keys(changes) as Role[]) {
+      const value = changes[role]
+      if (value == null) delete next[role]
+      else next[role] = value
+    }
+  return next
+}
 const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('consent'), book, value: z.boolean() }),
   z.object({
@@ -34,8 +45,12 @@ const action = z.discriminatedUnion('action', [
     book,
     lang: z.enum(['it', 'en']).optional(),
     answerLang: z.enum(['it', 'en']).optional(),
-    models: z.object({ teach: model, exercises: model, grade: model }).optional(),
-    efforts: z.object({ teach: effort, exercises: effort, grade: effort }).optional(),
+    models: z
+      .object({ teach: model, exercises: model, grade: model, english: model, selection: model })
+      .optional(),
+    efforts: z
+      .object({ teach: effort, exercises: effort, grade: effort, english: effort, selection: effort })
+      .optional(),
   }),
   z.object({ action: z.literal('models') }),
   z.object({ action: z.literal('skeleton'), book, extend: z.boolean() }),
@@ -57,7 +72,16 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('dequeue'), book, module: id }),
   z.object({ action: z.literal('clarify'), book, exercise: id, input: followUp }),
   z.object({
+    action: z.literal('english'),
+    book,
+    exercise: id,
+    attemptId: id,
+    answer: z.string().trim().min(1).max(8000),
+    lang: z.literal('en'),
+  }),
+  z.object({
     action: z.literal('grade'),
+    attemptId: id.optional(),
     book,
     exercise: id,
     answer: z.string().trim().min(1).max(8000),
@@ -105,8 +129,8 @@ export async function POST(req: Request) {
         ...p,
         lang: body.lang ?? p.lang,
         answerLang: body.answerLang ?? p.answerLang,
-        models: body.models ?? p.models,
-        efforts: body.efforts ?? p.efforts,
+        models: updateRoles(p.models, body.models),
+        efforts: updateRoles(p.efforts, body.efforts),
       }))
     if (body.action === 'edit') {
       const path = readPath(body.book)
@@ -127,11 +151,11 @@ export async function POST(req: Request) {
       }))
     }
     // Everything below sends course content to the model.
-    if (['skeleton', 'generate', 'grade', 'clarify'].includes(body.action)) {
+    if (['skeleton', 'generate', 'grade', 'clarify', 'english'].includes(body.action)) {
       if (!readPath(body.book).consent)
         return fail('Prima autorizza l’invio dei materiali di questo corso.', 403)
     }
-    if (body.action === 'grade' || body.action === 'clarify') {
+    if (body.action === 'grade' || body.action === 'clarify' || body.action === 'english') {
       const exercise = Object.values(readContents(body.book))
         .flatMap((c) => c.exercises)
         .find((e) => e.id === body.exercise)
@@ -139,17 +163,21 @@ export async function POST(req: Request) {
       if (body.action === 'clarify')
         return reply(await clarifyAnswer(body.book, exercise, body.input, req.signal))
       if (!isReasoned(exercise)) return fail('Esercizio non trovato. Ricarica la pagina.', 404)
-      return reply(
-        await gradeReasoned(
-          body.book,
-          exercise,
-          body.answer,
-          body.lang,
-          body.truth,
-          req.signal,
-          body.selected,
-        ),
+      if (body.action === 'english')
+        return reply({
+          attemptId: body.attemptId,
+          english: await correctEnglish(body.book, exercise, body.answer, req.signal),
+        })
+      const grade = await gradeReasoned(
+        body.book,
+        exercise,
+        body.answer,
+        body.lang,
+        body.truth,
+        req.signal,
+        body.selected,
       )
+      return reply({ ...grade, attemptId: body.attemptId })
     }
     if (body.action === 'skeleton' || body.action === 'generate') {
       const { book } = body

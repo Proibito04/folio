@@ -311,6 +311,9 @@ export async function listModels() {
 }
 
 interface InferOptions {
+  background?: boolean
+  /** Recheck consent immediately after the potentially slow catalogue request. */
+  guard?: () => void
   /** Used only while the connected account still offers it. */
   model?: string
   /** Used only if the model supports it. */
@@ -320,7 +323,60 @@ interface InferOptions {
   timeout?: number
   signal?: AbortSignal
 }
+/** Keep two positions available for the independent subject and English
+ * requests, even if several courses are generating modules at once. */
+const maxRequests = 6
+const maxBackground = 4
+type Waiting = { background: boolean; begin: () => void }
+const runtime = globalThis as typeof globalThis & {
+  folioRequests?: { active: number; background: number; queue: Waiting[] }
+}
+const requests = (runtime.folioRequests ??= { active: 0, background: 0, queue: [] })
+function admit() {
+  while (requests.active < maxRequests && requests.queue.length) {
+    const next = requests.queue.findIndex((request) => !request.background)
+    if (next < 0 && requests.background >= maxBackground) return
+    const [request] = requests.queue.splice(Math.max(0, next), 1)
+    request.begin()
+  }
+}
+function reserve(background: boolean, signal?: AbortSignal) {
+  return new Promise<() => void>((resolve, reject) => {
+    signal?.throwIfAborted()
+    const abort = () => {
+      const index = requests.queue.indexOf(request)
+      if (index >= 0) requests.queue.splice(index, 1)
+      reject(signal?.reason)
+    }
+    const request = {
+      background,
+      begin: () => {
+        signal?.removeEventListener('abort', abort)
+        requests.active++
+        if (background) requests.background++
+        resolve(() => {
+          requests.active--
+          if (background) requests.background--
+          admit()
+        })
+      },
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    requests.queue.push(request)
+    admit()
+  })
+}
+
 export async function infer(instructions: string, input: string, options: InferOptions = {}) {
+  const release = await reserve(!!options.background, options.signal)
+  try {
+    return await send(instructions, input, options)
+  } finally {
+    release()
+  }
+}
+
+async function send(instructions: string, input: string, options: InferOptions) {
   options.signal?.throwIfAborted()
   const headers = await access()
   const models = await catalog(headers, options.signal)
@@ -337,6 +393,8 @@ export async function infer(instructions: string, input: string, options: InferO
         ]),
       ]
     : input
+  options.signal?.throwIfAborted()
+  options.guard?.()
   const stream = await fetch(resource + '/responses', {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },

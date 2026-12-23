@@ -1,11 +1,12 @@
-import { useId, useEffect, useRef, useState } from 'react'
+import { useId, useSyncExternalStore } from 'react'
 import { ArrowDown, ArrowUp, Check, Lightbulb, RotateCcw, X } from 'lucide-react'
-import { message, request } from '../lib/client'
+import { correctEnglish, once, pending, storeEnglish, subscribe } from '../lib/correction'
+import { message, request, type Actions } from '../lib/client'
 import { answerText, autoGrade, isReasoned, shuffled, verdict, type Lang } from '../lib/path'
 import type { Exercise, GradeOutput } from '../lib/path-schema'
 import type { Attempt, ExerciseInput, Response } from '../lib/types'
 import { Clarify } from './Clarify'
-import { EnglishFeedback } from './English'
+import { LanguageReview } from './English'
 import { Rich } from './Lesson'
 import styles from './Path.module.css'
 
@@ -22,6 +23,7 @@ export type Answered = Pick<
   | 'review'
   | 'response'
   | 'reasonText'
+  | 'id'
 >
 
 const typeNames: Record<Exercise['type'], string> = {
@@ -45,6 +47,7 @@ export const verdicts: Record<Attempt['result'], string> = {
 
 export function ExerciseCard({
   exercise: e,
+  actions,
   quickCheck,
   book,
   attempt,
@@ -60,6 +63,7 @@ export function ExerciseCard({
   consulted,
   answered,
 }: {
+  actions: Actions
   exercise: Exercise
   quickCheck?: boolean
   book: string
@@ -82,15 +86,12 @@ export function ExerciseCard({
   const panelId = useId()
   const retry = retryStarted !== undefined
   const setResponse = (response: Response) => edit({ response })
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
+  const key = book + ':' + actions.book.place!.id + ':' + e.id
+  const busy = useSyncExternalStore(
+    subscribe,
+    () => pending(key),
+    () => false,
+  )
   const reasoned = isReasoned(e)
   const english = reasoned && lang === 'en'
   const showing = attempt && !retry
@@ -110,62 +111,79 @@ export function ExerciseCard({
     assisted: hint || retry || consulted,
     seconds: Math.min(1200, Math.max(0, elapsed() - (retryStarted ?? stepStarted))),
   })
-  function finish(value: Answered) {
-    answered(value)
-    if (alive.current) setError('')
-  }
-
-  async function submit() {
-    if (!ready || busy) return
+  function submit() {
+    if (!ready || busy || showing) return
+    const id = crypto.randomUUID()
+    const sent = { ...shared(), id }
     if (!isReasoned(e)) {
       const { result } = autoGrade(e, response)
-      finish({
-        ...shared(),
-        result,
-        feedback: e.explanation,
-        gap: result === 'correct' ? undefined : e.focus,
-      })
+      answered({ ...sent, result, feedback: e.explanation, gap: result === 'correct' ? undefined : e.focus })
       return
     }
-    // The answer is fixed when it is sent, even if grading takes a while.
-    const sent = shared()
-    setBusy(true)
-    setError('')
-    try {
-      const grade: GradeOutput = await request(
+    const answer = draft.trim()
+    void once(key, async () => {
+      let recorded = false
+      let early: NonNullable<Attempt['review']>['english']
+      const subject = request(
         'path',
         {
           action: 'grade',
+          attemptId: id,
           book,
           exercise: e.id,
-          answer: draft,
+          answer,
           lang,
           truth: response.truth,
           selected: response.selected?.[0],
         },
         signal,
       )
-      const result = verdict(e, grade, response.truth, response.selected?.[0])
-      finish({
-        ...sent,
-        ai: true,
-        result,
-        feedback: grade.feedback,
-        gap: result === 'correct' || result === 'ungraded' ? undefined : grade.gap || e.focus,
-        review: {
-          lang,
-          criteria: e.criteria.map((text, i) => {
-            const found = grade.criteria.find((c) => c.id === 'C' + (i + 1))
-            return { text, met: found?.met ?? 'no', note: found?.note ?? '' }
-          }),
-          english: grade.english,
-        },
-      })
-    } catch (problem) {
-      if (alive.current) setError(message(problem))
-    } finally {
-      if (alive.current) setBusy(false)
-    }
+      if (lang === 'en' && online && consent)
+        void correctEnglish(
+          book,
+          e.id,
+          id,
+          answer,
+          (english) => {
+            if (recorded) storeEnglish(actions.update, id, english)
+            else early = english
+          },
+          signal,
+        )
+      try {
+        const grade: GradeOutput & { attemptId: string } = await subject
+        if (grade.attemptId !== id || signal.aborted) return
+        const result = verdict(e, grade, response.truth, response.selected?.[0])
+        answered({
+          ...sent,
+          ai: true,
+          result,
+          feedback: grade.feedback,
+          gap: result === 'correct' || result === 'ungraded' ? undefined : grade.gap || e.focus,
+          review: {
+            lang,
+            english: early,
+            criteria: e.criteria.map((text, i) => {
+              const found = grade.criteria.find((c) => c.id === 'C' + (i + 1))
+              return { text, met: found?.met ?? 'no', note: found?.note ?? '' }
+            }),
+          },
+        })
+      } catch (problem) {
+        if (!signal.aborted)
+          answered({
+            ...sent,
+            result:
+              e.type === 'choiceJustify' && !e.options[response.selected![0]].correct
+                ? 'incorrect'
+                : 'ungraded',
+            feedback: 'Correzione non disponibile. ' + message(problem),
+            review: { lang, criteria: [], english: early },
+          })
+      } finally {
+        recorded = true
+      }
+    })
   }
   function again() {
     edit({
@@ -347,7 +365,7 @@ export function ExerciseCard({
         <textarea
           aria-label="La tua risposta"
           rows={e.type === 'choiceJustify' ? 2 : 6}
-          maxLength={e.type === 'choiceJustify' ? 240 : 9000}
+          maxLength={e.type === 'choiceJustify' ? 240 : 8000}
           lang={lang}
           spellCheck
           disabled={busy}
@@ -391,23 +409,6 @@ export function ExerciseCard({
                   </button>
                 )
               })}
-            </div>
-          )}
-          {error && (
-            <div role="alert" className="stack">
-              {error}
-              <button
-                className="link"
-                onClick={() =>
-                  finish({
-                    ...shared(),
-                    result: 'ungraded',
-                    feedback: 'Confronta la tua risposta con la soluzione.',
-                  })
-                }
-              >
-                Confronta da solo con la soluzione
-              </button>
             </div>
           )}
           {reasoned && !online && (
@@ -468,12 +469,16 @@ export function ExerciseCard({
               signal={signal}
             />
           )}
-          {attempt.review?.english && <EnglishFeedback english={attempt.review.english} />}
+          <LanguageReview attempt={attempt} actions={actions} signal={signal} allowed={consent && online} />
           <div className="row wrap">
             {!quickCheck && attempt.result !== 'correct' && (
               <button className="secondary" onClick={again}>
                 <RotateCcw size={16} />
-                {reasoned ? 'Migliora la risposta' : 'Riprova'}
+                {reasoned
+                  ? attempt.result === 'ungraded'
+                    ? 'Riprova la correzione'
+                    : 'Migliora la risposta'
+                  : 'Riprova'}
               </button>
             )}
             {(reasoned || attempt.result !== 'correct') && (

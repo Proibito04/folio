@@ -78,6 +78,11 @@ const outputs = {
         ? 'Quando finisce il compito, togli il permesso.'
         : 'Pensa a una chiave che apre solo la porta necessaria.',
   }),
+  english: () => ({
+    clarity: 'understandable',
+    corrections: [{ original: 'must to give', better: 'must give', why: 'Dopo must non si usa to.' }],
+    improved: 'She must be given read-only access.',
+  }),
   grade: (input) => {
     const good = /minimum|minimo|sola lettura|read-only/i.test(input.studentAnswer)
     const time = /time|tempo|giornata|day/i.test(input.studentAnswer)
@@ -97,17 +102,6 @@ const outputs = {
       ],
       feedback: time && good ? 'Risposta completa.' : 'Buon inizio, ma manca un aspetto.',
       gap: time && good ? '' : 'Durata limitata dei permessi',
-      ...(input.answerLanguage === 'en'
-        ? {
-            english: {
-              clarity: 'understandable',
-              corrections: [
-                { original: 'must to give', better: 'must give', why: 'Dopo must non si usa to.' },
-              ],
-              improved: 'She must be given read-only access.',
-            },
-          }
-        : {}),
     }
   },
 }
@@ -420,7 +414,16 @@ export async function reply(body) {
   if (!kind || !Object.hasOwn(outputs, kind)) throw Error('Expected a known Folio operation marker')
   const repair = text.includes('Your previous reply was rejected')
   const input = JSON.parse(text.split('\n\nYour previous reply')[0])
-  seen.push({ kind, model: body.model, effort: body.reasoning?.effort, images, input, repair })
+  const call = {
+    kind,
+    model: body.model,
+    effort: body.reasoning?.effort,
+    images,
+    input,
+    repair,
+    inputBytes: Buffer.byteLength(text) + Buffer.byteLength(body.instructions),
+  }
+  seen.push(call)
   if (kind === 'lesson' && input.course.startsWith('Parallel')) await new Promise((r) => setTimeout(r, 6000))
   if (kind === 'lesson' && rules.limitFor && input.objectives.some((o) => o.title === rules.limitFor))
     return Response.json({ error: { code: 'subscription_sharing_usage_limit_exceeded' } }, { status: 429 })
@@ -434,10 +437,7 @@ export async function reply(body) {
     return new Response('', { status: 500 })
   const output =
     rules.breakFirst === kind && !repair ? '{"blocks":[' : JSON.stringify(outputs[kind](input, body))
-  Object.assign(
-    seen.find((s) => s.input === input),
-    { bytes: Buffer.byteLength(output), output },
-  )
+  Object.assign(call, { bytes: Buffer.byteLength(output), output })
   const event = (value) => 'data: ' + JSON.stringify(value) + '\n\n'
   return new Response(
     event({ type: 'response.output_text.delta', delta: output }) + event({ type: 'response.completed' }),

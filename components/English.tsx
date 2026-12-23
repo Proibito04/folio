@@ -1,4 +1,7 @@
-import { useState } from 'react'
+import { correctEnglish, pending, storeEnglish, subscribe } from '../lib/correction'
+import type { Actions } from '../lib/client'
+import type { Attempt } from '../lib/types'
+import { useSyncExternalStore, useState } from 'react'
 import { Languages } from 'lucide-react'
 import type { Course, Review } from '../lib/types'
 import { Modal } from './Common'
@@ -85,5 +88,47 @@ export function EnglishMistakes({ course }: { course: Course }) {
         </Modal>
       )}
     </>
+  )
+}
+
+export function LanguageReview({
+  attempt,
+  actions,
+  signal,
+  allowed,
+}: {
+  attempt: Attempt
+  actions: Actions
+  signal?: AbortSignal
+  allowed: boolean
+}) {
+  const busy = useSyncExternalStore(
+    subscribe,
+    () => pending(attempt.id),
+    () => false,
+  )
+  if (attempt.review?.english) return <EnglishFeedback english={attempt.review.english} />
+  if (attempt.review?.lang !== 'en' || !attempt.reasonText || !attempt.exerciseId) return null
+  if (busy) return <small role="status">Correzione inglese in corso…</small>
+  return (
+    <div className="spread wrap">
+      <small>Correzione inglese non disponibile.</small>
+      <button
+        className="link"
+        disabled={!allowed}
+        onClick={() =>
+          void correctEnglish(
+            actions.book.id,
+            attempt.exerciseId!,
+            attempt.id,
+            attempt.reasonText!,
+            (english) => storeEnglish(actions.update, attempt.id, english),
+            signal,
+          )
+        }
+      >
+        Riprova solo inglese
+      </button>
+    </div>
   )
 }

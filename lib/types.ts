@@ -60,6 +60,9 @@ export interface PlanStep {
   reason?: string
 }
 export interface Attempt {
+  depth?: import('./scope').DepthLevel
+  requiredOutcome?: string
+  previewed?: boolean
   details?: import('./scope').Detail[]
   origin?: Origin
   firstSubmission?: boolean

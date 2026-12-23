@@ -8,8 +8,16 @@ import { compatible, effectiveScope, missingObjectives } from './scope'
 import { planGeneration, plannedSlot, unchangedScope } from './generation-plan'
 import { itemIdentity } from './session'
 import { repairSymbols } from './materials'
-import { clarificationPrompt, exercisesPrompt, gradePrompt, lessonPrompt, skeletonPrompt } from './prompts'
 import {
+  clarificationPrompt,
+  englishPrompt,
+  exercisesPrompt,
+  gradePrompt,
+  lessonPrompt,
+  skeletonPrompt,
+} from './prompts'
+import {
+  englishOutput,
   clarification,
   exerciseBody,
   exerciseEvidence,
@@ -142,7 +150,9 @@ async function call(
   for (let attempt = 0; ; attempt++) {
     try {
       guard?.()
-      const options = { model: path.models[role], effort, images, timeout, signal }
+      const background =
+        role === 'exercises' || instructions === lessonPrompt || instructions === skeletonPrompt
+      const options = { model: path.models[role], effort, images, timeout, signal, background, guard }
       return (await infer(instructions, input, options)).text
     } catch (error) {
       if (!(error instanceof InferError)) throw error
@@ -746,13 +756,15 @@ export async function gradeReasoned(
       ? exercise.options[selected]
       : undefined
   if (exercise.type === 'choiceJustify' && !option) throw Error('Seleziona una delle opzioni proposte.')
-  const completeGrade = gradeOutput.refine(
-    (result) =>
-      !result.gradable ||
-      (result.criteria.length === exercise.criteria.length &&
-        exercise.criteria.every((_, index) => result.criteria.some((c) => c.id === 'C' + (index + 1)))),
-    'Assess each supplied criterion exactly once.',
-  )
+  const completeGrade = gradeOutput
+    .omit({ english: true })
+    .refine(
+      (result) =>
+        !result.gradable ||
+        (result.criteria.length === exercise.criteria.length &&
+          exercise.criteria.every((_, index) => result.criteria.some((c) => c.id === 'C' + (index + 1)))),
+      'Assess each supplied criterion exactly once.',
+    )
   const grade = await ask(
     completeGrade,
     'grade',
@@ -781,7 +793,36 @@ export async function gradeReasoned(
   )
   if (JSON.stringify(exerciseScope(book, exercise)) !== JSON.stringify(scope))
     throw Error('La profondità è cambiata. Verifica di nuovo la risposta.')
-  return english ? grade : { ...grade, english: undefined }
+  return grade
+}
+
+/** The language reviewer gets exactly one frozen text, without any course
+ * pages, prior answers, grading rubric, selected option or model solution. */
+export async function correctEnglish(
+  book: string,
+  exercise: ReasonedExercise,
+  answer: string,
+  signal?: AbortSignal,
+) {
+  const guard = () => {
+    exerciseScope(book, exercise)
+    if (
+      !readPath(book).modules.some((m) =>
+        m.parts.some((p) => p.objectives.some((o) => o.id === exercise.objectiveId)),
+      )
+    )
+      throw Error('La lezione non è più disponibile.')
+  }
+  const feedback = await ask(
+    englishOutput,
+    'english',
+    readPath(book),
+    englishPrompt,
+    { studentAnswer: answer },
+    { signal, guard },
+  )
+  guard()
+  return feedback
 }
 
 // Jobs live in this process. If it restarts, finished parts are already saved
