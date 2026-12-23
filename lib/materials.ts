@@ -365,7 +365,7 @@ export function reconcile(course: Course): Course {
       refs,
       prerequisites: obj.prerequisites.filter((id) => id !== obj.id && ids.has(id)),
       missing: !supported && !obj.guided,
-      outOfScope: hasScope && !scoped && !obj.include,
+      outOfScope: hasScope && !obj.guided && !scoped && !obj.include,
       bothSkills: obj.bothSkills ?? (applied.has(obj.id) || undefined),
     }
   })

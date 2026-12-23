@@ -205,7 +205,7 @@ export function History({ actions, close }: { actions: Actions; close: () => voi
             topics still uncovered
           </p>
           <p>
-            {later.filter((a) => a.result === 'correct').length} of {later.length} unaided variations correct
+            Legacy measure · {later.filter((a) => a.result === 'correct').length} of {later.length} unaided variations correct
             after at least 3 days
           </p>
         </div>

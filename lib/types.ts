@@ -219,12 +219,14 @@ export interface Completion {
   /** The id of the place or session, which its attempts keep as sessionId. */
   id: string
   kind: Place['kind'] | 'session'
+  reviewOnly?: boolean
   title?: string
   day: string
   /** Active seconds, without pauses. */
   seconds: number
 }
 export interface Run {
+  purpose?: 'baseline' | 'remaining' | 'recap'
   id: string
   kind: Place['kind']
   day: string

@@ -14,7 +14,8 @@ export interface Plan {
 }
 
 export function inScope(objective: Objective) {
-  return !objective.outOfScope || !!objective.include
+  // Approved guided objectives define their own scope, even when only notes are cited.
+  return !!objective.guided || !objective.outOfScope || !!objective.include
 }
 
 function history(course: Course, today: string) {

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
+  ChartNoAxesColumn,
   Check,
   ChevronDown,
   GraduationCap,
@@ -24,12 +25,19 @@ import { Today } from '../components/Today'
 import { CoursePage, CourseForm, History } from '../components/Course'
 import { AddMaterial, ViewSource } from '../components/Materials'
 import { Study } from '../components/Study'
+import { Statistics } from '../components/Statistics'
 import { PathPage, PathToday } from '../components/Path'
 import { MockExam } from '../components/Mock'
 
-const nav = { Today: Sun, Course: BookOpen, Percorso: Route, Study: GraduationCap }
+const nav = {
+  Today: Sun,
+  Course: BookOpen,
+  Percorso: Route,
+  Study: GraduationCap,
+  Statistiche: ChartNoAxesColumn,
+}
 // Each screen has its own address, such as /#course, so the browser can go back to it.
-const screens: Screen[] = ['Today', 'Course', 'Percorso', 'Study', 'Exam']
+const screens: Screen[] = ['Today', 'Course', 'Percorso', 'Study', 'Exam', 'Statistiche']
 const address = (screen: Screen) => (screen === 'Today' ? '/' : '/#' + screen.toLowerCase())
 const addressed = () => screens.find((s) => '#' + s.toLowerCase() === location.hash) ?? 'Today'
 const examRunning = (w?: Workspace) => {
@@ -403,6 +411,8 @@ export default function Home() {
           )
         ) : shown === 'Course' ? (
           <CoursePage {...actions} showMock={() => go('Exam')} />
+        ) : shown === 'Statistiche' ? (
+          <Statistics key={book.id} {...actions} />
         ) : shown === 'Percorso' ? (
           <PathPage {...actions} />
         ) : (

@@ -1,5 +1,5 @@
 import type { Activity, Notebook, Ref, Course } from './types'
-export type Screen = 'Today' | 'Course' | 'Percorso' | 'Study' | 'Exam'
+export type Screen = 'Today' | 'Course' | 'Percorso' | 'Study' | 'Exam' | 'Statistiche'
 export type Actions = {
   book: Notebook
   today: string

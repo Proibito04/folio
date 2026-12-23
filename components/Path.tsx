@@ -239,7 +239,7 @@ export function Recaps({ actions, data }: { actions: Actions; data: Snapshot }) 
   return recaps.map((step) => (
     <div key={step.id} className={'inset ' + styles.notice}>
       <span>
-        <strong>Riepilogo da completare</strong>
+        <strong>Riepilogo da completare{step.reason?.includes('due parti') ? ' · Parti A e B' : ''}</strong>
         <small>{actions.book.course.objectives.find((o) => o.id === step.objectiveId)?.title}</small>
       </span>
       <button

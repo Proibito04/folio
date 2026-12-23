@@ -1,0 +1,110 @@
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  gap: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.grid button {
+  max-width: 100%;
+}
+.grid > div {
+  gap: 20px;
+}
+.result {
+  padding: 18px 20px;
+  background: var(--pale);
+  border-radius: 14px;
+}
+.result strong {
+  display: block;
+  font: 520 clamp(28px, 3vw, 36px)/1.1 var(--heading);
+  color: var(--deep);
+  letter-spacing: -0.035em;
+}
+.result p {
+  margin-top: 6px;
+  font-size: 14px;
+}
+.list,
+.targets,
+.sessions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list {
+  display: grid;
+  gap: 10px;
+}
+.list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.list dt {
+  color: var(--text);
+}
+.list dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--deep);
+}
+.answer,
+.targets li,
+.sessions li {
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.answer:last-child,
+.targets li:last-child,
+.sessions li:last-child {
+  padding-bottom: 0;
+}
+.answer p,
+.answer > div,
+.pilot p {
+  margin-top: 10px;
+}
+.targets li > div > div {
+  flex: 1 1 180px;
+}
+.modes {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+.modes > div {
+  padding: 13px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.pilot {
+  grid-column: 1 / -1;
+}
+.pilot summary {
+  font-size: 16px;
+  padding: 3px 0;
+}
+.sessions {
+  margin-top: 14px;
+}
+.sessions li {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 20px;
+  font-size: 14px;
+}
+@media (max-width: 860px) {
+  .grid,
+  .sessions li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sessions li {
+    gap: 10px;
+  }
+}
+.outcome + .outcome {
+  margin-top: 12px;
+}

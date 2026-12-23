@@ -12,7 +12,7 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - [x] M4 · Correzione inglese indipendente, modelli e gestione degli errori.
 - [x] M5 · Evidenziazioni e note su testo, lezioni e PDF.
 - [x] M6 · Conversazioni ancorate e verifica del contesto.
-- [ ] M7 · Statistiche di ritenzione e accesso alle attività.
+- [x] M7 · Statistiche di ritenzione e accesso alle attività.
 - [ ] M8 · Pilota, regressioni, verifica visiva e rapporto.
 
 ## Verifiche e problemi aperti
@@ -30,3 +30,4 @@ Base verificata il 23 dicembre 2026, commit 05c2756. La [roadmap originale](docs
 - M4. TypeScript e 131 test superati. Risposta immutabile, blocco delle richieste duplicate, identificazione per tentativo e salvataggi fuori ordine. Confronto su fixture in docs/generation.md.
 - M5. TypeScript e 136 test superati. Playwright verifica citazioni ripetute, tastiera, zoom, tema, modifica, salto e ricaricamento senza inviare note al modello.
 - M6. TypeScript e 147 test superati. Verificati in browser contesto, indizio, collegamento alla fonte e approvazione della domanda. La verifica integrata preliminare ha superato 46 scenari Playwright. Corrette anche le incompatibilità con le varianti e il cambio di profondità rilevate nella revisione.
+- M7. TypeScript e 167 test superati. Playwright su desktop e 375 px verifica scelta del periodo, risultati a distanza, riepiloghi e accesso diretto al ripasso della singola abilità. Rivisti inclusione degli obiettivi guidati, conteggio dei recuperi e classificazione dei ripassi autonomi.

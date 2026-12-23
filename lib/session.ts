@@ -179,7 +179,14 @@ export function closeRun(
     kind: place.kind,
     day,
     status,
-    planned: (place.minutes ?? 0) * 60,
+    ...(place.remaining
+      ? { purpose: place.exercises.length ? ('baseline' as const) : ('remaining' as const) }
+      : plan.length && plan.every((s) => s.phase === 'recap')
+        ? { purpose: 'recap' as const }
+        : {}),
+    planned: place.remaining
+      ? plan.reduce((seconds, step) => seconds + step.seconds, 0)
+      : (place.minutes ?? 0) * 60,
     seconds,
     elapsed:
       place.startedAt === undefined

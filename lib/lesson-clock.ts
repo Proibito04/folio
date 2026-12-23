@@ -64,7 +64,18 @@ export function finishPatch(
           ],
         }
       : {}),
-    completions: [...completions, { ...done, kind: kind === 'place' ? place!.kind : 'session' }],
+    completions: [
+      ...completions,
+      {
+        ...done,
+        kind: kind === 'place' ? place!.kind : 'session',
+        ...(kind === 'session' &&
+        book.session?.activities.length &&
+        book.session.activities.every((a) => a.kind === 'review')
+          ? { reviewOnly: true }
+          : {}),
+      },
+    ],
   }
 }
 

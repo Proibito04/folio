@@ -168,3 +168,5 @@ Start a **5, 10 or 15 minute review** separately. “Già ripassato?” uses a s
 Select text in a lesson, extracted material or the PDF viewer to highlight, annotate and return to it later. Notes stay separate from the pages used for generation. See [using annotations](docs/annotations.md).
 
 **Chiedi** previews the selected passage before sending authorized context. **Interrogami su questo** creates one question for explicit approval. It enters the reserve as already previewed. No note or question adds mastery by itself. See [context, limits and consent](docs/annotations.md).
+
+**Statistiche** shows delayed first-attempt accuracy, gaps by skill, remaining work and time by phase. Use the local **Prova personale** panel to inspect the first ten study sessions. See [definitions and pilot protocol](docs/statistics.md).

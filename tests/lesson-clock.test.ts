@@ -130,3 +130,10 @@ test('a completion whose response was lost is not repeated, and one from another
   assert.equal(reconcileClocks(base, finish(45), saved), undefined)
   assert.equal(reconcileClocks(base, workspace({ seconds: 45 }), saved), saved)
 })
+
+test('a standalone targeted review preserves its classification after completion', () => {
+  const [book] = workspace().books
+  book.session = { id: 'target', activities: [{ kind: 'review' }] } as NonNullable<typeof book.session>
+  const finish = finishPatch(book, 'session', { id: 'target', day: '2026-03-30', seconds: 250 })
+  assert.equal(finish?.completions?.[0].reviewOnly, true)
+})

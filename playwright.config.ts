@@ -20,7 +20,7 @@ export default defineConfig({
       env: { FOLIO_DATA: mkdtempSync(join(tmpdir(), 'folio-e2e-')) },
       url: baseURL,
     },
-    ...[3179, 3181, 3182, 3183].map((port) => ({
+    ...[3179, 3181, 3182, 3183, 3184, 3185].map((port) => ({
       // The study path needs a model. This server answers with a local stand-in.
       command: 'npx next start -H 127.0.0.1 -p ' + port,
       env: {

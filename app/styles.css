@@ -1463,3 +1463,12 @@ summary.chapter h3 {
     transition: none !important;
   }
 }
+
+@media (max-width: 600px) {
+  nav button {
+    flex-direction: column;
+    padding-inline: 3px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
