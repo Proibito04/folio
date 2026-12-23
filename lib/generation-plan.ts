@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { effectiveScope } from './scope'
+import { teachingPage } from './source-eligibility'
 import type { Course, Ref } from './types'
 import type { Generation, Lang, PathModule, PathObjective, PathPart } from './path'
 import type { ExerciseType, Slot } from './path-schema'
@@ -43,13 +44,8 @@ export function plannedSlot(
 
 function excerpt(course: Course, refs: Ref[]) {
   return refs.find((ref) => {
-    const source = course.sources.find((s) => s.id === ref.sourceId)
-    return (
-      source &&
-      !source.heldOut &&
-      ['notes', 'syllabus', 'solution'].includes(source.kind) &&
-      source.pages.some((p) => p.number === ref.page && (p.text.trim() || p.details?.trim()))
-    )
+    const page = teachingPage(course, ref)?.page
+    return page && (page.text.trim() || page.details?.trim())
   })
 }
 

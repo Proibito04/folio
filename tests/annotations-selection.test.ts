@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { connect, install, seen } from './fake-openai.mjs'
 import { anchorAt, lessonPassages, type Passage } from '../lib/annotations'
 import { recordHelp } from '../lib/selection'
+import { changeScope, effectiveScope } from '../lib/scope'
 import type { LessonContent } from '../lib/path-schema'
 import type { PathPart } from '../lib/path'
 import type { Notebook } from '../lib/types'
@@ -67,7 +68,7 @@ const book: Notebook = {
         heldOut: true,
         fingerprint: 'e',
         questions: [],
-        pages: [{ number: 2, text }],
+        pages: [{ number: 2, text: 'Question reserved for the mock exam.' }],
       },
     ],
   },
@@ -175,9 +176,18 @@ test('denied origin or consent, wrong course, stale anchor, held-out page and in
   assert.equal((await post({ ...body, context: 'forged' })).status, 400)
   assert.equal((await post({ ...body, anchor: { ...anchor, quote: 'PERMISSIONS' } })).status, 409)
   assert.equal((await post({ ...body, anchor: { ...anchor, revision: 'old' } })).status, 409)
+  // Even a perfectly matching anchor may refer to a held-out page or its restored copy.
+  const duplicate = structuredClone(book)
+  duplicate.course.sources[1].pages[0].text = text
+  write(duplicate)
   assert.equal(
     (await post({ ...body, anchor: { ...anchor, location: { ...source.location, sourceId: 'exam' } } }))
       .status,
+    409,
+  )
+  assert.equal((await post()).status, 409)
+  assert.equal(
+    (await post({ ...body, anchor: anchorAt(lessonPassages(part, lesson)[0], 7, 15) })).status,
     409,
   )
   const copy = structuredClone(book)
@@ -271,12 +281,73 @@ test('a legacy block uses no source by default and labels an optional part page 
   assert.equal(seen[1].input.page, text)
 })
 
-test('opt-in reserve is deduplicated and approved once, with its source and scope checked again', async () => {
+function guidedBook() {
   const value = structuredClone(book)
   value.course.objectives = [
     { ...part.objectives[0], guided: true, chapter: 'm', minutes: 20, prerequisites: [] },
   ]
   value.course.guided = true
+  return value
+}
+
+test('lesson help includes only the explicitly scoped, verified objective and rechecks changes', async () => {
+  const value = guidedBook()
+  const blocks = lessonPassages(part, lesson)
+  const lessonRequest = { ...body, anchor: anchorAt(blocks[0], 7, 15) }
+  const preference = { depth: 'exam' as const, excluded: ['codes' as const], required: 'Explain access' }
+  value.course = changeScope(value.course, {}, part, preference)
+  write(value)
+  assert.equal((await post(lessonRequest)).status, 200)
+  assert.equal(seen[0].input.scope, undefined)
+  value.course = changeScope(value.course, {}, part.objectives[0], preference, 'private-flag')
+  write(value)
+  assert.equal((await post(lessonRequest)).status, 200)
+  assert.deepEqual(seen[1].input.scope, effectiveScope(value.course, 'o'))
+  assert.ok(!JSON.stringify(seen[1].input).includes('private-flag'))
+  assert.equal((await post()).status, 200)
+  assert.equal(seen[2].input.scope, undefined)
+  assert.equal((await post({ ...body, anchor: anchorAt(blocks[1], 0, 9), ref })).status, 200)
+  assert.equal(seen[3].input.scope, undefined)
+
+  const fake = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith('/models')) {
+      value.course = changeScope(value.course, {}, part.objectives[0], { ...preference, depth: 'concept' })
+      write(value)
+    }
+    return fake(input, init)
+  }
+  try {
+    assert.equal((await post(lessonRequest)).status, 409)
+    assert.equal(seen.length, 4)
+  } finally {
+    globalThis.fetch = fake
+  }
+})
+
+test('discard revokes the exact proposal, preserving a new deduplicated offer across late requests', async () => {
+  write(guidedBook())
+  const target = { book: 'a', objectiveId: 'o', anchor }
+  const request = { ...target, action: 'propose' }
+  const first = (await (await post(request)).json()).proposal.id
+  const discard = { ...target, action: 'discard', proposal: first }
+  assert.deepEqual(await (await post(discard)).json(), { discarded: true })
+  assert.equal((await post({ ...discard, action: 'approve' })).status, 400)
+  assert.equal(seen.length, 1)
+  const [next, duplicate] = await Promise.all([post(request), post(request)])
+  const second = (await next.json()).proposal.id
+  assert.notEqual(first, second)
+  assert.equal(second, (await duplicate.json()).proposal.id)
+  assert.equal((await post(discard)).status, 200)
+  assert.equal((await post({ ...discard, action: 'approve' })).status, 400)
+  assert.equal(generate.readContents('a').p.exercises.length, 1)
+  assert.equal((await post({ ...target, action: 'approve', proposal: second })).status, 200)
+  assert.equal(generate.readContents('a').p.exercises.length, 2)
+  assert.equal(seen.length, 2)
+})
+
+test('opt-in reserve is deduplicated and approved once, with its source and scope checked again', async () => {
+  const value = guidedBook()
   write(value)
   const target = { book: 'a', objectiveId: 'o', anchor }
   const create = { ...target, action: 'propose' }
@@ -297,7 +368,6 @@ test('opt-in reserve is deduplicated and approved once, with its source and scop
   const approve = { ...target, action: 'approve', proposal: first.proposal.id }
   assert.equal((await post({ ...approve, options: [] })).status, 400)
   assert.equal((await post({ ...approve, proposal: 'xyz' })).status, 400)
-  const { changeScope } = await import('../lib/scope')
   value.course = changeScope(value.course, {}, part.objectives[0], {
     depth: 'concept',
     excluded: [],

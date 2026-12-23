@@ -1,6 +1,7 @@
 import type { Contents, PartContent, PathObjective, PathPart } from './path'
 import type { Exercise } from './path-schema'
 import type { Attempt, Course, Ref } from './types'
+import { eligiblePage, eligibleQuestion, eligibleSource } from './source-eligibility'
 
 export const levels = { concept: 'Solo concetti', exam: 'Da esame', advanced: 'Approfondito' }
 export type DepthLevel = keyof typeof levels
@@ -137,6 +138,7 @@ export function suggestedDetail(e: Exercise): Detail {
 function accepts(course: Course, id: string, exercise: Exercise, needs: Set<Detail>) {
   const pref = course.scopes?.objectives[id]
   if (pref?.flagged.includes(exercise.id)) return false
+  if (exercise.depth === 'concept' && pref?.depth !== 'concept') return false
   // A legacy course without an override must keep all its original work.
   if (!pref && !exercise.knowledge) return true
   const scope = effectiveScope(course, id)
@@ -179,7 +181,7 @@ function accepts(course: Course, id: string, exercise: Exercise, needs: Set<Deta
 
 export function compatible(course: Course, exercise: Exercise): boolean {
   if (course.scopes?.reports.some((r) => r.exerciseId === exercise.id)) return false
-  if (exercise.refs.some((r) => course.sources.some((s) => s.id === r.sourceId && s.heldOut))) return false
+  if (exercise.refs.some((r) => !eligiblePage(course, r))) return false
   const needs = dependencies(exercise)
   return (
     accepts(course, exercise.objectiveId, exercise, needs) &&
@@ -189,10 +191,11 @@ export function compatible(course: Course, exercise: Exercise): boolean {
 
 export function compatibleAttempt(course: Course, attempt: Attempt) {
   if (attempt.linkedObjectiveId) return false
-  if (attempt.refs?.some((r) => course.sources.some((s) => s.id === r.sourceId && s.heldOut))) return false
+  if (attempt.refs?.some((r) => !eligiblePage(course, r))) return false
   const id = attempt.exerciseId
   if (id && course.scopes?.reports.some((r) => r.exerciseId === id)) return false
   const pref = course.scopes?.objectives[attempt.objectiveId]
+  if (attempt.depth === 'concept' && pref?.depth !== 'concept') return false
   if (!pref) return true
   if (id && pref.retired.includes(id)) return false
   const scope = effectiveScope(course, attempt.objectiveId)
@@ -358,27 +361,20 @@ export function suggestDepth(course: Course, objective: PathObjective) {
     !course.objectives.some((o) => o.guided && o.id === objective.id)
   )
     return
-  const withheld = course.sources.filter((s) => s.heldOut)
   for (const source of course.sources) {
-    if (
-      source.heldOut ||
-      withheld.some(
-        (s) =>
-          (s.fingerprint && s.fingerprint === source.fingerprint) ||
-          (s.examId && s.examId.trim().toLowerCase() === source.examId?.trim().toLowerCase()),
-      )
-    )
-      continue
+    if (!eligibleSource(course, source)) continue
     const examples =
       source.kind === 'syllabus'
         ? source.pages
             .filter((p) => objective.refs.some((r) => r.sourceId === source.id && r.page === p.number))
             .map((p) => ({ page: p.number, text: p.text }))
         : source.kind === 'exam'
-          ? source.questions.filter((q) => q.objectiveIds.includes(objective.id))
+          ? source.questions.filter(
+              (q) => q.objectiveIds.includes(objective.id) && eligibleQuestion(course, source, q),
+            )
           : []
     for (const { page, text } of examples) {
-      if (!source.pages.some((p) => p.number === page)) continue
+      if (!eligiblePage(course, { sourceId: source.id, page })) continue
       const depth: DepthLevel | undefined =
         /\b(multi-step|più passaggi|eccezioni|exceptions?|progett\w*|design)\b/i.test(text)
           ? 'advanced'
@@ -444,4 +440,9 @@ export function optionalBlocks(course: Course, part: PathPart, content: PartCont
     else seen.add(key)
   })
   return hidden
+}
+
+// Review uses the entire pool, including compatible items beyond the study quota.
+export function reviewEligible(course: Course, e: Exercise) {
+  return !e.linkedObjectiveId && e.purpose !== 'joint' && compatible(course, e)
 }

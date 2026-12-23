@@ -17,7 +17,7 @@ import {
 import type { Exercise, GradeOutput, ReasonedExercise } from '../lib/path-schema'
 import type { Attempt, Course } from '../lib/types'
 import { connect, install, rules, seen } from './fake-openai.mjs'
-import { changeScope, scopedContents } from '../lib/scope'
+import { changeScope, compatibleAttempt, reviewEligible, scopedContents, suggestDepth } from '../lib/scope'
 import { planReview } from '../lib/review'
 import { planGeneration } from '../lib/generation-plan'
 
@@ -125,6 +125,187 @@ test('nothing is sent before the course is authorised, and set-aside papers neve
   assert.equal(seen.length, 1)
   assert.doesNotMatch(JSON.stringify(seen[0].input), /SET ASIDE/)
 })
+
+test('only unambiguous teaching pages survive a restored mock copy, including cached diagrams', async () => {
+  const restored = structuredClone(course)
+  const [slides, mock] = restored.sources
+  mock.examId = 'Maggio 2026'
+  slides.pages.push(
+    { number: 5, text: ' set   aside QUESTION ', needsAttention: true },
+    { number: 6, text: 'Ambiguous' },
+    { number: 6, text: 'Another page at the same index' },
+  )
+  const copy = { ...slides, id: 'copy', pages: [{ number: 1, text: 'Restored scan', needsAttention: true }] }
+  restored.sources.push(
+    { ...copy, fingerprint: mock.fingerprint },
+    { ...copy, id: 'same-date', examId: ' MAGGIO　 ２０２６ ' },
+    { ...copy, id: 'ambiguous' },
+    { ...copy, id: 'ambiguous', fingerprint: 'second' },
+  )
+  saveCourse(restored)
+  const image = await import('../app/api/path/image/route')
+  const jpeg = new Uint8Array([0xff, 0xd8])
+  const upload = (source: string, page: number) =>
+    image.POST(
+      new Request(origin + '/api/path/image?book=b&source=' + source + '&page=' + page, {
+        method: 'POST',
+        headers: { host: '127.0.0.1:3177', origin },
+        body: jpeg,
+      }),
+    )
+  for (const [source, page] of [
+    ['slides', 5],
+    ['slides', 6],
+    ['secret', 1],
+    ['copy', 1],
+    ['same-date', 1],
+    ['ambiguous', 1],
+  ] as const) {
+    assert.equal((await upload(source, page)).status, 404)
+    generate.saveImage(source, page, jpeg)
+  }
+  assert.equal((await upload('slides', 3)).status, 200)
+  assert.deepEqual(generate.savedImages(restored), ['slides:3'])
+  await generate.makeSkeleton('b', false)
+  assert.equal(seen[0].images, 1)
+  assert.equal(seen[0].input.sources.length, 1)
+  assert.deepEqual(
+    seen[0].input.sources[0].pages.map((p: { id: string }) => p.id),
+    ['S1:1', 'S1:2', 'S1:3', 'S1:4'],
+  )
+  assert.deepEqual(generate.readPath('b').covered, ['slides'])
+})
+
+test('pastQuestions and depth suggestions reject copied exams, questions and unresolved pages', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  const goal = module.parts[0].objectives[0]
+  const restored = approve(structuredClone(course), generate.readPath('b'))
+  const mock = restored.sources[1]
+  mock.examId = 'Giugno A'
+  const q = {
+    topic: '',
+    task: 'Apply',
+    text: 'Design a multi-step solution',
+    page: 1,
+    objectiveIds: [goal.id],
+  }
+  const example = {
+    ...mock,
+    id: 'public',
+    heldOut: false,
+    examId: 'other',
+    fingerprint: 'public',
+    questions: [q],
+    pages: [{ number: 1, text: 'Separate document' }],
+  }
+  restored.sources.push(
+    { ...example, id: 'copy', fingerprint: mock.fingerprint },
+    { ...example, id: 'date', examId: ' giugno   a ' },
+    { ...example, id: 'missing', questions: [{ ...q, page: 9 }] },
+    {
+      ...example,
+      questions: [
+        { ...q, text: ' SET aside   question ' },
+        { ...q, text: 'Public question' },
+      ],
+    },
+  )
+  assert.equal(suggestDepth(restored, goal), undefined)
+  saveCourse(restored)
+  await generate.makeModule('b', module.id, () => {})
+  const calls = seen.filter((s: { kind: string }) => s.kind === 'exercises')
+  assert.deepEqual(
+    calls.map((s: { input: { pastQuestions: string[] } }) => s.input.pastQuestions),
+    [['Public question'], []],
+  )
+  assert.doesNotMatch(JSON.stringify(calls), /design a multi-step solution|set aside question/i)
+})
+
+test('a later held-out duplicate removes old generated questions from grading and review without deleting history', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const before = generate.readContents('b')
+  const exercise = before[module.parts[0].id].exercises.find((e) => e.type === 'case')!
+  const restored = structuredClone(course)
+  assert.equal(reviewEligible(restored, exercise), true)
+  const protectedCourse = structuredClone(restored)
+  protectedCourse.sources[1].fingerprint = protectedCourse.sources[0].fingerprint
+  saveCourse(protectedCourse)
+  seen.length = 0
+  assert.equal(reviewEligible(protectedCourse, exercise), false)
+  assert.equal(compatibleAttempt(protectedCourse, { refs: exercise.refs } as Attempt), false)
+  assert.deepEqual(scopedContents(protectedCourse, before)[module.parts[0].id].exercises, [])
+  assert.equal(
+    (await post({ action: 'grade', book: 'b', exercise: exercise.id, answer: 'Answer', lang: 'it' })).ok,
+    false,
+  )
+  await assert.rejects(generate.replaceQuestion('b', module.id, exercise.objectiveId, false), /fonte/)
+  assert.equal(seen.length, 0)
+  assert.deepEqual(generate.readContents('b'), before)
+})
+
+for (const stage of ['skeleton', 'lesson', 'exercises']) {
+  for (const change of ['renewed consent', 'held-out source']) {
+    test(stage + ' rechecks ' + change + ' after the model lookup', async (t) => {
+      const current = structuredClone(course)
+      if (stage !== 'skeleton') await generate.makeSkeleton('b', false)
+      const [module] = generate.readPath('b').modules
+      if (module) {
+        generate.editPath('b', (path) => ({
+          ...path,
+          modules: [{ ...module, parts: module.parts.slice(0, 1) }],
+        }))
+        current.sources.push({
+          ...current.sources[1],
+          id: 'past',
+          fingerprint: 'past',
+          name: 'Public',
+          heldOut: false,
+          pages: [{ number: 1, text: 'Example task' }],
+          questions: [
+            {
+              topic: '',
+              task: 'Apply',
+              text: 'Example task',
+              page: 1,
+              objectiveIds: [module.parts[0].objectives[0].id],
+            },
+          ],
+        })
+        saveCourse(current)
+      }
+      seen.length = 0
+      let lookups = 0
+      const fake = globalThis.fetch
+      t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const result = await fake(input, init)
+        if (String(input).endsWith('/models') && ++lookups === (stage === 'exercises' ? 2 : 1)) {
+          if (change === 'renewed consent') {
+            generate.editPath('b', (path) => ({ ...path, consent: undefined }))
+            generate.editPath('b', (path) => ({ ...path, consent: '2026-12-24' }))
+          } else {
+            current.sources[1].fingerprint = stage === 'exercises' ? 'past' : 'a'
+            saveCourse(current)
+          }
+        }
+        return result
+      })
+      await assert.rejects(
+        stage === 'skeleton'
+          ? generate.makeSkeleton('b', false)
+          : generate.makeModule('b', module.id, () => {}),
+        /autorizzazione|fonte|domande/i,
+      )
+      assert.deepEqual(
+        seen.map((s: { kind: string }) => s.kind),
+        stage === 'exercises' ? ['lesson'] : [],
+      )
+      assert.deepEqual(generate.readContents('b'), {})
+    })
+  }
+}
 
 test('the outline keeps only real pages and shows what was left out', async () => {
   await generate.makeSkeleton('b', false)
@@ -1165,3 +1346,39 @@ test('light polling reports only ready IDs and queue status, excluding drafts, p
     await job
   }
 })
+
+for (const action of ['grade', 'english']) {
+  for (const change of ['reset', 'renewed consent', 'reset after dispatch']) {
+    test(action + ' refuses stale requests after ' + change, async (t) => {
+      await generate.makeSkeleton('b', false)
+      const [module] = generate.readPath('b').modules
+      await generate.makeModule('b', module.id, () => {})
+      const exercise = generate
+        .readContents('b')
+        [module.parts[0].id].exercises.find((e) => e.type === 'case')!
+      const fake = globalThis.fetch
+      seen.length = 0
+      const late = change === 'reset after dispatch'
+      t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const result = await fake(input, init)
+        if (String(input).endsWith(late ? '/responses' : '/models')) {
+          if (change === 'renewed consent') {
+            generate.editPath('b', (path) => ({ ...path, consent: undefined }))
+            generate.editPath('b', (path) => ({ ...path, consent: '2026-12-24' }))
+          } else generate.dropContents(module.parts.map((p) => p.id))
+        }
+        return result
+      })
+      const result = await post({
+        action,
+        book: 'b',
+        lang: 'en',
+        exercise: exercise.id,
+        attemptId: 'test',
+        answer: 'Original text',
+      })
+      assert.equal(result.ok, false)
+      assert.equal(seen.length, late ? 1 : 0)
+    })
+  }
+}

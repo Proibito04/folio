@@ -8,6 +8,7 @@ import { compatible, effectiveScope, missingObjectives, scopeSignature } from '.
 import { planGeneration, plannedSlot, unchangedScope } from './generation-plan'
 import { itemIdentity } from './session'
 import { repairSymbols } from './materials'
+import { eligibleQuestion, eligibleSource, teaches, teachingPage } from './source-eligibility'
 import { statusFor } from './planner'
 import { localDay } from './dates'
 import {
@@ -45,7 +46,7 @@ import type {
   Role,
   StudyPath,
 } from './path'
-import type { Course, Page, Ref, Source, Workspace } from './types'
+import type { Course, Page, Ref, Workspace } from './types'
 
 const emptyPath: StudyPath = {
   models: {},
@@ -99,25 +100,28 @@ export function dropContents(parts: string[]) {
   for (const part of parts) remove.run(part)
 }
 export function savedImages(course: Course) {
-  const ids = new Set(course.sources.map((s) => s.id))
   return database()
     .prepare('SELECT source,page FROM images')
     .all()
-    .filter((r) => ids.has(r.source as string))
+    .filter((r) => teachingPage(course, { sourceId: r.source as string, page: Number(r.page) }))
     .map((r) => r.source + ':' + r.page)
 }
 export function saveImage(source: string, page: number, data: Uint8Array) {
   database().prepare('INSERT OR REPLACE INTO images VALUES(?,?,?)').run(source, page, data)
 }
 
-// A set-aside exam must never reach the model, or it would stop being unseen.
-const teaches = (s: Source) => !s.heldOut && ['notes', 'solution', 'syllabus'].includes(s.kind)
 const pageText = (p: Page) => [p.text, p.details].filter(Boolean).join('\n').trim()
 
 /** Short page ids keep long identifiers out of the prompt and out of the answers. */
 function citations(course: Course) {
-  const sources = course.sources.filter(teaches)
-  const label = (ref: Ref) => 'S' + (sources.findIndex((s) => s.id === ref.sourceId) + 1) + ':' + ref.page
+  const sources = course.sources
+    .filter((s) => teaches(s) && eligibleSource(course, s))
+    .map((s) => ({
+      ...s,
+      pages: s.pages.filter((p) => teachingPage(course, { sourceId: s.id, page: p.number })),
+    }))
+  const numbers = new Map(sources.map((s, i) => [s.id, i + 1]))
+  const label = (ref: Ref) => 'S' + (numbers.get(ref.sourceId) ?? 0) + ':' + ref.page
   const byLabel = new Map(
     sources.flatMap((s) =>
       s.pages.map((p) => {
@@ -131,12 +135,14 @@ function citations(course: Course) {
 }
 
 let imagesUnsupported = false
-function imagesFor(refs: Ref[], label: (ref: Ref) => string, limit: number) {
+function imagesFor(course: Course, refs: Ref[], label: (ref: Ref) => string, limit: number) {
   if (imagesUnsupported) return []
   const select = database().prepare('SELECT data FROM images WHERE source=? AND page=?')
   const images: { label: string; url: string }[] = []
   for (const ref of refs) {
-    const row = images.length < limit && select.get(ref.sourceId, ref.page)
+    if (images.length >= limit) break
+    if (!teachingPage(course, ref)) continue
+    const row = select.get(ref.sourceId, ref.page)
     if (row)
       images.push({
         label: 'Image of page ' + label(ref),
@@ -164,7 +170,9 @@ async function call(
       const background =
         role === 'exercises' || instructions === lessonPrompt || instructions === skeletonPrompt
       const options = { model: path.models[role], effort, images, timeout, signal, background, guard }
-      return (await infer(instructions, input, options)).text
+      const response = await infer(instructions, input, options)
+      guard?.()
+      return response.text
     } catch (error) {
       if (!(error instanceof InferError)) throw error
       const unsupported = error.code === 'subscription_sharing_unsupported_capability'
@@ -231,6 +239,8 @@ export async function makeSkeleton(book: string, extend: boolean) {
     .map(({ source, page }) => ({ sourceId: source.id, page: page.number }))
   const guard = () => {
     if (!path.consent || path.consent !== readPath(book).consent) throw Error('Autorizzazione revocata.')
+    const current = courseOf(book)
+    for (const { source, page } of all) checkPage(course, current, { sourceId: source.id, page: page.number })
   }
   const output = await ask(
     skeletonOutput,
@@ -250,7 +260,7 @@ export async function makeSkeleton(book: string, extend: boolean) {
         })),
       })),
     },
-    { images: imagesFor(flagged, label, 24), guard },
+    { images: imagesFor(course, flagged, label, 24), guard },
   )
   guard()
   const modules = output.modules.flatMap((m): PathModule[] => {
@@ -298,8 +308,7 @@ function partPages(course: Course, part: PathPart) {
   return part.objectives
     .flatMap((o) => o.refs)
     .flatMap((ref) => {
-      const source = course.sources.find((s) => s.id === ref.sourceId)
-      const page = source && teaches(source) && source.pages.find((p) => p.number === ref.page)
+      const page = teachingPage(course, ref)?.page
       const key = ref.sourceId + ':' + ref.page
       if (!page || seen.has(key)) return []
       seen.add(key)
@@ -307,29 +316,48 @@ function partPages(course: Course, part: PathPart) {
     })
 }
 
-function checkCurrent(book: string, module: PathModule, slots: Slot[]) {
-  const course = courseOf(book)
-  const path = readPath(book)
-  if (!path.consent || !path.modules.some((m) => m.id === module.id))
-    throw Error('Generazione interrotta. Verifica corso e autorizzazione.')
-  if (!slots.every((slot) => unchangedScope(course, slot)))
-    throw Error('La profondità è cambiata. Genera solo le parti mancanti.')
-  const { label, refs } = citations(course)
-  if (slots.some((slot) => slot.refs.some((ref) => !refs([label(ref)]).length)))
+function checkPage(original: Course, current: Course, ref: Ref) {
+  const before = teachingPage(original, ref)
+  const after = teachingPage(current, ref)
+  if (
+    !before ||
+    !after ||
+    before.source.fingerprint !== after.source.fingerprint ||
+    before.page.text !== after.page.text ||
+    before.page.details !== after.page.details
+  )
     throw Error('Una fonte è cambiata. Controlla i materiali del modulo.')
 }
 
+/** A renewed authorisation cannot resume work started under an earlier one.
+ * Bind both stages, retries and final writes to the original source pages. */
+function moduleRequest(book: string, path: StudyPath, module: PathModule, part: PathPart, slots: Slot[]) {
+  const course = courseOf(book)
+  const refs = [...part.objectives.flatMap((o) => o.refs), ...slots.flatMap((s) => s.refs)]
+  const guard = () => {
+    const next = readPath(book)
+    if (!path.consent || path.consent !== next.consent || !next.modules.some((m) => m.id === module.id))
+      throw Error('Generazione interrotta. Verifica corso e autorizzazione.')
+    const current = courseOf(book)
+    if (!slots.every((slot) => unchangedScope(current, slot)))
+      throw Error('La profondità è cambiata. Genera solo le parti mancanti.')
+    for (const ref of refs) checkPage(course, current, ref)
+    return current
+  }
+  guard()
+  return { course, path, guard }
+}
+
 async function makeLesson(
-  book: string,
+  { course, path, guard }: ReturnType<typeof moduleRequest>,
   module: PathModule,
   part: PathPart,
   slots: Slot[],
 ): Promise<PartContent> {
-  const course = courseOf(book)
-  const path = readPath(book)
   const { label, refs } = citations(course)
   const pages = partPages(course, part)
   const images = imagesFor(
+    course,
     pages.map((p) => p.ref),
     label,
     14,
@@ -382,13 +410,16 @@ async function makeLesson(
       part: part.title,
       otherParts: path.modules.flatMap((m) =>
         m.parts
-          .filter((p) => p.id !== part.id)
+          .filter(
+            (p) =>
+              p.id !== part.id && p.objectives.every((o) => o.refs.every((r) => teachingPage(course, r))),
+          )
           .map((p) => ({ module: m.title, part: p.title, objectives: p.objectives.map((o) => o.title) })),
       ),
       objectives,
       pages: pages.map(({ ref, page }) => ({ id: label(ref), text: pageText(page).slice(0, 6000) })),
     },
-    { images, guard: () => checkCurrent(book, module, slots) },
+    { images, guard },
   )
   const locate = <T extends { objective: string; pages: string[] }>({ objective, pages, ...block }: T) => ({
     ...block,
@@ -433,8 +464,7 @@ function jointSources(course: Course, module: PathModule, slot: Slot) {
     const objective = module.parts[i].objectives.find(
       (o) => o.id === (i ? slot.objectiveId : slot.linkedObjectiveId),
     )!
-    const source = course.sources.find((s) => s.id === ref.sourceId && teaches(s))!
-    const page = source.pages.find((p) => p.number === ref.page)!
+    const { page } = teachingPage(course, ref)!
     return {
       objective: objective.title,
       scope: effectiveScope(course, objective.id),
@@ -444,26 +474,42 @@ function jointSources(course: Course, module: PathModule, slot: Slot) {
   })
 }
 
+function pastQuestions(course: Course, part: PathPart) {
+  return course.sources
+    .filter((s) => eligibleSource(course, s) && ['exam', 'practice', 'recalled'].includes(s.kind))
+    .flatMap((s) =>
+      s.questions
+        .filter(
+          (q) =>
+            q.objectiveIds.some((id) => part.objectives.some((o) => o.id === id)) &&
+            eligibleQuestion(course, s, q),
+        )
+        .map((q) => ({ sourceId: s.id, page: q.page, text: q.text.slice(0, 400) })),
+    )
+    .slice(0, 4)
+}
+
 async function makeExercises(
   book: string,
+  request: ReturnType<typeof moduleRequest>,
   module: PathModule,
   part: PathPart,
   draft: PartContent,
   slots: Slot[],
   checkpoint?: (exercises: Exercise[]) => void,
 ): Promise<Exercise[]> {
-  const course = courseOf(book)
-  const path = readPath(book)
+  const { course, path } = request
   const { label, refs } = citations(course)
   const lang = slots[0].lang
-  const past = course.sources
-    .filter((s) => !s.heldOut && ['exam', 'practice', 'recalled'].includes(s.kind))
-    .flatMap((s) =>
-      s.questions
-        .filter((q) => q.objectiveIds.some((id) => part.objectives.some((o) => o.id === id)))
-        .map((q) => q.text.slice(0, 400)),
-    )
-    .slice(0, 4)
+  const past = pastQuestions(course, part)
+  const blocks = draft.lesson.blocks.filter((b) => b.type !== 'check')
+  const draftRefs = [...blocks.flatMap((b) => b.refs ?? []), ...draft.exercises.flatMap((e) => e.refs)]
+  const guard = () => {
+    const current = request.guard()
+    for (const ref of draftRefs) checkPage(course, current, ref)
+    if (JSON.stringify(pastQuestions(current, part)) !== JSON.stringify(past))
+      throw Error('Le domande di esame sono cambiate. Verifica i materiali del modulo.')
+  }
   const made = new Map(draft.exercises.map((e) => [e.id, e]))
   const previous = Object.entries(readContents(book))
     .filter(([id]) => id !== part.id)
@@ -491,7 +537,7 @@ async function makeExercises(
   for (let round = 0; round < 2; round++) {
     const open = slots.filter((s) => !made.has(s.id))
     if (!open.length || (round && !open.some((s) => s.required))) break
-    const request = await ask(
+    const response = await ask(
       z.object({ exercises: z.array(z.unknown()).max(40) }),
       'exercises',
       path,
@@ -500,10 +546,8 @@ async function makeExercises(
         course: course.name,
         language: lang,
         exam: path.exam || course.format,
-        pastQuestions: past,
-        lesson: draft.lesson.blocks
-          .filter((b) => b.type !== 'check')
-          .map(({ refs, objectiveId, ...block }) => block),
+        pastQuestions: past.map((q) => q.text),
+        lesson: blocks.map(({ refs, objectiveId, ...block }) => block),
         pages: partPages(course, part).map(({ ref, page }) => ({
           id: label(ref),
           text: pageText(page).slice(0, 2500),
@@ -511,14 +555,14 @@ async function makeExercises(
         slots: open.map(descriptor),
         avoid: [...made.values()].map((e) => e.question.slice(0, 140)),
       },
-      { guard: () => checkCurrent(book, module, slots) },
+      { guard },
     )
-    checkCurrent(book, module, slots)
+    guard()
     // Traverse planned slots first. If an optional reserve repeats a required
     // item it is the reserve we drop, regardless of provider response order.
     for (const slot of open) {
       const expected = descriptor(slot)
-      const item = request.exercises.find(
+      const item = response.exercises.find(
         (e) => typeof e === 'object' && e && 'slot' in e && e.slot === expected.slot,
       )
       const evidence = exerciseEvidence.safeParse(item)
@@ -591,7 +635,8 @@ export async function makeModule(
   requested?: Generation,
 ) {
   const generation = requested ?? captureGeneration(book, id)
-  const module = readPath(book).modules.find((m) => m.id === id)
+  const path = readPath(book)
+  const module = path.modules.find((m) => m.id === id)
   if (!module) throw Error('Modulo non trovato. Ricarica la pagina.')
   const contents = readContents(book)
   const missing = module.parts.filter((p) => !contents[p.id])
@@ -608,21 +653,21 @@ export async function makeModule(
   const results = await Promise.allSettled(
     missing.map(async (part) => {
       const slots = generation.slots![part.id]
-      checkCurrent(book, module, slots)
+      const request = moduleRequest(book, path, module, part, slots)
       // A restart must not rebill a valid lesson or reshuffle a partial result.
       const row = database().prepare('SELECT data FROM contents WHERE book=? AND part=?').get(book, part.id)
       const previous: PartContent | undefined = row && JSON.parse(row.data as string)
       const samePlan = previous?.lesson.practice.some((s) => slots.some((slot) => slot.id === s.id))
-      const draft = previous && samePlan ? previous : await makeLesson(book, module, part, slots)
-      checkCurrent(book, module, slots)
+      const draft = previous && samePlan ? previous : await makeLesson(request, module, part, slots)
+      request.guard()
       const { generation: format, images, lesson } = draft
       const checkpoint = (exercises: Exercise[]) =>
         savePart(book, part.id, { generation: format, images, lesson, exercises }, true)
       checkpoint(draft.exercises)
       phase.set(part.id, 'exercises')
       report()
-      const exercises = await makeExercises(book, module, part, draft, slots, checkpoint)
-      checkCurrent(book, module, slots)
+      const exercises = await makeExercises(book, request, module, part, draft, slots, checkpoint)
+      request.guard()
       const filled = new Set(exercises.map((e) => e.id))
       savePart(book, part.id, {
         generation: format,
@@ -676,8 +721,9 @@ export async function replaceQuestion(book: string, moduleId: string, objectiveI
   )
     return
   if (!reserve) slot.replacementFor = scopeSignature(course, objective.id)
-  const [exercise] = await makeExercises(book, module, part, content, [slot])
-  checkCurrent(book, module, [slot])
+  const request = moduleRequest(book, path, module, part, [slot])
+  const [exercise] = await makeExercises(book, request, module, part, content, [slot])
+  request.guard()
   if (!exercise) throw Error('Nessuna nuova variante disponibile. Riprova.')
   appendQuestion(book, part.id, exercise, slot)
 }
@@ -760,8 +806,7 @@ export function appendReserve(book: string, partId: string, exercise: Exercise) 
 function exercisePages(book: string, exercise: Exercise) {
   const course = courseOf(book)
   return exercise.refs.flatMap((ref) => {
-    const source = course.sources.find((s) => s.id === ref.sourceId)
-    const page = source && teaches(source) && source.pages.find((p) => p.number === ref.page)
+    const page = teachingPage(course, ref)?.page
     return page ? [pageText(page).slice(0, 3000)] : []
   })
 }
@@ -778,17 +823,42 @@ function exerciseScope(book: string, exercise: Exercise) {
   }
 }
 
+/** Capture permission and scope once. Reset keeps AI preferences, so the
+ * original exercise must also still belong to a published part. */
+function exerciseRequest(book: string, exercise: Exercise) {
+  const path = readPath(book)
+  const scope = exerciseScope(book, exercise)
+  const guard = () => {
+    if (!path.consent || path.consent !== readPath(book).consent)
+      throw Error('Autorizzazione cambiata. Riprova.')
+    const saved = database()
+      .prepare(
+        `SELECT item.value AS body
+      FROM contents AS c, json_each(c.data, '$.exercises') AS item
+      WHERE c.book = ? AND json_extract(c.data, '$.pending') IS NOT 1
+        AND json_extract(item.value, '$.id') = ? LIMIT 1`,
+      )
+      .get(book, exercise.id)
+    if (!saved || JSON.stringify(JSON.parse(saved.body as string)) !== JSON.stringify(exercise))
+      throw Error('La lezione non è più disponibile.')
+    if (JSON.stringify(exerciseScope(book, exercise)) !== JSON.stringify(scope))
+      throw Error('La profondità è cambiata. Verifica di nuovo la risposta.')
+  }
+  return { path, scope, guard }
+}
+
 export async function clarifyAnswer(book: string, exercise: Exercise, input: FollowUp, signal?: AbortSignal) {
+  const { path, scope, guard } = exerciseRequest(book, exercise)
   const english = input.review?.lang === 'en' && 'questionEn' in exercise
   // Keep the solution and the grading key out of a hint before a retry.
   return ask(
     clarification,
     'teach',
-    readPath(book),
+    path,
     clarificationPrompt('it'),
     {
       ...input,
-      scope: exerciseScope(book, exercise),
+      scope,
       exercise: {
         question: english ? exercise.questionEn : exercise.question,
         context: english ? exercise.contextEn || exercise.context : exercise.context,
@@ -800,12 +870,7 @@ export async function clarifyAnswer(book: string, exercise: Exercise, input: Fol
       },
       pages: exercisePages(book, exercise),
     },
-    {
-      signal,
-      guard: () => {
-        exerciseScope(book, exercise)
-      },
-    },
+    { signal, guard },
   )
 }
 
@@ -835,7 +900,7 @@ export async function gradeReasoned(
   signal?: AbortSignal,
   selected?: number,
 ) {
-  const scope = exerciseScope(book, exercise)
+  const { path, scope, guard } = exerciseRequest(book, exercise)
   const english = lang === 'en' && !!exercise.questionEn
   const option =
     exercise.type === 'choiceJustify' && selected !== undefined && Number.isInteger(selected)
@@ -854,7 +919,7 @@ export async function gradeReasoned(
   const grade = await ask(
     completeGrade,
     'grade',
-    readPath(book),
+    path,
     gradePrompt,
     {
       scope,
@@ -870,15 +935,8 @@ export async function gradeReasoned(
       pages: exercisePages(book, exercise),
       studentAnswer: answer,
     },
-    {
-      signal,
-      guard: () => {
-        exerciseScope(book, exercise)
-      },
-    },
+    { signal, guard },
   )
-  if (JSON.stringify(exerciseScope(book, exercise)) !== JSON.stringify(scope))
-    throw Error('La profondità è cambiata. Verifica di nuovo la risposta.')
   return grade
 }
 
@@ -890,25 +948,8 @@ export async function correctEnglish(
   answer: string,
   signal?: AbortSignal,
 ) {
-  const guard = () => {
-    exerciseScope(book, exercise)
-    if (
-      !readPath(book).modules.some((m) =>
-        m.parts.some((p) => p.objectives.some((o) => o.id === exercise.objectiveId)),
-      )
-    )
-      throw Error('La lezione non è più disponibile.')
-  }
-  const feedback = await ask(
-    englishOutput,
-    'english',
-    readPath(book),
-    englishPrompt,
-    { studentAnswer: answer },
-    { signal, guard },
-  )
-  guard()
-  return feedback
+  const { path, guard } = exerciseRequest(book, exercise)
+  return ask(englishOutput, 'english', path, englishPrompt, { studentAnswer: answer }, { signal, guard })
 }
 
 // Jobs live in this process. If it restarts, finished parts are already saved

@@ -42,9 +42,8 @@ export function ProposeQuestion({
   const objective = choices.find((o) => o.id === selected)
   if (!objective) return null
   const objectiveId = objective.id
-  async function send() {
+  async function send(action: 'propose' | 'approve' | 'discard') {
     if (controller.current || disabled || saved) return
-    const action = proposal ? 'approve' : 'propose'
     const sending = new AbortController()
     controller.current = sending
     setBusy(true)
@@ -59,7 +58,7 @@ export function ProposeQuestion({
       if (result.saved) {
         setSaved(true)
         window.dispatchEvent(new Event('folio-reserve-added'))
-      } else setProposal(result.proposal)
+      } else setProposal(result.discarded ? undefined : result.proposal)
     } catch (problem) {
       if (!sending.signal.aborted) setError(message(problem))
     } finally {
@@ -110,18 +109,15 @@ export function ProposeQuestion({
           )}
           {error && <p role="alert">{error}</p>}
           <div className="row wrap">
-            <button className="secondary" disabled={busy || disabled} onClick={() => void send()}>
+            <button
+              className="secondary"
+              disabled={busy || disabled}
+              onClick={() => void send(proposal ? 'approve' : 'propose')}
+            >
               {busy ? 'Attendi…' : proposal ? 'Approva per il ripasso' : 'Proponi una domanda'}
             </button>
             {proposal && (
-              <button
-                className="link"
-                disabled={busy}
-                onClick={() => {
-                  setProposal(undefined)
-                  setError('')
-                }}
-              >
+              <button className="link" disabled={busy || disabled} onClick={() => void send('discard')}>
                 Scarta
               </button>
             )}

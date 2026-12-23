@@ -1,28 +1,14 @@
 import { attached, lessonPassages, type Anchor, type Passage } from './annotations'
 import { stepsFor, type Contents, type StudyPath } from './path'
+import { effectiveScope } from './scope'
+import { teachingPage } from './source-eligibility'
 import { visibleSteps } from './session'
 import type { Course, Notebook, Ref } from './types'
 
 const same = (a: Ref, b: Ref) => a.page === b.page && a.sourceId === b.sourceId
-function eligibleSource(course: Course, ref: Ref) {
-  const source = course.sources.find((s) => s.id === ref.sourceId)
-  if (!source || source.heldOut || !['notes', 'solution', 'syllabus'].includes(source.kind)) return
-  if (
-    course.sources.some(
-      (s) =>
-        s.heldOut &&
-        ((s.fingerprint && s.fingerprint === source.fingerprint) ||
-          (s.examId && s.examId.trim().toLowerCase() === source.examId?.trim().toLowerCase())),
-    )
-  )
-    return
-  return source
-}
 export function selectionPage(course: Course, ref: Ref) {
-  const source = eligibleSource(course, ref)
-  if (!source) return
-  const page = source.pages.find((p) => p.number === ref.page)
-  if (page?.text.trim()) return { source, page }
+  const found = teachingPage(course, ref)
+  return found?.page.text.trim() ? found : undefined
 }
 
 /** For old lessons these are optional pages to consult, never block citations. */
@@ -37,7 +23,13 @@ const windowed = (text: string, start: number, end: number) => {
   return text.slice(left, left + width)
 }
 
-type Context = { quote: string; block?: string; page?: string; pageOrigin?: 'block' | 'part' | 'selection' }
+type Context = {
+  quote: string
+  block?: string
+  page?: string
+  pageOrigin?: 'block' | 'part' | 'selection'
+  scope?: ReturnType<typeof effectiveScope>
+}
 
 /** Project only permitted text. A request can identify a location but never
  * supply the page, block, exercise or course context sent to the model. */
@@ -69,19 +61,21 @@ export function selectionContext(
   if (!passage || !attached(anchor, passage)) return
   const verified = !!passage.refs?.length
   const refs = verified ? passage.refs! : (passage.partRefs ?? [])
-  if (
-    refs.some(
-      (ref) =>
-        !passage.partRefs?.some((r) => same(r, ref)) ||
-        !eligibleSource(course, ref)?.pages.some((p) => p.number === ref.page),
-    )
-  )
-    return
+  if (refs.some((ref) => !passage.partRefs?.some((r) => same(r, ref)) || !teachingPage(course, ref))) return
   const choices = pageChoices(course, passage)
   const ref = chosen ? choices.find((r) => same(r, chosen)) : verified ? choices[0] : undefined
   if (chosen && !ref) return
   const quote = passage.text.slice(start, end)
   const data: Context = { quote, block: windowed(passage.text, start, end) }
+  const objective = part.objectives.find((o) => o.id === passage.objectiveId)
+  if (
+    objective &&
+    course.scopes?.objectives[objective.id]?.explicit &&
+    course.objectives.some((o) => o.guided && o.id === objective.id) &&
+    verified &&
+    refs.every((r) => objective.refs.some((source) => same(source, r)))
+  )
+    data.scope = effectiveScope(course, objective.id)
   if (ref) {
     const text = selectionPage(course, ref)!.page.text
     const offset = Math.max(0, text.indexOf(quote))

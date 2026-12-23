@@ -156,11 +156,13 @@ function Notes({
   actions,
   open,
   stale,
+  courseIndex = false,
 }: {
   notes: Annotation[]
   actions: Actions
   open: (note: Annotation) => void
   stale: (note: Annotation) => boolean
+  courseIndex?: boolean
 }) {
   const [editing, setEditing] = useState<Annotation>()
   if (!notes.length) return null
@@ -186,9 +188,9 @@ function Notes({
           {stale(n) ? (
             <small>Da ricollegare. Seleziona un nuovo passaggio e scegli “Ricollega”.</small>
           ) : (
-            n.anchor.quote && (
+            (n.anchor.quote || courseIndex) && (
               <button className="link" onClick={() => open(n)}>
-                Vai al passaggio
+                {n.anchor.quote ? 'Vai al passaggio' : 'Vai alla pagina'}
               </button>
             )
           )}
@@ -451,6 +453,7 @@ export function AnnotationIndex({ actions }: { actions: Actions }) {
   return (
     <>
       <Notes
+        courseIndex
         actions={actions}
         notes={course.annotations ?? []}
         open={open}

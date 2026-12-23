@@ -52,11 +52,19 @@ function target(book: string, objectiveId: string, { course, context, path, cont
 
 export async function interrogate(
   book: string,
-  objectiveId: string,
-  approve: string | undefined,
+  operation: { objectiveId: string } & (
+    { action: 'propose' } | { action: 'approve' | 'discard'; proposal: string }
+  ),
   resolve: () => Context,
   signal: AbortSignal,
 ) {
+  if (operation.action === 'discard') {
+    resolve()
+    // Retrying a discard must never remove a newer proposal from another tab.
+    if (pending.get(book)?.id === operation.proposal) pending.delete(book)
+    return { discarded: true }
+  }
+  const { objectiveId } = operation
   const current = () => target(book, objectiveId, resolve())
   const { part, ref, data, fingerprint, path } = current()
   const guard = () => {
@@ -64,8 +72,8 @@ export async function interrogate(
       throw Error('L’argomento o la fonte è cambiato. Crea una nuova domanda.')
   }
   let offer = pending.get(book)
-  if (approve) {
-    if (!offer || offer.id !== approve || offer.fingerprint !== fingerprint)
+  if (operation.action === 'approve') {
+    if (!offer || offer.id !== operation.proposal || offer.fingerprint !== fingerprint)
       throw Error('Proposta scaduta o modificata. Genera una nuova domanda.')
     const exercise = await offer.exercise
     guard()

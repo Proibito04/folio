@@ -311,3 +311,32 @@ test('raising depth or adding a required outcome reopens gaps and accepts only a
   assert.ok(scopeState.safeParse(error.scopes).success)
   assert.notEqual(scopeSignature(error, iso.id), scopeSignature(original, iso.id))
 })
+
+test('raising a concept-only goal to exam requires new evidence even for explanation-only objectives', () => {
+  const goal = { ...iso, apply: false }
+  const original = {
+    ...course,
+    objectives: [{ ...course.objectives[0], bothSkills: false }],
+    attempts: ['2026-03-20', '2026-03-21'].map((day) => ({
+      ...outcome(choice, day),
+      depth: 'concept' as const,
+    })),
+  }
+  const simple = { ...choice, depth: 'concept' as const }
+  const pool = { a: { ...contents.a, exercises: [simple] } }
+  const conceptOnly = changeScope(original, pool, goal, concept)
+  const exam = changeScope(conceptOnly, pool, goal, standardScope)
+  const today = '2026-03-25'
+  assert.equal(statusFor(conceptOnly, goal.id, today).confirmed, true)
+  assert.equal(statusFor(exam, goal.id, today).attempted, false)
+  assert.deepEqual(scopedContents(exam, pool).a.exercises, [])
+  assert.deepEqual(missingObjectives(exam, { ...part, objectives: [goal] }, pool), [goal])
+  assert.equal(compatible(exam, { ...simple, purpose: 'reserve' }), false)
+  assert.equal(compatibleAttempt(exam, { ...original.attempts[0], exerciseId: 'other' }), false)
+  assert.equal(compatible(undoScope(conceptOnly), simple), false)
+  assert.equal(compatibleAttempt(undoScope(conceptOnly), original.attempts[0]), false)
+  assert.equal(compatible(exam, { ...choice, id: 'legacy' }), true)
+  assert.equal(compatibleAttempt(exam, outcome({ ...choice, id: 'legacy' }, today)), true)
+  assert.equal(statusFor(undoScope(exam), goal.id, today).confirmed, true)
+  assert.equal(exam.attempts.length, 2)
+})
