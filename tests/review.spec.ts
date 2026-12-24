@@ -101,7 +101,6 @@ test('a narrow exclusion in a live lesson preserves the selection and start time
   await expect.poll(async () => (await state(page)).book.place?.plan).toEqual(before.plan)
   await page.reload()
   await expect(option).toHaveAttribute('aria-pressed', 'true')
-  await completeGroup(page, 3)
   await page.getByRole('button', { name: 'Correggi', exact: true }).click()
   await expect.poll(async () => (await state(page)).book.course.attempts.length).toBe(1)
   await page.getByRole('button', { name: 'Troppo specifica' }).click()
@@ -141,16 +140,16 @@ test('offline quick failure stays due, clean success advances three days, timed 
   const { workspace, rev, book } = await state(page)
   const today = localDay()
   book.course.attempts = [a, b].map((p): Attempt => {
-    const e = contents[p.id].exercises.find((e) => e.purpose === 'inline')!
+    const e = contents[p.id].exercises.find((e) => e.purpose === 'inline' || e.type === 'match')!
     return {
       id: randomUUID(),
       exerciseId: e.id,
       sessionId: 'prior',
-      origin: 'inline',
+      origin: e.quick ? 'inline' : 'practice',
       firstSubmission: true,
       objectiveId: e.objectiveId,
       day: shift(today, -1),
-      skill: 'explain',
+      skill: e.skill,
       result: 'correct',
       assisted: false,
       question: e.question,
@@ -254,6 +253,18 @@ test('a lesson card shows inherited depth once and lets the keyboard set and cle
       explicit: false,
       depth: 'concept',
     })
+  const add = page.getByRole('button', { name: 'Aggiungi test da 10 domande' })
+  await expect(add).toBeEnabled()
+  await add.click()
+  await expect(add).toHaveCount(0)
+  await page.reload()
+  await card.getByRole('button', { name: 'Studia ' + part.title }).click()
+  await expect(page.getByText('Domanda lampo', { exact: true })).toHaveCount(1)
+  const plan = (await state(page)).book.place!.plan!
+  expect(plan.filter((s) => s.phase === 'inline')).toHaveLength(1)
+  expect(plan.filter((s) => s.phase === 'practice')).toHaveLength(1)
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  await expect(page.getByText('Test di 10 domande', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
 })
 

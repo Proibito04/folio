@@ -1,4 +1,5 @@
 import {
+  chapterCheck,
   scopedContents,
   requiresApplication,
   compatibleAttempt,
@@ -84,7 +85,8 @@ export function buildPlan(
         if (written) continue
         written = true
         step.seconds = full ? 180 : 360
-      } else {
+      } else if (!e.supplement) {
+        // Adding a test to an older lesson must not displace its existing practice.
         if (step.seconds > budget) continue
         budget -= step.seconds
       }
@@ -379,6 +381,7 @@ export function reconcilePlan(course: Course, place: Place, raw: Contents): Plac
         const hasCore = contents[part]?.exercises.some(
           (e) =>
             e.objectiveId === objectiveId &&
+            !chapterCheck(contents[part], e) &&
             requiredStudy(e) &&
             (!requiresApplication(course, objectiveId) || e.skill === 'apply'),
         )

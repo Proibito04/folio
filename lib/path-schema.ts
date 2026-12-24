@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { choiceStages, positionDependent, stages } from './choices'
+import { choiceStages, positionDependent, stages, validFollowUpCount } from './choices'
 import type { Ref } from './types'
 import type { Detail, DepthLevel } from './scope'
 
@@ -221,8 +221,14 @@ export const exerciseBody = z.discriminatedUnion('type', [
   choiceSchema
     .extend({
       type: z.literal('choice'),
-      followUps: z.array(followUpChoice).min(2).max(4).optional(),
+      followUps: z.array(followUpChoice).refine(validFollowUpCount, 'Use 3, 4, 5 or 10 questions').optional(),
     })
+    .refine(
+      (item) =>
+        item.followUps?.length !== 9 ||
+        [item, ...item.followUps].filter((q) => q.options.filter((o) => o.correct).length === 1).length === 5,
+      'A ten-question test requires five single-answer and five multiple-answer questions',
+    )
     .refine(independent, positionMessage),
   z
     .object({
@@ -308,8 +314,10 @@ export const followUp = z.object({
 export type FollowUp = z.infer<typeof followUp>
 
 export interface Slot {
+  /** Added on request to a published part with its own existing time budget. */
+  supplement?: true
   /** Number of questions in one locally graded exercise. Omitted on standalone checks. */
-  choiceCount?: 3 | 4 | 5
+  choiceCount?: 3 | 4 | 5 | 10
   /** Absent on legacy items, whose option indexes and bilingual fields are immutable. */
   purpose?: 'inline' | 'core' | 'reserve' | 'recap' | 'joint' | 'consolidation'
   seconds?: number

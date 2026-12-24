@@ -1,8 +1,12 @@
-import type { Exercise } from './path-schema'
+import type { Exercise, Slot } from './path-schema'
 import type { Attempt, Place, Response } from './types'
 
 export const stages = ['recognise', 'distinguish', 'compare', 'infer', 'apply', 'transfer'] as const
 export type ChoiceStage = (typeof stages)[number]
+export function validFollowUpCount(items: unknown[]) {
+  return [2, 3, 4, 9].includes(items.length)
+}
+
 export const stageLabels: Record<ChoiceStage, string> = {
   recognise: 'Riconosci',
   distinguish: 'Distingui',
@@ -13,7 +17,33 @@ export const stageLabels: Record<ChoiceStage, string> = {
 }
 
 /** The server fixes the progression before generation, including repair calls. */
-export function choiceStages(count: 3 | 4 | 5): ChoiceStage[] {
+export function choiceStages(count: NonNullable<Slot['choiceCount']>, concept = false): ChoiceStage[] {
+  if (count === 10)
+    return concept
+      ? [
+          'recognise',
+          'recognise',
+          'recognise',
+          'recognise',
+          'compare',
+          'compare',
+          'compare',
+          'apply',
+          'apply',
+          'apply',
+        ]
+      : [
+          'recognise',
+          'distinguish',
+          'distinguish',
+          'compare',
+          'compare',
+          'infer',
+          'infer',
+          'apply',
+          'apply',
+          'transfer',
+        ]
   if (count === 3) return ['recognise', 'compare', 'apply']
   if (count === 4) return ['recognise', 'distinguish', 'compare', 'apply']
   return ['recognise', 'distinguish', 'compare', 'infer', 'transfer']

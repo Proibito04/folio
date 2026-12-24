@@ -4,8 +4,16 @@ import { z } from 'zod'
 import { infer, InferError } from './auth'
 import { database } from './local'
 import { choiceItems, choiceStages, quickView, shuffleOptions } from './choices'
-import { compatible, effectiveScope, missingObjectives, scopeSignature } from './scope'
-import { planGeneration, plannedSlot, unchangedScope } from './generation-plan'
+import { isBriefJustification } from './justification'
+import {
+  compatible,
+  effectiveScope,
+  missingObjectives,
+  practiceNeeds,
+  scopedContents,
+  scopeSignature,
+} from './scope'
+import { planGeneration, plannedSlot, supplementalTests, unchangedScope } from './generation-plan'
 import { integrateLectures, pairDrafts, unassignedPages, unassignedReason } from './lectures'
 import { itemIdentity } from './session'
 import { repairSymbols } from './materials'
@@ -598,7 +606,7 @@ async function makeExercises(
       skill: s.skill,
       difficulty: s.difficulty,
       choiceCount: s.choiceCount,
-      stages: s.choiceCount && choiceStages(s.choiceCount),
+      stages: s.choiceCount && choiceStages(s.choiceCount, s.depth === 'concept'),
       purpose: s.purpose,
       seconds: s.seconds,
       objective: part.objectives[index].title,
@@ -656,6 +664,7 @@ async function makeExercises(
       )
         continue
       const data = body.data
+      if (data.type === 'choiceJustify' && !isBriefJustification(data.model, evidence.data.lang)) continue
       if (data.type === 'choice') {
         const stages = expected.stages ?? ['recognise']
         const rest = data.followUps ?? []
@@ -772,6 +781,64 @@ export async function makeModule(
   for (const result of results) if (result.status === 'rejected') throw result.reason
 }
 
+/** Publish all additions to a chapter together. Keep the saved teaching
+ * blocks, original keys and generation snapshot intact. */
+export async function addPracticeTests(book: string, moduleId: string) {
+  const path = readPath(book)
+  const module = path.modules.find((m) => m.id === moduleId)
+  if (!module) throw Error('Modulo non trovato. Ricarica la pagina.')
+  const original = readContents(book)
+  const course = courseOf(book)
+  const active = scopedContents(course, original)
+  const updates: (() => void)[] = []
+  const checkSession = () => {
+    const place = notebookOf(book).place
+    if (place && module.parts.some((p) => place.parts.includes(p.id)))
+      throw Error('Completa la sessione in corso prima di aggiungere il test.')
+  }
+  checkSession()
+  for (const part of module.parts) {
+    const content = original[part.id]
+    if (!content) throw Error('Completa la generazione del modulo prima di aggiungere il test.')
+    const needs = practiceNeeds(active[part.id], part.id === module.parts[0].id)
+    if (!needs.test && !needs.inline) continue
+    const lang = content.generation?.lang ?? module.generation?.lang ?? path.lang
+    const slots = supplementalTests(course, module, part, lang).filter((s) =>
+      s.purpose === 'inline' ? needs.inline : needs.test,
+    )
+    const request = moduleRequest(book, path, module, part, slots)
+    const additions = await makeExercises(book, request, module, part, content, slots)
+    checkSession()
+    updates.push(() => {
+      request.guard()
+      // Re-read after all model calls so a concurrently accepted reserve is kept.
+      const latest = checkAdditions(book, part.id, additions)
+      const { lesson } = latest
+      const check = slots.find((s) => s.purpose === 'inline')
+      savePart(book, part.id, {
+        ...latest,
+        exercises: [...latest.exercises, ...additions],
+        lesson: {
+          ...lesson,
+          blocks: check ? [...lesson.blocks, { type: 'check', slot: check }] : lesson.blocks,
+          practice: [...lesson.practice, ...slots.filter((s) => s !== check)],
+        },
+      })
+    })
+  }
+  if (!updates.length) return
+  const db = database()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    checkSession()
+    for (const publish of updates) publish()
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
 /** Explicit, one-objective requests only. Keep the retired item and all old
  * indexes in the stored content so undo and answer history stay intact. */
 export async function replaceQuestion(book: string, moduleId: string, objectiveId: string, reserve: boolean) {
@@ -818,31 +885,32 @@ export async function replaceQuestion(book: string, moduleId: string, objectiveI
 /** Re-read at the point of insertion. A queued replacement and a question
  * approved from a passage can finish in either order. Never overwrite the
  * other's new item with a stale copy of the part. */
-function checkAddition(book: string, partId: string, exercise: Exercise) {
+function checkAdditions(book: string, partId: string, exercises: Exercise[]) {
   const path = readPath(book)
   const part = path.modules.flatMap((m) => m.parts).find((p) => p.id === partId)
-  const objective = part?.objectives.find((o) => o.id === exercise.objectiveId)
   const course = courseOf(book)
   const content = readContents(book)[partId]
   const { label, refs } = citations(course)
-  if (
-    !path.consent ||
-    !content ||
-    !objective ||
-    !exercise.refs.length ||
-    exercise.refs.some(
-      (r) => !refs([label(r)]).length || !objective.refs.some((o) => label(o) === label(r)),
-    ) ||
-    !unchangedScope(course, exercise) ||
-    !compatible(course, exercise)
-  )
-    throw Error('Fonte o profondità modificata. Verifica di nuovo la domanda.')
-  if (duplicate(exercise, content.exercises)) throw Error('Questa domanda è già disponibile.')
+  if (!path.consent || !content || !part) throw Error('Parte non disponibile.')
+  for (const exercise of exercises) {
+    const objective = part.objectives.find((o) => o.id === exercise.objectiveId)
+    if (
+      !objective ||
+      !exercise.refs.length ||
+      exercise.refs.some(
+        (r) => !refs([label(r)]).length || !objective.refs.some((o) => label(o) === label(r)),
+      ) ||
+      !unchangedScope(course, exercise) ||
+      !compatible(course, exercise)
+    )
+      throw Error('Fonte o profondità modificata. Verifica di nuovo la domanda.')
+    if (duplicate(exercise, content.exercises)) throw Error('Questa domanda è già disponibile.')
+  }
   return content
 }
 
 function appendQuestion(book: string, partId: string, exercise: Exercise, slot?: Slot) {
-  const content = checkAddition(book, partId, exercise)
+  const content = checkAdditions(book, partId, [exercise])
   savePart(book, partId, {
     ...content,
     lesson: slot ? { ...content.lesson, practice: [...content.lesson.practice, slot] } : content.lesson,
@@ -882,7 +950,7 @@ export function offerReserve(
     options: shuffleOptions(proposed.options),
     followUps: proposed.followUps.map((q) => ({ ...q, options: shuffleOptions(q.options) })),
   }
-  checkAddition(book, partId, exercise)
+  checkAdditions(book, partId, [exercise])
   return exercise
 }
 

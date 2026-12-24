@@ -28,9 +28,19 @@ Con **Solo concetti** ogni obiettivo può avere una figura con una didascalia di
 
 La spiegazione resta autonoma e le domande non dipendono dalla figura. Se l’anteprima non è disponibile, restano il titolo e la didascalia. I controlli verificano i riferimenti e i limiti del riquadro. La scelta del ritaglio e la sua interpretazione dipendono dal modello.
 
+## Formato 4
+
+Ogni capitolo del percorso corrisponde a un modulo. Nella prima parte, dopo la spiegazione di un argomento, compare una sola **Domanda lampo** senza quesiti successivi. La seconda parte prosegue la lettura senza altre interruzioni. Anche i moduli con quattro obiettivi e quelli con **Solo concetti** includono la domanda.
+
+Ogni parte ha un **Test di 10 domande** obbligatorio negli esercizi. Cinque domande richiedono una sola risposta e cinque richiedono tutte le opzioni corrette. Folio controlla le chiavi e la progressione prima del salvataggio. Con **Solo concetti** il test dura al massimo quattro minuti e riguarda solo lo scopo e il riconoscimento di esempi. La consegna vale un esercizio e mostra il punteggio su dieci.
+
+Per **Scelta con motivazione** la soluzione indica la lettera corretta e un solo motivo. Le nuove risposte di riferimento hanno una frase di massimo 20 parole e 160 caratteri. I criteri restano disponibili per la valutazione. Per i vecchi esercizi Folio mostra la prima frase o, se più breve, il motivo associato alla scelta corretta.
+
+I moduli già pronti conservano il formato originale. In **Percorso** puoi scegliere **Aggiungi test da 10 domande** per integrare gli esercizi. Folio richiede solo i nuovi quesiti, conserva le spiegazioni e gli indici delle annotazioni e sostituisce le verifiche nella lettura senza cancellare le risposte storiche. Le nuove attività contano per il completamento e si aggiungono al tempo stimato per gli esercizi precedenti.
+
 ## Formato 3
 
-Ogni nuovo esercizio a scelta multipla ha 3, 4 o 5 quesiti secondo il tempo assegnato. La prima domanda mantiene i campi originali. Le altre sono in `followUps` e le selezioni in `moreSelected`. L'applicazione impone l'ordine degli stadi dal riconoscimento al confronto e all'applicazione. I gruppi più lunghi richiedono anche distinzione, deduzione o trasferimento a uno scenario diverso. L'ambito d'esame continua a valere per ogni alternativa. Per i soli concetti si resta sul riconoscimento di esempi. La pratica di ogni parte e gli esercizi scelti per il ripasso seguono livelli di difficoltà crescenti, mantenendo la priorità fra pari livello.
+Nel formato 3 ogni esercizio a scelta multipla ha 3, 4 o 5 quesiti secondo il tempo assegnato. La prima domanda mantiene i campi originali. Le altre sono in `followUps` e le selezioni in `moreSelected`. L'applicazione impone l'ordine degli stadi dal riconoscimento al confronto e all'applicazione. I gruppi più lunghi richiedono anche distinzione, deduzione o trasferimento a uno scenario diverso. L'ambito d'esame continua a valere per ogni alternativa. Per i soli concetti si resta sul riconoscimento di esempi. La pratica di ogni parte e gli esercizi scelti per il ripasso seguono livelli di difficoltà crescenti, mantenendo la priorità fra pari livello.
 
 Serve una selezione per ogni quesito. Il risultato è corretto solo se tutte le selezioni corrispondono alle rispettive chiavi, parziale se almeno una risposta è corretta o parzialmente corretta e le altre non lo sono, errato negli altri casi. Folio salva un solo tentativo, mostra il dettaglio per quesito e assegna un solo avanzamento. I singoli quesiti non costituiscono verifiche di ritenzione indipendenti. **Interrogami su questo** prepara un gruppo di tre. **Già ripassato?** usa il primo quesito autonomo della riserva con lo stesso identificatore. La scelta con breve giustificazione resta un esercizio scritto distinto.
 

@@ -3,7 +3,7 @@ import type { Contents } from '../lib/path'
 
 /** The first choice is made explicitly by each scenario. Find the remaining
  * options by their text, never by letter, even after reloading a draft. */
-export async function completeGroup(page: Page, count: 3 | 4 | 5, correct = true) {
+export async function completeGroup(page: Page, count: 3 | 4 | 5 | 10, correct = true) {
   const item = (i: number) => page.getByRole('group', { name: 'Quesito ' + i + ' di ' + count, exact: true })
   const first = await item(1).getByRole('heading').innerText()
   const { workspace } = await (await page.request.get('/api/state')).json()

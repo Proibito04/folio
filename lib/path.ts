@@ -23,7 +23,7 @@ export interface PathPart {
   objectives: PathObjective[]
 }
 export interface Generation {
-  version: 2 | 3
+  version: 2 | 3 | 4
   slots?: Record<string, Slot[]>
   lang: Lang
   parts: string[]

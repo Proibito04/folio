@@ -72,7 +72,7 @@ function addHistory(book: Notebook, path: StudyPath, contents: Contents) {
   const day = (ago: number) => shift(localDay(), -ago)
   const exercises = [a, b].flatMap((p) => contents[p.id].exercises)
   const omitted = contents[a.id].exercises.find((e) => e.type === 'cloze')!
-  const repeat = contents[b.id].exercises.find((e) => e.purpose === 'inline')!
+  const repeat = contents[b.id].exercises.find((e) => e.type === 'match')!
   const attempts = book.course.attempts
   function study(parts: string[], minutes: number, ago: number): Run {
     const id = randomUUID()
@@ -181,7 +181,7 @@ for (const width of [1440, 375])
       await expect(value('Concetti e spiegazione')).toHaveText('2 / 2')
       await expect(value('Applicazione')).toHaveText('1 / 2')
       await expect(score).toContainText('1 con aiuti · 1 ripetizione o nuovo tentativo')
-      await expect(value('Esercizi obbligatori disponibili')).toHaveText('7 / 8')
+      await expect(value('Esercizi obbligatori disponibili')).toHaveText('6 / 7')
       await expect(value('Obiettivi affrontati')).toHaveText('2 / 2')
       await expect(value('Obiettivi confermati')).toHaveText('0 / 2')
       await expect(value('Riepiloghi da completare')).toHaveText('2')
@@ -204,7 +204,7 @@ for (const width of [1440, 375])
       await expect(score.getByText('1 / 2', { exact: true })).toBeVisible()
       await expect(value('Ripasso e verifiche rapide')).toHaveText('4 min')
       await expect(value('Lettura attiva')).toHaveText('—')
-      await expect(value('Esercizi obbligatori disponibili')).toHaveText('7 / 8')
+      await expect(value('Esercizi obbligatori disponibili')).toHaveText('6 / 7')
       await page.getByText(/Prova personale .*2 \/ 10/).click()
       await expect(page.getByText('50 min previsti · 38 min trascorsi')).toBeVisible()
       await expect(page.getByText('Prove a distanza · 2 / 2')).toBeVisible()

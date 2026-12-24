@@ -157,7 +157,11 @@ function accepts(course: Course, id: string, exercise: Exercise, needs: Set<Deta
       return false
   }
   if (scope.depth === 'concept') {
-    if (exercise.skill !== 'explain' || (exercise.seconds ?? 60) > 60) return false
+    if (exercise.purpose === 'inline' && exercise.depth !== 'concept' && !exercise.choiceCount) return false
+    // A concept test is ten short recognition questions. Longer exam sets
+    // must not survive a change to concept depth.
+    const conceptTest = exercise.depth === 'concept' && exercise.choiceCount === 10
+    if (exercise.skill !== 'explain' || (exercise.seconds ?? 60) > (conceptTest ? 240 : 60)) return false
     if (exercise.type !== 'choice' && !(exercise.type === 'cloze' && exercise.gaps.length === 1)) return false
     if (['joint', 'recap', 'consolidation'].includes(exercise.purpose ?? '')) return false
   }
@@ -298,18 +302,38 @@ export function undoScope(course: Course) {
   return undo ? revised(course, undo.previous, undo.ids) : course
 }
 
+export function chapterCheck(content: PartContent, exercise: Exercise) {
+  return exercise.quick && !exercise.choiceCount && (exercise.supplement || content.generation?.version === 4)
+}
+
+/** Use the active view. A retired or reported test can be replaced without
+ * regenerating an otherwise compatible chapter check, and vice versa. */
+export function practiceNeeds(content: PartContent, first: boolean) {
+  return {
+    test: !content.exercises.some((e) => e.choiceCount === 10),
+    inline: first && !content.exercises.some((e) => chapterCheck(content, e)),
+  }
+}
+
 /** Produce an active view only. Keep the saved bodies, answer indexes and
  * the complete reading available for history, details and undo. */
 export function scopedContents(course: Course, contents: Contents): Contents {
   return Object.fromEntries(
     Object.entries(contents).map(([id, content]) => {
-      const allowed = content.exercises.filter((e) => compatible(course, e))
+      // Prefer the original on undo, retaining block indexes for annotations.
+      const updated = content.exercises.some((e) => e.supplement)
+      const eligible = content.exercises.filter((e) => compatible(course, e))
+      const test = eligible.find((e) => e.choiceCount === 10)
+      const check = eligible.find((e) => chapterCheck(content, e))
+      const allowed = eligible.filter(
+        (e) => (e.choiceCount !== 10 || e === test) && (!updated || !e.quick || e === check),
+      )
       const covered = new Set(
         allowed
           .filter(
             (e) =>
               !e.replacementFor &&
-              (!e.purpose || e.purpose === 'core' || e.purpose === 'inline') &&
+              (!e.purpose || e.purpose === 'core' || (e.purpose === 'inline' && !chapterCheck(content, e))) &&
               (e.required ?? !e.quick) &&
               (!requiresApplication(course, e.objectiveId) || e.skill === 'apply'),
           )
@@ -323,7 +347,14 @@ export function scopedContents(course: Course, contents: Contents): Contents {
           e.replacementFor !== scopeSignature(course, e.objectiveId)
         )
           return []
-        if (e.purpose === 'reserve' || effectiveScope(course, e.objectiveId).depth !== 'concept') return [e]
+        if (
+          e.supplement ||
+          e.purpose === 'reserve' ||
+          effectiveScope(course, e.objectiveId).depth !== 'concept'
+        )
+          return [e]
+        // The standalone reading check does not use up the practice slot.
+        if (e.purpose === 'inline' && e.depth === 'concept' && !e.choiceCount) return [e]
         if (selected.has(e.objectiveId)) return []
         selected.add(e.objectiveId)
         return [{ ...e, depth: 'concept' as const, required: true, seconds: e.seconds ?? 60 }]
@@ -343,7 +374,10 @@ export function missingObjectives(course: Course, part: PathPart, contents: Cont
   const content = contents[part.id]
   if (!content) return []
   const eligible = content.exercises.filter(
-    (e) => !['joint', 'recap', 'reserve', 'consolidation'].includes(e.purpose ?? '') && compatible(course, e),
+    (e) =>
+      !chapterCheck(content, e) &&
+      !['joint', 'recap', 'reserve', 'consolidation'].includes(e.purpose ?? '') &&
+      compatible(course, e),
   )
   return part.objectives.filter(
     (o) =>

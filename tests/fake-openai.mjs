@@ -313,11 +313,26 @@ function followUps(slot, en, layers, variant) {
         : say('Preventivi', 'Quotes'),
   }
   const suffix = /^(Tema |Zero Trust)/.test(slot.objective) ? ' ' + slot.objective : ''
-  const file = '«' + files[slot.purpose] + suffix + '»'
+  const file =
+    '«' + (slot.choiceCount === 10 ? say('Revisioni', 'Audits') : files[slot.purpose]) + suffix + '»'
   const short = slot.choiceCount === 3 && (slot.purpose === 'inline' || slot.seconds === 60)
-  const quiz = layers ? layerQuestions(file, en, short) : permissionQuestions(file, en, short)
-  return slot.stages.slice(1).map((stage) => {
-    const [question, ...choices] = quiz[stage]
+  const questions = layers ? layerQuestions : permissionQuestions
+  const quiz = questions(file, en, short)
+  // Repeated stages need different prompts. The even-numbered questions
+  // have two correct answers, including in the concept-only progression.
+  const test = slot.choiceCount === 10 && [
+    quiz.distinguish,
+    questions(file, en, true).compare,
+    quiz.compareMultiple,
+    quiz.compare,
+    quiz.infer,
+    questions(file, en, true).apply,
+    quiz.applyMultiple,
+    quiz.apply,
+    quiz.transferMultiple,
+  ]
+  return slot.stages.slice(1).map((stage, i) => {
+    const [question, ...choices] = test ? test[i] : quiz[stage]
     const options = choices.map(([text, why, correct = false]) => ({ text, why, correct }))
     return { stage, question, options }
   })
@@ -354,6 +369,45 @@ function layerQuestions(file, en, short) {
           ],
     }
   return {
+    compareMultiple: en
+      ? [
+          'Which controls can detect an unexpected change to ' + file + '?',
+          ['Compare ' + file + ' with a trusted copy', 'A difference shows a change.', true],
+          ['Monitor file writes', 'Each write can trigger a check.', true],
+          ['Hide the file name', 'This does not detect changes.'],
+        ]
+      : [
+          'Quali controlli possono rilevare una modifica inattesa di ' + file + '?',
+          ['Confronto di ' + file + ' con una copia fidata', 'La differenza rivela la modifica.', true],
+          ['Monitoraggio delle scritture', 'Ogni scrittura può attivare un controllo.', true],
+          ['Nome del file nascosto', 'Nascondere il nome non rileva modifiche.'],
+        ],
+    applyMultiple: en
+      ? [
+          'A shared computer displays ' + file + '. What limits access when the user leaves?',
+          ['Lock the screen automatically', 'A passerby must unlock it.', true],
+          ['End the session for ' + file + ' on inactivity', 'Opening it again requires sign-in.', true],
+          ['Rename the shortcut', 'The open document remains visible.'],
+        ]
+      : [
+          'Un PC condiviso mostra ' + file + '. Cosa limita gli accessi quando la persona si allontana?',
+          ['Blocco automatico dello schermo', 'Chi passa deve sbloccarlo.', true],
+          ['Chiusura della sessione di ' + file + ' per inattività', 'Serve un nuovo accesso.', true],
+          ['Cambio del nome del collegamento', 'Il documento aperto resta visibile.'],
+        ],
+    transferMultiple: en
+      ? [
+          'Which copies of ' + file + ' would survive the loss of the original disk?',
+          ['Backup of ' + file + ' on a separate disk', 'The disks are independent.', true],
+          ['A verified copy at another site', 'It uses separate storage.', true],
+          ['A second folder on the same disk', 'Both folders would be lost.'],
+        ]
+      : [
+          'Quali copie di ' + file + ' restano disponibili se si guasta il disco originale?',
+          ['Backup di ' + file + ' su un disco separato', 'I dischi sono indipendenti.', true],
+          ['Una copia verificata in un’altra sede', 'Usa uno spazio di archiviazione diverso.', true],
+          ['Una seconda cartella sullo stesso disco', 'Si perderebbero entrambe le cartelle.'],
+        ],
     distinguish: en
       ? [
           'Which changes add an independent layer for ' + file + '? Select the valid measures.',
@@ -471,6 +525,45 @@ function permissionQuestions(file, en, short) {
           ],
     }
   return {
+    compareMultiple: en
+      ? [
+          'Which actions on ' + file + ' leave the contents unchanged?',
+          ['View a page of ' + file, 'Viewing does not alter the page.', true],
+          ['Search for a word', 'Searching only reads the text.', true],
+          ['Remove an empty row', 'This changes the document.'],
+        ]
+      : [
+          'Quali operazioni lasciano invariato il contenuto di ' + file + '?',
+          ['Consultare una pagina di ' + file, 'La consultazione lascia intatta la pagina.', true],
+          ['Cercare una parola', 'La ricerca legge solo il testo.', true],
+          ['Eliminare una riga vuota', 'Si modifica il documento.'],
+        ],
+    applyMultiple: en
+      ? [
+          'An editor must now only read ' + file + '. What should change?',
+          ['Remove edit rights on ' + file, 'The new role requires no edits.', true],
+          ['Keep viewing rights', 'The new role still requires reading.', true],
+          ['Grant permission to share', 'No other readers are involved.'],
+        ]
+      : [
+          'Un redattore ora deve solo leggere ' + file + '. Come adegui i permessi?',
+          ['Revocare la modifica di ' + file, 'Il nuovo ruolo non richiede modifiche.', true],
+          ['Conservare la lettura', 'La consultazione è ancora necessaria.', true],
+          ['Autorizzare la condivisione', 'Il compito non coinvolge altri lettori.'],
+        ],
+    transferMultiple: en
+      ? [
+          'A new auditor takes over the review of ' + file + '. Which steps limit access?',
+          ['Remove the previous auditor’s access to ' + file, 'The old assignment has ended.', true],
+          ['Grant the new auditor temporary read access', 'Only the current task is covered.', true],
+          ['Share the original account', 'The previous auditor could still use it.'],
+        ]
+      : [
+          'Cambia il revisore di ' + file + '. Quali azioni limitano gli accessi?',
+          ['Revocare al primo revisore l’accesso a ' + file, 'Il suo incarico è terminato.', true],
+          ['Dare al nuovo revisore la lettura temporanea', 'Il permesso copre il compito attuale.', true],
+          ['Condividere il vecchio account', 'Il primo revisore potrebbe ancora usarlo.'],
+        ],
     distinguish: en
       ? [
           'Which permissions exceed the need to read ' + file + '? Select all that apply.',
@@ -759,6 +852,13 @@ function generatedItem(input, s) {
   }
   if (s.choiceCount) body.followUps = followUps(s, en, other, variant)
   const item = { ...basic, ...body }
+  if (s.scope.depth === 'concept' && s.type === 'choice' && input.avoid.includes(item.question)) {
+    const prefix = en ? 'Example · ' : 'Esempio · '
+    for (const q of [item, ...(item.followUps ?? [])]) {
+      q.question = prefix + q.question
+      q.options = q.options.map((o) => ({ ...o, text: prefix + o.text }))
+    }
+  }
   return rules.alter ? rules.alter(item, s, input) : item
 }
 

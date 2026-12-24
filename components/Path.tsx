@@ -32,7 +32,7 @@ import {
 } from '../lib/path'
 import { eligibleSource, teaches, teachingPage } from '../lib/source-eligibility'
 import { outlineKey, pathLectures, unassignedPages, unassignedReason } from '../lib/lectures'
-import { scopedContents, missingObjectives } from '../lib/scope'
+import { scopedContents, missingObjectives, practiceNeeds } from '../lib/scope'
 import { ReviewCard } from './ReviewCard'
 import { Depth, UndoScope } from './Depth'
 import {
@@ -867,6 +867,8 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
           {lectures.map(({ title, sections }, i) => {
             const cards = sections.map((m, index) => {
               const ready = m.parts.filter((p) => contents[p.id])
+              const needs = ready.map((p) => practiceNeeds(contents[p.id], p.id === m.parts[0].id))
+              const canAddTests = ready.length === m.parts.length && needs.some((n) => n.test || n.inline)
               const job = jobs.find((j) => j.module === m.id)
               const pending = drawing.includes(m.id)
               const failure = !job && !pending && jobErrors.find((e) => e.module === m.id)?.message
@@ -967,8 +969,26 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
                       {failure}
                     </p>
                   )}
-                  {!draft && (ready.length < m.parts.length || job || ready.length === 2) && (
+                  {!draft && canAddTests && (
+                    <p className="small muted">
+                      Le nuove domande contano per il completamento. Le risposte precedenti restano nello
+                      storico.
+                    </p>
+                  )}
+                  {!draft && (ready.length < m.parts.length || job || ready.length === 2 || canAddTests) && (
                     <div className="row wrap">
+                      {canAddTests && (
+                        <button
+                          className="secondary"
+                          disabled={!!job || !!outline || !path.consent || !actions.ai}
+                          onClick={() => void act({ action: 'generate', module: m.id, addTests: true })}
+                        >
+                          <Sparkles size={17} />
+                          {needs.some((n) => n.test)
+                            ? 'Aggiungi test da 10 domande'
+                            : 'Aggiungi domanda lampo'}
+                        </button>
+                      )}
                       {!m.generation && ready.length < m.parts.length && (
                         <label className="small">
                           Lingua degli esercizi

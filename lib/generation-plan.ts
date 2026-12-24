@@ -28,7 +28,9 @@ export function plannedSlot(
     lang,
     purpose,
     type,
-    ...(type === 'choice' ? { choiceCount: seconds >= 210 ? 5 : seconds >= 150 ? 4 : 3 } : {}),
+    ...(type === 'choice' && purpose !== 'inline'
+      ? { choiceCount: seconds >= 210 ? 5 : seconds >= 150 ? 4 : 3 }
+      : {}),
     seconds,
     required: !['reserve', 'consolidation'].includes(purpose),
     skill: apply ? 'apply' : 'explain',
@@ -56,40 +58,55 @@ function planPart(course: Course, module: PathModule, part: PathPart, lang: Lang
   const exam = part.objectives.filter((o) => !concepts.includes(o))
   const slots: Slot[] = []
   const scenario = exam.find((o) => o.apply) ?? exam[0]
-  if (scenario) {
-    // With four exam objectives the fourth core question replaces the inline
-    // check. An embedded check must never be the sole application task.
-    const others = exam.filter((o) => o !== scenario)
-    if (others.length < 3) slots.push(plannedSlot(course, scenario, lang, 'inline', 'choice', 90))
-    const [structured, recognition, last] = others
-    if (structured || !concepts.length) {
-      const o = structured ?? scenario
-      slots.push(plannedSlot(course, o, lang, 'core', first ? 'cloze' : 'match', 150, !!structured))
-    }
-    if (recognition || !concepts.length) {
-      // If two objectives require application, use the short recognition
-      // question for the one that did not already get an inline check.
-      const owner = recognition ?? (structured?.apply ? structured : scenario)
-      slots.push(plannedSlot(course, owner, lang, 'core', 'choice', 90, !!recognition))
-    }
-    if (last) slots.push(plannedSlot(course, last, lang, 'core', 'choice', 90, true))
-    slots.push(plannedSlot(course, scenario, lang, 'core', first ? 'choiceJustify' : 'choice', 210, true))
+  // A chapter corresponds to the whole module, even when it has two readings.
+  // Reserve its one standalone check before budgeting the exercises.
+  if (first) slots.push(plannedSlot(course, scenario ?? concepts[0], lang, 'inline', 'choice', 30))
+
+  const [structured, recognition, ...extra] = exam.filter((o) => o !== scenario)
+  const compact = part.objectives.length > 4
+  const owner = recognition ?? (structured?.apply ? structured : scenario) ?? concepts[0]
+  const test: Slot = {
+    ...plannedSlot(course, owner, lang, 'core', 'choice', 240, compact || !!recognition),
+    choiceCount: 10,
   }
-  slots.push(...concepts.map((o) => plannedSlot(course, o, lang, 'core', 'choice', 60)))
-  // A legacy outline can have up to six objectives. Shorten presentation
-  // formats before imposing a limit, never drop an essential outcome.
-  const total = () => slots.reduce((sum, s) => sum + s.seconds!, 0)
-  if (total() > 540 && slots[0]?.purpose === 'inline') slots.shift()
-  if (total() > 540 || exam.length > 4) {
-    slots.length = 0
-    slots.push(...exam.map((o) => plannedSlot(course, o, lang, 'core', 'choice', 90, true)))
-    slots.push(...concepts.map((o) => plannedSlot(course, o, lang, 'core', 'choice', 60)))
+  if (compact) {
+    // Older outlines can have six objectives. The test covers one of them
+    // and each remaining objective gets a short check of its own.
+    slots.push(test)
+    for (const o of part.objectives)
+      if (o !== owner) slots.push(plannedSlot(course, o, lang, 'core', 'choice', 60, true))
+  } else {
+    if (scenario && (structured || !concepts.length))
+      slots.push(
+        plannedSlot(
+          course,
+          structured ?? scenario,
+          lang,
+          'core',
+          first ? 'cloze' : 'match',
+          part.objectives.length === 4 ? 60 : 90,
+          !!structured,
+        ),
+      )
+    slots.push(test)
+    for (const o of extra) slots.push(plannedSlot(course, o, lang, 'core', 'choice', 60, true))
+    if (scenario)
+      slots.push(
+        plannedSlot(
+          course,
+          scenario,
+          lang,
+          'core',
+          first ? 'choiceJustify' : 'choice',
+          first || part.objectives.length > 2 ? 120 : 210,
+          true,
+        ),
+      )
+    for (const o of concepts) if (o !== owner) slots.push(plannedSlot(course, o, lang, 'core', 'choice', 60))
   }
-  if (
-    total() > 540 ||
-    part.objectives.some((o) => !slots.some((s) => s.objectiveId === o.id && s.purpose === 'core'))
-  )
-    throw Error('Troppi obiettivi per una parte. Dividi il modulo e riprova.')
+  const otherSeconds = slots.reduce((sum, s) => sum + (s === test ? 0 : s.seconds!), 0)
+  test.seconds = Math.min(scenario ? 300 : 240, 540 - otherSeconds)
+  if (test.seconds < 210) throw Error('Troppi obiettivi per una parte. Dividi il modulo e riprova.')
 
   // Order the whole part before assigning levels. Concept checks stay at
   // the foundation, followed by structured work, decisions and the recap.
@@ -130,6 +147,12 @@ function planPart(course: Course, module: PathModule, part: PathPart, lang: Lang
   return slots
 }
 
+export function supplementalTests(course: Course, module: PathModule, part: PathPart, lang: Lang): Slot[] {
+  return planPart(course, module, part, lang)
+    .filter((s) => s.purpose === 'inline' || s.choiceCount === 10)
+    .map((s) => ({ ...s, supplement: true }))
+}
+
 export function unchangedScope(course: Course, slot: Slot) {
   return (
     slot.scopeRevision === effectiveScope(course, slot.objectiveId).revision &&
@@ -146,5 +169,5 @@ export function planGeneration(course: Course, module: PathModule, lang: Lang): 
       return [part.id, keep ? previous : planPart(course, module, part, lang)]
     }),
   )
-  return { version: module.generation?.version ?? 3, lang, parts: module.parts.map((p) => p.id), slots }
+  return { version: module.generation?.version ?? 4, lang, parts: module.parts.map((p) => p.id), slots }
 }

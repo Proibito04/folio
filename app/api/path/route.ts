@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { listModels } from '../../../lib/auth'
 import { fail, local } from '../../../lib/local'
 import {
+  addPracticeTests,
   captureGeneration,
   clarifyAnswer,
   correctEnglish,
@@ -78,8 +79,9 @@ const action = z.discriminatedUnion('action', [
       lang: z.enum(['it', 'en']).optional(),
       replace: id.optional(),
       replenish: id.optional(),
+      addTests: z.literal(true).optional(),
     })
-    .refine((body) => !body.replace || !body.replenish),
+    .refine((body) => [body.replace, body.replenish, body.addTests].filter(Boolean).length <= 1),
   z.object({ action: z.literal('dequeue'), book, module: id }),
   z.object({ action: z.literal('clarify'), book, exercise: id, input: followUp }),
   z.object({
@@ -220,7 +222,7 @@ export async function POST(req: Request) {
       )
         return fail('Questo modulo è già in preparazione.', 409)
       const generation =
-        body.action === 'generate' && !(body.replace || body.replenish)
+        body.action === 'generate' && !(body.replace || body.replenish || body.addTests)
           ? captureGeneration(book, body.module, body.lang)
           : undefined
       const done =
@@ -234,12 +236,19 @@ export async function POST(req: Request) {
                 kind: 'module',
                 module: body.module,
                 generation,
-                label: 'Preparo il modulo',
+                label: body.addTests ? 'Preparo il test' : 'Preparo il modulo',
               },
-              (progress) =>
-                body.replace || body.replenish
-                  ? replaceQuestion(book, body.module, (body.replace ?? body.replenish)!, !!body.replenish)
-                  : makeModule(book, body.module, progress, generation),
+              (progress) => {
+                if (body.addTests) return addPracticeTests(book, body.module)
+                if (body.replace || body.replenish)
+                  return replaceQuestion(
+                    book,
+                    body.module,
+                    (body.replace ?? body.replenish)!,
+                    !!body.replenish,
+                  )
+                return makeModule(book, body.module, progress, generation)
+              },
             )
       after(() => done)
     }

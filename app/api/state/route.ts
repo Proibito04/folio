@@ -1,4 +1,5 @@
 import { annotationList } from '../../../lib/annotation-schema'
+import { validFollowUpCount } from '../../../lib/choices'
 import { readContents } from '../../../lib/generate'
 import { validQuickSave } from '../../../lib/review'
 import { scopeState } from '../../../lib/scope-schema'
@@ -82,8 +83,7 @@ const inputs = z.record(
         selected: z.array(z.number().int().nonnegative()).optional(),
         moreSelected: z
           .array(z.array(z.number().int().min(0).max(5)).max(6))
-          .min(2)
-          .max(4)
+          .refine(validFollowUpCount)
           .optional(),
         texts: z.array(z.string()).optional(),
         truth: z.boolean().optional(),

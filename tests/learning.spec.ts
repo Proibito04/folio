@@ -78,7 +78,7 @@ async function prepare(page: Page) {
   return { a, b, contents }
 }
 
-async function correct(page: Page, text?: string, count?: 3 | 4 | 5) {
+async function correct(page: Page, text?: string, count?: 3 | 4 | 5 | 10) {
   if (text) await option(page, text).click()
   if (count) await completeGroup(page, count)
   await button(page, 'Correggi').click()
@@ -103,12 +103,12 @@ async function startModule(page: Page) {
 }
 
 async function answerAThroughScenario(page: Page) {
-  await correct(page, 'Sola lettura sul report', 3)
+  await correct(page, 'Sola lettura sul report')
   await button(page, 'Passa agli esercizi').click()
   await page.getByLabel('Spazio 1').fill('privilege')
   await correct(page)
   await button(page, 'Avanti').click()
-  await correct(page, 'Accesso al solo file richiesto', 3)
+  await correct(page, 'Accesso al solo file richiesto', 10)
   await button(page, 'Avanti').click()
   await option(page, 'Lettura temporanea del registro').click()
   await expect(button(page, 'Correggi')).toBeDisabled()
@@ -116,7 +116,7 @@ async function answerAThroughScenario(page: Page) {
 }
 
 async function answerBThroughMatch(page: Page) {
-  await correct(page, 'Controlli indipendenti sul documento', 3)
+  await expect(page.getByText('Domanda lampo', { exact: true })).toHaveCount(0)
   await button(page, 'Passa agli esercizi').click()
   await page.getByRole('combobox', { name: 'Least privilege' }).selectOption('Permessi minimi')
   await page.getByRole('combobox', { name: 'Defense in depth' }).selectOption('Più strati')
@@ -213,7 +213,6 @@ test('complete 90-minute module retains an optional break through reload and rec
     'practice',
     'break',
     'read',
-    'inline',
     'practice',
     'practice',
     'practice',
@@ -260,7 +259,7 @@ test('complete 90-minute module retains an optional break through reload and rec
   await expect(page.getByRole('timer')).toHaveText('40:00 attivi')
   await page.clock.fastForward(28 * minute)
   await answerBThroughMatch(page)
-  await correct(page, 'Controlli indipendenti sul archivio', 3)
+  await correct(page, 'Controlli indipendenti sul archivio', 10)
   await button(page, 'Avanti').click()
   await correct(page, 'Controlli indipendenti sul registro', 5)
   await button(page, 'Avanti').click()
@@ -298,11 +297,11 @@ test('complete 90-minute module retains an optional break through reload and rec
   expect(Object.values(timing).reduce((n, s) => n + s, 0)).toBe(91 * 60)
   const attempts = book.course.attempts
   expect(attempts.map((t) => t.exerciseId)).toEqual(plan.flatMap((s) => s.exerciseId ?? []))
-  expect(attempts).toHaveLength(10)
+  expect(attempts).toHaveLength(9)
   expect(attempts.every((t) => t.sessionId === place.id && t.firstSubmission && t.result === 'correct')).toBe(
     true,
   )
-  expect(attempts.filter((t) => t.origin === 'inline')).toHaveLength(2)
+  expect(attempts.filter((t) => t.origin === 'inline')).toHaveLength(1)
   expect(attempts.filter((t) => t.origin === 'recap')).toMatchObject([
     {
       exerciseId: contents[b.id].exercises.find((e) => e.purpose === 'joint')!.id,
@@ -392,7 +391,7 @@ test('single-part completion offers B beside a due review, and interrupting B re
   const { a, b, contents } = await prepare(page)
   const { book, workspace, rev } = await state(page)
   // Reviewing an item from B must never satisfy the corresponding lesson requirement.
-  const reviewed = contents[b.id].exercises.find((e) => e.purpose === 'inline')!
+  const reviewed = contents[b.id].exercises.find((e) => e.type === 'match')!
   book.course.attempts.push({
     id: randomUUID(),
     sessionId: 'earlier-review',
@@ -403,7 +402,7 @@ test('single-part completion offers B beside a due review, and interrupting B re
     exerciseId: reviewed.id,
     skill: reviewed.skill,
     question: reviewed.question,
-    answer: 'Controlli indipendenti sul documento',
+    answer: 'Defense in depth → Più strati',
     result: 'correct',
     assisted: false,
     feedback: reviewed.explanation,
@@ -451,7 +450,7 @@ test('single-part completion offers B beside a due review, and interrupting B re
   await start.press('Enter')
   await expect(page.getByRole('heading', { name: b.title })).toBeVisible()
   await answerBThroughMatch(page)
-  await correct(page, 'Controlli indipendenti sul archivio', 3)
+  await correct(page, 'Controlli indipendenti sul archivio', 10)
   await button(page, 'Avanti').click()
   await button(page, 'Interrompi la lezione').click()
   await page.getByRole('dialog').getByRole('button', { name: 'Sì' }).click()
@@ -797,6 +796,10 @@ async function finishAEarly(page: Page) {
   const data = await startModule(page)
   await answerAThroughScenario(page)
   await correct(page)
+  await button(page, 'Mostra la soluzione').click()
+  await expect(page.getByRole('region', { name: 'Soluzione' })).toHaveText(
+    /^Risposta corretta · [A-F]\s*Darei la sola lettura fino a fine giornata\.$/,
+  )
   await button(page, 'Avanti').click()
   await correct(page, 'Revoca dei permessi', 4)
   await button(page, 'Avanti').click()
@@ -836,53 +839,62 @@ test('an early break is optional after reload and cannot interrupt B later at mi
   await expect.poll(async () => (await state(page)).book.place?.seconds).toBe(40 * 60)
 })
 
-test('mobile choice set saves an out-of-order draft and counts a partial 2/3 as one exercise', async ({
+test('mobile mixed test saves an out-of-order draft and counts a partial 9/10 as one exercise', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   const { a, contents } = await prepare(page)
-  const check = contents[a.id].exercises.find((e) => e.purpose === 'inline')
-  if (check?.type !== 'choice' || check.followUps?.length !== 2) throw Error('Expected three questions')
-  const [middle, last] = check.followUps
+  const check = contents[a.id].exercises.find((e) => e.choiceCount === 10)
+  if (check?.type !== 'choice' || check.followUps?.length !== 9) throw Error('Expected ten questions')
+  const questions = [check, ...check.followUps]
   await button(page, 'Studia ' + a.title).click()
-  const item = (n: number) => page.getByRole('group', { name: 'Quesito ' + n + ' di 3', exact: true })
+  await button(page, 'Passa agli esercizi').click()
+  await button(page, 'Salta').click()
+  const item = (n: number) => page.getByRole('group', { name: 'Quesito ' + n + ' di 10', exact: true })
   const submit = button(page, 'Correggi')
-  await expect(page.getByText('3 quesiti · 1 esercizio', { exact: true })).toBeVisible()
+  await expect(page.getByText('Test di 10 domande', { exact: true })).toBeVisible()
+  await expect(page.getByText('Scegli una risposta.', { exact: true })).toHaveCount(5)
   await expect(item(1)).toContainText('Riconosci')
-  await expect(item(2)).toContainText('Confronta')
-  await expect(item(3)).toContainText('Applica')
+  await expect(item(4)).toContainText('Confronta')
+  await expect(item(10)).toContainText('Nuovo scenario')
   await expect(submit).toBeDisabled()
 
-  // Choosing the very last option first must leave two empty arrays, even in SQLite.
-  const finalIndex = last.options.length - 1
-  const finalOption = item(3).getByRole('button').last()
-  await finalOption.click()
+  // Select both answers to the last question first and restore the sparse draft.
+  const answers = questions.map((q) => q.options.flatMap((o, i) => (o.correct ? [i] : [])))
+  expect(answers[9]).toHaveLength(2)
+  for (const index of answers[9]) await item(10).getByRole('button').nth(index).click()
   await expect(submit).toBeDisabled()
   await expect
     .poll(async () => (await state(page)).book.place?.inputs?.[check.id]?.response)
-    .toEqual({ selected: [], moreSelected: [[], [finalIndex]] })
+    .toEqual({ selected: [], moreSelected: [...Array.from({ length: 8 }, () => []), answers[9]] })
   await page.reload()
-  await expect(finalOption).toHaveAttribute('aria-pressed', 'true')
-  await expect(finalOption).toContainText(last.options[finalIndex].text)
+  for (const index of answers[9])
+    await expect(item(10).getByRole('button').nth(index)).toHaveAttribute('aria-pressed', 'true')
   await expect(submit).toBeDisabled()
   expect((await state(page)).book.course.attempts).toHaveLength(0)
 
-  // The actual order is shuffled. Keep the third selection and make the middle
-  // answer its opposite in correctness, so exactly two questions are right.
-  const firstIndex = check.options.findIndex((o) => o.correct)
-  const middleIndex = middle.options.findIndex((o) => o.correct !== last.options[finalIndex].correct)
-  await item(1).getByRole('button').nth(firstIndex).click()
-  await expect(submit).toBeDisabled()
-  await item(2).getByRole('button').nth(middleIndex).click()
+  // A new single choice replaces the first. Leave one multiple choice incomplete.
+  const wrong = check.options.findIndex((o) => !o.correct)
+  await item(1).getByRole('button').nth(wrong).click()
+  answers[1] = answers[1].slice(0, 1)
+  for (let i = 0; i < 9; i++) {
+    await expect(submit).toBeDisabled()
+    for (const index of answers[i])
+      await item(i + 1)
+        .getByRole('button')
+        .nth(index)
+        .click()
+  }
+  await expect(item(1).getByRole('button').nth(wrong)).toHaveAttribute('aria-pressed', 'false')
   await expect(submit).toBeEnabled()
   await submit.click()
   const verdict = page.getByRole('status').filter({ hasText: 'Parzialmente corretta' })
-  await expect(verdict).toContainText('2 su 3')
+  await expect(verdict).toContainText('9 su 10')
   await expect(page.getByText('Da rivedere', { exact: true })).toHaveCount(1)
-  await expect(page.getByText('Risposta corretta', { exact: true })).toHaveCount(2)
+  await expect(page.getByText('Risposta corretta', { exact: true })).toHaveCount(9)
   await expect.poll(async () => (await state(page)).book.course.attempts.length).toBe(1)
   await page.reload()
-  await expect(verdict).toContainText('2 su 3')
+  await expect(verdict).toContainText('9 su 10')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   await button(page, 'Interrompi la lezione').click()
   await page.getByRole('dialog').getByRole('button', { name: 'Sì' }).click()
@@ -891,10 +903,10 @@ test('mobile choice set saves an out-of-order draft and counts a partial 2/3 as 
   expect((await state(page)).book.course.attempts).toMatchObject([
     {
       exerciseId: check.id,
-      origin: 'inline',
+      origin: 'practice',
       result: 'partial',
       firstSubmission: true,
-      response: { selected: [firstIndex], moreSelected: [[middleIndex], [finalIndex]] },
+      response: { selected: answers[0], moreSelected: answers.slice(1) },
     },
   ])
 })

@@ -1,6 +1,7 @@
 import { useId, useRef, useSyncExternalStore } from 'react'
 import { ArrowDown, ArrowUp, Check, Lightbulb, RotateCcw, X } from 'lucide-react'
 import { choiceItems, choiceSelections, reviewChoiceDisplay, stageLabels } from '../lib/choices'
+import { referenceReason } from '../lib/justification'
 import { correctEnglish, once, pending, storeEnglish, subscribe } from '../lib/correction'
 import { message, request, type Actions } from '../lib/client'
 import { answerText, autoGrade, isReasoned, shuffled, verdict, type Lang } from '../lib/path'
@@ -41,6 +42,7 @@ const typeNames: Record<Exercise['type'], string> = {
   case: 'Caso pratico',
 }
 const levels = ['', 'Base', 'Intermedio', 'Avanzato']
+const optionLetter = (index: number) => 'ABCDEF'[index]
 export const verdicts: Record<Attempt['result'], string> = {
   correct: 'Corretta',
   partial: 'Parzialmente corretta',
@@ -105,6 +107,7 @@ export function ExerciseCard({
   const given = showing ? (attempt.response ?? {}) : response
   const items = e.type === 'choice' ? choiceItems(e) : []
   const grouped = items.length > 1
+  const mixedTest = items.length === 10
   const selections = choiceSelections(given, items.length || 1)
   const waiting =
     choiceDisplay === 'recall-first' && input.beforeOptions === undefined && !selections.some((s) => s.length)
@@ -238,7 +241,9 @@ export function ExerciseCard({
     }
     return (
       <>
-        {multiple && !showing && <p className="small">Puoi scegliere più risposte.</p>}
+        {!showing && (multiple || mixedTest) && (
+          <p className="small">{multiple ? 'Puoi scegliere più risposte.' : 'Scegli una risposta.'}</p>
+        )}
         <div className={styles.options}>
           {options.map((o, i) => {
             const chosen = selected.includes(i)
@@ -264,7 +269,7 @@ export function ExerciseCard({
                     ) : mark === 'wrong' ? (
                       <X size={16} />
                     ) : (
-                      'ABCDEF'[i]
+                      optionLetter(i)
                     )}
                   </span>
                   <span lang={questionLang}>{o.text}</span>
@@ -286,7 +291,13 @@ export function ExerciseCard({
     <section className={e.quick ? styles.quick : styles.exercise}>
       <div className="spread wrap">
         <span className="eyebrow">
-          {e.quick ? (grouped ? 'Verifica nella lettura' : 'Domanda lampo') : typeNames[e.type]}
+          {e.quick
+            ? grouped
+              ? 'Verifica nella lettura'
+              : 'Domanda lampo'
+            : mixedTest
+              ? 'Test di 10 domande'
+              : typeNames[e.type]}
         </span>
         {(!e.quick || grouped) && <span className="tag practice">{levels[e.difficulty]}</span>}
       </div>
@@ -300,7 +311,13 @@ export function ExerciseCard({
           ))}
         </div>
       )}
-      {grouped && <span className="small muted">{items.length} quesiti · 1 esercizio</span>}
+      {grouped && (
+        <span className="small muted">
+          {mixedTest
+            ? '5 a risposta singola · 5 a risposta multipla'
+            : items.length + ' quesiti · 1 esercizio'}
+        </span>
+      )}
       {context && (
         <div className={styles.context} lang={questionLang}>
           {context}
@@ -454,8 +471,8 @@ export function ExerciseCard({
           placeholder={
             e.type === 'choiceJustify'
               ? english
-                ? 'Give one reason in a sentence.'
-                : 'Motiva la scelta in una frase.'
+                ? 'Give one reason in a short sentence.'
+                : 'Motiva la scelta in una frase breve.'
               : english
                 ? 'Write your answer in English, as you would in the exam…'
                 : e.type === 'truefalse'
@@ -592,19 +609,27 @@ export function ExerciseCard({
             <section className="inset stack" id={panelId} aria-label="Soluzione" tabIndex={0}>
               {reasoned && (
                 <>
-                  <strong>Una risposta completa</strong>
-                  <p lang={attempt.review?.lang ?? lang}>
-                    {((attempt.review?.lang ?? lang) === 'en' && e.modelEn) || e.model}
+                  <strong>
+                    {e.type === 'choiceJustify'
+                      ? 'Risposta corretta · ' + optionLetter(e.options.findIndex((o) => o.correct))
+                      : 'Una risposta completa'}
+                  </strong>
+                  <p lang={e.lang ?? attempt.review?.lang ?? lang}>
+                    {e.type === 'choiceJustify'
+                      ? referenceReason(e, attempt.review?.lang ?? lang)
+                      : ((attempt.review?.lang ?? lang) === 'en' && e.modelEn) || e.model}
                   </p>
                   {e.type === 'truefalse' && <p>L’affermazione è {e.answer ? 'vera' : 'falsa'}.</p>}
-                  <ul>
-                    {e.criteria.map((c) => (
-                      <li key={c}>{c}</li>
-                    ))}
-                  </ul>
+                  {e.type !== 'choiceJustify' && (
+                    <ul>
+                      {e.criteria.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
+                  )}
                 </>
               )}
-              {'options' in e &&
+              {e.type === 'choice' &&
                 (grouped ? items : [e]).map(({ options }, row) => {
                   const missing = options.filter((o, i) => o.correct && !selections[row].includes(i))
                   if (!missing.length) return null
@@ -643,7 +668,7 @@ export function ExerciseCard({
                   ))}
                 </p>
               )}
-              {!quickCheck && <p>{e.explanation}</p>}
+              {!quickCheck && e.type !== 'choiceJustify' && <p>{e.explanation}</p>}
             </section>
           )}
         </>

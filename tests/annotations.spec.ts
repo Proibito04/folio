@@ -1,4 +1,3 @@
-import { completeGroup } from './grouped-choices'
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { PDFDocument } from 'pdf-lib'
@@ -227,7 +226,6 @@ test('lesson highlight, hint-only conversation and verified page navigation surv
   await expect(dialog.getByLabel('Source page', { exact: true })).toHaveValue('2')
   await dialog.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: /Sola lettura sul report/ }).click()
-  await completeGroup(page, 3)
   await page.getByRole('button', { name: 'Correggi' }).click()
   await expect.poll(async () => (await current(page)).course.attempts[0]?.assisted).toBe(true)
   // After submitting the original inline check a new variant can be proposed, then approved separately.
