@@ -45,14 +45,14 @@ export function ReviewCard({ actions, contents, start, replenish }: ReviewProps)
           <h2>Ripasso</h2>
           {!!due.length && (
             <p className="small" role="status">
-              {due.length} {due.length === 1 ? 'argomento' : 'argomenti'} in scadenza · {fit.size} in{' '}
+              {due.length} {due.length === 1 ? 'argomento' : 'argomenti'} in scadenza · {fit.size} in circa{' '}
               {minutes} minuti
             </p>
           )}
         </div>
         {!!due.length && (
           <div className="row wrap">
-            <div className={styles.budget} role="group" aria-label="Durata del ripasso">
+            <div className={styles.budget} role="group" aria-label="Durata indicativa del ripasso">
               {[5, 10, 15].map((n) => (
                 <button
                   key={n}
@@ -76,7 +76,7 @@ export function ReviewCard({ actions, contents, start, replenish }: ReviewProps)
       </div>
       {!plan.length && !!due.length && (
         <p className="small">
-          Nessuna domanda adatta in questo tempo. Puoi provare un ripasso più lungo o tornare alla lezione.
+          Nessuna domanda adatta a questa durata. Puoi scegliere un ripasso più lungo o tornare alla lezione.
         </p>
       )}
       {due.slice(0, more ? undefined : 4).map(({ objective, status }) => {
@@ -142,7 +142,7 @@ export function ReviewCard({ actions, contents, start, replenish }: ReviewProps)
             disabled={busy}
             onClick={() => begin(reviewPlace(course, contents, today, 5, { objectiveId: o.id, early: true }))}
           >
-            Anticipa · 5 min
+            Anticipa · circa 5 min
           </button>
         </div>
       ))}

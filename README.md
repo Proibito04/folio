@@ -107,7 +107,9 @@ Each day before the exam is a potential session. Folio reserves a share of the e
 
 The planner uses your actual first-attempt times to adjust estimates unless you override them. Mistakes and assisted answers get priority. Correct answers are due again after one day, then after 3, 7 and 14 days of successful unaided practice. For two-skill topics, both explaining and applying must be demonstrated. Two unaided successes on different days are required for confirmation. Ungraded work has no effect on a correct streak. The intervals and minute estimates are pilot assumptions.
 
-The lesson clock shows active study time for statistics. Guided lessons and standalone sessions stay open past the estimate, and you decide when to advance, pause or finish. The clock counts time only while the lesson is visible and active. It advances in the browser and saves every 30 seconds, when the page is hidden or closed, and at every step, so it needs no request per second. After a reload or a failed save it continues from the last second studied. If another device saved first, the later time of the same lesson is kept. Conflicting answers still ask you to reload. The logic is in [lib/lesson-clock.ts](lib/lesson-clock.ts). Separate timed reviews and mock exams use wall time, including feedback and waiting.
+Guided lessons, reviews, quick checks and standalone sessions stay open until you choose to advance, pause or finish. The clock counts active study time, including time spent thinking with the page visible. It stops while paused or hidden. Only timed mock exams have a time limit.
+
+The [study clock](lib/lesson-clock.ts) runs in the browser and saves every 30 seconds, when the page is hidden or closed, and at every step. After a reload or a failed save it continues from the last second studied. If another device saved first, the later time of the same lesson is kept. Conflicting answers still ask you to reload.
 
 ### Lesson states
 
@@ -120,9 +122,8 @@ A guided lesson or review is saved as `place`, a standalone session as `session`
 | Paused | `paused: true` | Resuming sets `paused: false`, interrupting removes it |
 | Finished | removed, its time added to `studied` and an entry to `completions` | |
 | Interrupted | removed, its time added to `studied` and an interrupted entry in `runs` | |
-| Timed review closed at the time limit | removed, its time added to `studied` and an expired entry in `runs` | |
 
-**Salva ed esci** or **Metti in pausa** pauses a guided lesson, **Pause** or **Save and exit** a standalone session. Only guided lessons can be interrupted. Pausing saves the exact elapsed time (`place.seconds` or `session.elapsed`) in the same write as `paused`. The lesson clock runs only in the active state. Nothing adds time while `paused` is true, and a pause from another device also stops the clock at the time saved there. `stepStarted` is on that same clock, so the time of one answer also excludes pauses. Resuming stays disabled until the pause is saved. If saving fails, **Retry** sends it again. The server rejects negative times and malformed flags, and a save from an older revision cannot undo a pause.
+**Salva ed esci** or **Metti in pausa** pauses a guided lesson or review. **Pause** or **Save and exit** pauses a standalone session. Pausing saves the exact active time (`place.seconds` or `session.elapsed`) in the same write as `paused`. The lesson clock runs only in the active state. Nothing adds time while `paused` is true, and a pause from another device also stops the clock at the time saved there. `stepStarted` is on that same clock, so the time of one answer also excludes pauses. Resuming stays disabled until the pause is saved. If saving fails, **Retry** sends it again. The server rejects negative times and malformed flags, and a save from an older revision cannot undo a pause.
 
 Each entry in `completions` has the `id` of the lesson, its kind, title and day, and `seconds`, the active time before and after any pauses. It is written in the same save that closes the lesson, and only while that lesson is still open, so finishing twice or retrying a save cannot count it again. **Study history** lists them under **Completed lessons**. Lessons finished before this was saved have no entry. Their answers and progress show as before.
 
@@ -166,7 +167,7 @@ Today, Percorso and the finish screen pin the next study action independently of
 
 In **Percorso**, set the depth once per part with **Profondità**. Select a topic to give it its own level or choose **Come la parte** to restore the default. Only exceptions carry their own label. **Troppo specifica** changes only its topic, with a preview and undo. **Segnala errore** records a separate private report. Preferences do not erase existing bodies or historical attempts. See [scope and review](docs/scope-review.md).
 
-Start a **5, 10 or 15 minute review** separately. “Già ripassato?” uses a short saved item on the unresolved skill. A first, unaided success can defer it once per local day. An unresolved skill, hint, failed check or skip keeps the original due date. A new review variant requires an explicit request.
+Choose an estimate of **5, 10 or 15 minutes** to set how many questions Folio selects for a review. Take as long as you need to answer them. “Già ripassato?” uses a short saved item on the unresolved skill. A first, unaided success can defer it once per local day. An unresolved skill, hint, failed check or skip keeps the original due date. A new review variant requires an explicit request.
 
 **Impostazioni IA** supports distinct English and selection models. Written English answers start two concurrent checks. The grade is available independently. When language feedback fails or was interrupted, choose **Riprova solo inglese** on the answer or in history. See the [synthetic benchmark and its limits](docs/generation.md).
 

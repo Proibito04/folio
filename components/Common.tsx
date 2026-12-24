@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, FileText, Pause, Play, X, Sparkles } from 'luc
 import { lookup, message, request } from '../lib/client'
 import type { Actions } from '../lib/client'
 import { clock } from '../lib/dates'
+import { closeRun } from '../lib/session'
 import { useLessonClock } from './useLessonClock'
 import type { Place, Ref } from '../lib/types'
 
@@ -73,18 +74,14 @@ export function References({ actions, refs }: { actions: Actions; refs: Ref[] })
 }
 
 /** Drop the open lesson and go back to the path. Corrected answers and studied time stay. */
-import { closeRun } from '../lib/session'
-export function leaveLesson({ book, update, go, today }: Actions, seconds: number, expired = false) {
+export function leaveLesson({ book, update, go, today }: Actions, seconds: number) {
   const { id } = book.place!
   update(({ place, studied = 0, course, runs = [] }) =>
     place?.id === id
       ? {
           place: undefined,
           studied: studied + seconds,
-          runs: [
-            ...runs,
-            closeRun(place, course.attempts, today, seconds, expired ? 'expired' : 'interrupted'),
-          ],
+          runs: [...runs, closeRun(place, course.attempts, today, seconds, 'interrupted')],
         }
       : undefined,
   )

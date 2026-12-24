@@ -41,7 +41,7 @@ test('only study submissions close requirements, including wrong or ungradable w
 
 import { reconcilePlan } from '../lib/session'
 import { changeScope, undoScope } from '../lib/scope'
-test('scope changes do not lose an open draft or move a deadline, undo returns to the retired step', () => {
+test('scope changes preserve a draft and active time, undo returns to the retired step', () => {
   const ex = {
     id: 'iso',
     objectiveId: 'standard',
@@ -56,7 +56,7 @@ test('scope changes do not lose an open draft or move a deadline, undo returns t
     p: { exercises: [ex], lesson: { blocks: [], practice: [], summary: [] } },
   } as unknown as Contents
   const base = { ...course, sources: [], objectives: [] }
-  const original = { ...startPlace(empty, raw, base, 50), step: 1, draft: 'my draft', deadline: 24000 }
+  const original = { ...startPlace(empty, raw, base, 50), step: 1, draft: 'my draft', seconds: 24 }
   const narrowed = changeScope(
     base,
     raw,
@@ -65,7 +65,7 @@ test('scope changes do not lose an open draft or move a deadline, undo returns t
     'iso',
   )
   const paused = reconcilePlan(narrowed, original, raw)
-  assert.equal(paused.deadline, 24000)
+  assert.equal(paused.seconds, 24)
   assert.equal(paused.inputs?.iso.draft, 'my draft')
   assert.equal(paused.plan?.at(-1)?.phase, 'pending')
   const back = reconcilePlan(undoScope(narrowed), JSON.parse(JSON.stringify(paused)), raw)

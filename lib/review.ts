@@ -157,7 +157,6 @@ export function planReview(
 }
 
 function review(plan: PlanStep[], minutes: number): Place {
-  const startedAt = Date.now()
   return {
     id: crypto.randomUUID(),
     kind: 'review',
@@ -165,8 +164,7 @@ function review(plan: PlanStep[], minutes: number): Place {
     step: 0,
     seconds: 0,
     minutes,
-    startedAt,
-    deadline: startedAt + minutes * 60000,
+    startedAt: Date.now(),
     plan,
     exercises: plan.map((s) => s.exerciseId!),
     timing: {},
@@ -291,7 +289,8 @@ export function validQuickSave(
           (!place?.quick ||
             !guard ||
             place.id !== a.sessionId ||
-            guard.day !== today ||
+            !guard.day ||
+            guard.day > today ||
             guard.objectiveId !== a.objectiveId)) ||
         a.day !== today ||
         awarded.has(a.objectiveId) ||
@@ -299,6 +298,8 @@ export function validQuickSave(
         a.retryOf
       )
         return false
+      // An open check can cross midnight. Revalidate the same question and
+      // the daily allowance on the submission day, keeping the original evidence.
       const candidate = quickCandidate(
         previous.course,
         contentsFor(book.id),
@@ -322,7 +323,7 @@ export function validQuickSave(
           input?.consulted ||
           place?.consulted ||
           a.previousAssistance ||
-          previouslyHelped(previous, today, candidate.e.id)) &&
+          previouslyHelped(previous, today, candidate.e.id, guard?.day)) &&
         !a.assisted
       )
         return false

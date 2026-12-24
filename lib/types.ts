@@ -202,6 +202,7 @@ export interface Place {
   exposedItems?: string[]
   minutes?: number
   startedAt?: number
+  /** Legacy saves only. Study and review estimates never interrupt a step. */
   deadline?: number
   breakAt?: number
   breakUntil?: number

@@ -148,8 +148,8 @@ function Reviews({
             <p>Concludi la sessione aperta prima di iniziare un ripasso.</p>
           ) : (
             <div className="spread wrap">
-              <strong>Durata del ripasso</strong>
-              <div className="duration" role="group" aria-label="Durata del ripasso">
+              <strong>Durata indicativa del ripasso</strong>
+              <div className="duration" role="group" aria-label="Durata indicativa del ripasso">
                 {[5, 10, 15].map((m) => (
                   <button key={m} aria-pressed={minutes === m} onClick={() => setMinutes(m)}>
                     {m} min
@@ -194,8 +194,7 @@ function Reviews({
                   </div>
                   {unavailable && (
                     <small>
-                      Nessuna domanda adatta in {minutes} minuti.{' '}
-                      {minutes < 15 && 'Prova un tempo più lungo. '}
+                      Nessuna domanda adatta a questa durata. {minutes < 15 && 'Prova un ripasso più lungo. '}
                       <button className="link" onClick={() => go('Percorso')}>
                         Verifica gli esercizi nel percorso
                       </button>

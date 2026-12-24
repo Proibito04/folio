@@ -105,7 +105,8 @@ test('round-robin review reserves time for every topic before a second item and 
   )
   const saved = reviewPlace(c, content, today, 5)!
   assert.deepEqual(saved.exercises, ['sure-2', 'partial-1', 'low-1', 'sure-1', 'partial-2'])
-  assert.equal(saved.deadline! - saved.startedAt!, 300000)
+  assert.equal(saved.deadline, undefined)
+  assert.equal(saved.minutes, 5)
   assert.equal(
     saved.plan!.reduce((sum, s) => sum + s.seconds, 0),
     300,
@@ -122,7 +123,7 @@ test('round-robin review reserves time for every topic before a second item and 
   const reconciled = reconcilePlan(concept, pending, content)
   assert.equal(reconciled.draft, pending.draft)
   assert.equal(reconciled.plan![0].id, 'sure-2')
-  assert.equal(reconciled.deadline, pending.deadline)
+  assert.equal(reconciled.startedAt, pending.startedAt)
 })
 
 test('review picks due topics before ordering by difficulty and preserves priority within a level', () => {
@@ -255,6 +256,7 @@ test('server guard validates local day, source item, latest evidence, assistance
   const c = course('o')
   const content = items(question('check-o', 'o'))
   const place = quickPlace(c, content, today, 'o')!
+  assert.equal(place.deadline, undefined)
   const answer = check('o', { sessionId: place.id })
   const workspace = (attempts: Attempt[], progress?: Place): Workspace => ({
     current: 'b',
@@ -276,6 +278,15 @@ test('server guard validates local day, source item, latest evidence, assistance
   const legacy = workspace([{ ...c.attempts[0], origin: undefined }], undefined)
   assert.equal(valid(legacy, workspace([{ ...c.attempts[0], origin: 'review' }])), true)
   assert.equal(valid(before, after(), '2026-03-30'), false)
+  const tomorrow = '2026-03-30'
+  const overnight = after({ ...answer, day: tomorrow })
+  assert.ok(valid(before, overnight, tomorrow))
+  assert.equal(valid(before, overnight, today), false)
+  const duplicate = { ...answer, day: tomorrow, id: 'another' }
+  assert.equal(
+    valid(overnight, workspace([...overnight.books[0].course.attempts, duplicate], place), tomorrow),
+    false,
+  )
   assert.equal(valid(workspace([...c.attempts, attempt('o', { id: 'late' })], place), after()), false)
   assert.equal(valid(before, workspace([...c.attempts, answer, { ...answer, id: 'twice' }], place)), false)
   assert.equal(valid(before, after({ ...answer, response: { selected: [2] } })), false)
@@ -346,9 +357,15 @@ test('a skipped quick hint survives reopening, without a fabricated answer or fr
     validQuickSave(before, after, today, () => raw),
     false,
   )
+  const tomorrow = '2026-03-30'
+  answer.day = tomorrow
+  assert.equal(
+    validQuickSave(before, after, tomorrow, () => raw),
+    false,
+  )
   answer.assisted = true
-  assert.ok(validQuickSave(before, after, today, () => raw))
-  assert.equal(statusFor(after.books[0].course, 'o', today).due, today)
+  assert.ok(validQuickSave(before, after, tomorrow, () => raw))
+  assert.equal(statusFor(after.books[0].course, 'o', tomorrow).due, today)
 })
 
 test('a newly limited review uses one compatible item from the raw pool, preserving the draft', () => {

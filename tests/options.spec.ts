@@ -113,6 +113,61 @@ async function start(page: Page, display: 'recall-first' | 'immediate') {
   return { choice, sent }
 }
 
+test('a review draft stays editable past the estimate, across reload and an explicit exit', async ({
+  page,
+}) => {
+  const minute = 60000
+  const noon = new Date(localDay() + 'T12:00:00').getTime()
+  await page.clock.install({ time: noon - minute })
+  await page.clock.pauseAt(noon)
+  await start(page, 'immediate')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const timer = page.getByRole('timer')
+  const answer = page.getByLabel('La tua risposta')
+  const draft = 'Independent layers'
+  await button('Salta').click()
+  await answer.fill(draft)
+  await page.clock.fastForward(11 * minute)
+  await expect(timer).toHaveText('11:00 attivi')
+  await expect(answer).toBeEditable()
+  await expect(answer).toHaveValue(draft)
+  await expect.poll(async () => (await state(page)).current.place?.seconds).toBe(660)
+
+  // An older version may have saved a wall-clock limit on this very step.
+  const { workspace, current, rev } = await state(page)
+  const place = current.place!
+  expect(place.deadline).toBeUndefined()
+  current.place = { ...place, startedAt: noon, deadline: noon + 10 * minute }
+  await post(page, 'state', { workspace, rev })
+  await page.reload()
+  await expect(timer).toHaveText('11:00 attivi')
+  await expect(answer).toHaveValue(draft)
+  await button('Salva ed esci').click()
+  await expect(button('Continua')).toBeEnabled()
+  await page.clock.fastForward(30 * minute)
+  await button('Continua').click()
+  await expect(timer).toHaveText('11:00 attivi')
+  await expect(answer).toHaveValue(draft)
+  await page.clock.fastForward(2 * minute)
+  await answer.fill(draft + ' reduce risk.')
+  await button('Salva risposta').click()
+  await button('Termina').click()
+  await expect(page.getByText(/13:00 di studio/)).toBeVisible()
+  await expect.poll(async () => (await state(page)).current.place).toBeUndefined()
+  const book = (await state(page)).current
+  expect(book.course.attempts.at(-1)).toMatchObject({ seconds: 780, reasonText: draft + ' reduce risk.' })
+  expect(book.runs?.at(-1)).toMatchObject({
+    id: place.id,
+    status: 'finished',
+    planned: 600,
+    elapsed: 780,
+    seconds: 780,
+    timing: { [place.exercises[1]]: 780 },
+  })
+  expect(book.completions?.at(-1)).toMatchObject({ id: place.id, kind: 'review', seconds: 780 })
+  expect(book.studied).toBe(780)
+})
+
 for (const display of ['recall-first', 'immediate'] as const)
   test('review choice with ' + display + ' persists and writing stays local', async ({ page }) => {
     const sampled = display === 'recall-first'

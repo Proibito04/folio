@@ -15,7 +15,7 @@ Quando ci sono risposte ammesse alla prova **Mostra opzioni**, trovi le due fraz
 
 ## Ripasso e avanzamento
 
-In **Ripassi e lacune** scegli 5, 10 o 15 minuti e premi **Ripassa** sulla riga dell’abilità. Il percorso usa solo esercizi compatibili già disponibili. Se nessuno entra nel tempo scelto, puoi cambiare durata o aprire il percorso. Una sessione aperta va ripresa o chiusa prima di avviarne un’altra.
+In **Ripassi e lacune** scegli una durata indicativa di 5, 10 o 15 minuti e premi **Ripassa** sulla riga dell’abilità. La stima serve solo a selezionare gli esercizi. Decidi tu quando terminare il ripasso. Se nessuna domanda disponibile rientra nella stima, puoi cambiare durata o aprire il percorso. Una sessione aperta va ripresa o chiusa prima di avviarne un’altra.
 
 Un esercizio obbligatorio inviato durante la lezione conta come lavoro svolto anche se la risposta è errata o senza voto. I ripassi e le verifiche rapide non chiudono requisiti della lezione. I riepiloghi rimasti in sospeso alla chiusura appaiono a parte. Il numero di obiettivi confermati usa le stesse regole del calendario di ripasso.
 

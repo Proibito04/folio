@@ -166,7 +166,6 @@ export function startPlace(
     minutes,
     startedAt: now,
     timing: {},
-    deadline: place.kind === 'review' && minutes ? now + minutes * 60000 : undefined,
   }
 }
 
@@ -184,7 +183,7 @@ export function closeRun(
   attempts: Attempt[],
   day: string,
   seconds: number,
-  status: Run['status'],
+  status: 'finished' | 'interrupted',
   now = Date.now(),
 ): Run {
   const { plan = [], timing = {} } = checkpointPlace(place, seconds)
@@ -265,11 +264,13 @@ export function restoreDrafts(place: Place, book: Notebook): Place {
   const id = visibleSteps(place.plan)[place.step]?.exerciseId
   return Object.keys(inputs).length ? { ...place, inputs, draft: id ? inputs[id]?.draft : undefined } : place
 }
-export function previouslyHelped(book: Notebook, day: string, id: string) {
+export function previouslyHelped(book: Notebook, day: string, id: string, opened = day) {
+  // A quick check opened with assistance keeps it even if submitted after midnight.
+  const applies = (date: string) => date === day || date === opened
   return (
-    !!book.runs?.some((r) => r.day === day && r.assistedItems?.includes(id)) ||
+    !!book.runs?.some((r) => applies(r.day) && r.assistedItems?.includes(id)) ||
     book.course.attempts.some(
-      (a) => a.day === day && a.exerciseId === id && (a.assisted || a.previousAssistance),
+      (a) => applies(a.day) && a.exerciseId === id && (a.assisted || a.previousAssistance),
     )
   )
 }
@@ -429,21 +430,15 @@ export function requiredStudy(e: Exercise) {
   return (!e.purpose || e.purpose === 'core' || e.purpose === 'inline') && (e.required ?? !e.quick)
 }
 
-/** Only separate timed reviews have a deadline. Old lessons may still have one saved. */
-export function reviewDeadline(place: Place) {
-  return place.kind === 'review' ? place.deadline : undefined
-}
-
 export function resumeBlock(place: Place, now = Date.now()): Place {
-  const deadline = reviewDeadline(place)
-  const end = deadline !== undefined && now >= deadline ? deadline : place.exitedAt
-  if (end === undefined || place.startedAt === undefined) return { ...place, paused: false }
+  const { deadline: _legacyDeadline, ...saved } = place
+  const { startedAt, exitedAt } = saved
+  if (exitedAt === undefined || startedAt === undefined) return { ...saved, paused: false }
   return {
-    ...place,
+    ...saved,
     paused: false,
     startedAt: now,
     exitedAt: undefined,
-    elapsedBefore: (place.elapsedBefore ?? 0) + Math.max(0, end - place.startedAt),
-    deadline: deadline !== undefined ? now + (place.minutes ?? 50) * 60000 : undefined,
+    elapsedBefore: (saved.elapsedBefore ?? 0) + Math.max(0, exitedAt - startedAt),
   }
 }

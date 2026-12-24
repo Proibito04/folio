@@ -618,7 +618,15 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   expect(review).toMatchObject({ kind: 'review', paused: true, step: 0 })
   await page.getByRole('button', { name: 'Continua' }).click()
   await expect(page.getByText('Un collega verifica una fattura oggi. Quale permesso scegli?')).toBeVisible()
-  await expect.poll(async () => (await course(page)).place).toEqual({ ...review, paused: false })
+  const { exitedAt, ...savedReview } = review
+  expect(exitedAt).toBe(review.startedAt) // Fixed wall clock.
+  await expect
+    .poll(async () => (await course(page)).place)
+    .toEqual({
+      ...savedReview,
+      paused: false,
+      elapsedBefore: 0,
+    })
   await page.getByRole('button', { name: 'Interrompi il ripasso' }).click()
   await page
     .getByRole('dialog', { name: 'Vuoi davvero interrompere il ripasso?' })

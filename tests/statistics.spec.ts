@@ -220,7 +220,7 @@ for (const width of [1440, 375])
       await page.reload()
       await expect(score.getByText('3 / 4', { exact: true })).toBeVisible()
       await page
-        .getByRole('group', { name: 'Durata del ripasso' })
+        .getByRole('group', { name: 'Durata indicativa del ripasso' })
         .getByRole('button', { name: '10 min' })
         .click()
       const [topic, skill, label] =
@@ -237,6 +237,7 @@ for (const width of [1440, 375])
       await expect.poll(async () => (await state(page)).book.place?.minutes).toBe(10)
       const place = (await state(page)).book.place!
       expect(place.kind).toBe('review')
+      expect(place.deadline).toBeUndefined()
       expect(place.exercises.length).toBeGreaterThan(0)
       for (const id of place.exercises)
         expect(exercises.find((e) => e.id === id)).toMatchObject({

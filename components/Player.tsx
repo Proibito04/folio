@@ -6,7 +6,7 @@ import { finishPatch } from '../lib/lesson-clock'
 import { choiceQuestion, quickView, selectedText } from '../lib/choices'
 import { dueObjectives, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
-import { checkpointPlace, itemIdentity, previouslyHelped, reviewDeadline, visibleSteps } from '../lib/session'
+import { checkpointPlace, itemIdentity, previouslyHelped, visibleSteps } from '../lib/session'
 import { Specific, UndoScope } from './Depth'
 import { compatible, effectiveScope, optionalBlocks, reviewEligible } from '../lib/scope'
 import { reviewPlace } from '../lib/review'
@@ -91,11 +91,9 @@ export function Player({
   const meta = plan?.[index]
   const resting = step?.kind === 'break'
   const breakUntil = resting ? place.breakUntil : undefined
-  const deadline = reviewDeadline(place)
-  const expired = deadline !== undefined && now >= deadline
-  const timer = useLessonClock(actions, 'place', !!step && !resting && !expired, deadline)
+  const timer = useLessonClock(actions, 'place', !!step && !resting)
   useEffect(() => {
-    if (deadline === undefined && breakUntil === undefined) return
+    if (breakUntil === undefined) return
     const tick = () => setNow(Date.now())
     tick()
     const handle = setInterval(tick, 1000)
@@ -104,7 +102,7 @@ export function Player({
       clearInterval(handle)
       document.removeEventListener('visibilitychange', tick)
     }
-  }, [deadline, breakUntil])
+  }, [breakUntil])
 
   const patch = (change: Partial<Place>) => {
     update(({ place: current }) =>
@@ -117,7 +115,6 @@ export function Player({
     window.scrollTo({ top: 0 })
   }, [index])
 
-  const staleQuick = place.verification && place.verification.day !== localDay(new Date(now))
   // Use stable IDs so a plan edit cannot redirect an old link to a different exercise.
   const addresses = steps.map((s, i) => {
     if (plan) return encodeURIComponent(plan[i].id)
@@ -135,47 +132,29 @@ export function Player({
     }
     const target = addresses.indexOf(navigation.step)
     // Follow a browser move once. If only the plan changed, keep its reconciled step.
-    if (navigation.step !== lastAddress.current && target >= 0 && !expired && !staleQuick)
-      moveTo(target, false)
+    if (navigation.step !== lastAddress.current && target >= 0) moveTo(target, false)
     else navigation.visit(currentAddress, true)
   }, [navigation.step, currentAddress])
 
-  if (staleQuick)
-    return (
-      <div className="panel stack">
-        <p>È cambiato il giorno. Riapri la verifica dalla lista dei ripassi.</p>
-        <button className="primary" onClick={interrupt}>
-          Torna ai ripassi
-        </button>
-      </div>
-    )
-  if (expired || resting)
+  if (resting)
     return (
       <section className="panel studyBox center stack" lang="it">
         <Clock3 size={28} />
-        <h1>{expired ? 'Tempo terminato' : 'Parte B pronta'}</h1>
-        <p>
-          {expired
-            ? 'Puoi riprendere dal punto in cui sei arrivato. Le risposte mancanti restano da completare.'
-            : 'Il lavoro della parte A è salvato. Puoi proseguire subito o fare una pausa.'}
-        </p>
-        {resting && (
-          <button className="primary" onClick={() => moveTo(index + 1)}>
-            Inizia la parte B
-          </button>
-        )}
+        <h1>Parte B pronta</h1>
+        <p>Il lavoro della parte A è salvato. Puoi proseguire subito o fare una pausa.</p>
+        <button className="primary" onClick={() => moveTo(index + 1)}>
+          Inizia la parte B
+        </button>
         {breakUntil !== undefined && breakUntil > now && (
           <small>
             Pausa facoltativa · <strong role="timer">{clock(Math.ceil((breakUntil - now) / 1000))}</strong>
           </small>
         )}
-        {resting && (
-          <button className="secondary" onClick={finish}>
-            Concludi qui e studia la parte B più tardi
-          </button>
-        )}
+        <button className="secondary" onClick={finish}>
+          Concludi qui e studia la parte B più tardi
+        </button>
         <button
-          className={expired ? 'primary' : 'secondary'}
+          className="secondary"
           onClick={() => {
             pause(true)
             actions.go('Today')
@@ -183,11 +162,6 @@ export function Player({
         >
           Salva ed esci
         </button>
-        {expired && (
-          <button className="link" onClick={interrupt}>
-            Chiudi la sessione
-          </button>
-        )}
       </section>
     )
   if (!step)
@@ -225,7 +199,7 @@ export function Player({
       )
         return
       const previous = course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === e.id)
-      if (place.quick && (previous || place.verification?.day !== localDay())) return
+      if (place.quick && (previous || !place.verification)) return
       const attempt: Attempt = {
         ...itemIdentity(e),
         origin: place.quick
@@ -334,7 +308,9 @@ export function Player({
           })
         }}
         consulted={
-          !!place.consulted || !!place.inputs?.[e.id]?.consulted || previouslyHelped(book, today, e.id)
+          !!place.consulted ||
+          !!place.inputs?.[e.id]?.consulted ||
+          previouslyHelped(book, today, e.id, place.verification?.day)
         }
         answered={(value) => record(e, value)}
       />
@@ -382,14 +358,12 @@ export function Player({
   )
   // The path then shows the paused lesson, with the button to resume it.
   function pause(exit = false) {
-    patch({ paused: true, stepStarted, exitedAt: exit && place.kind === 'study' ? Date.now() : undefined })
-    if (!resting && !expired) activity.abort()
+    patch({ paused: true, stepStarted, exitedAt: exit ? Date.now() : undefined })
+    if (!resting) activity.abort()
   }
   function interrupt() {
-    const seconds = timer.read()
-    leaveLesson(actions, seconds, expired)
-    if (expired) finished({ ...place, seconds })
-    else activity.abort()
+    leaveLesson(actions, timer.read())
+    activity.abort()
   }
   function moveTo(step: number, push = true) {
     const from = steps[index],
@@ -457,7 +431,6 @@ export function Player({
         <span className="row muted small" role="timer">
           <Clock3 size={16} />
           {clock(timer.seconds)} attivi
-          {deadline !== undefined && ' · ' + clock(Math.ceil((deadline - now) / 1000)) + ' rimasti'}
         </span>
       </div>
       <UndoScope actions={actions} contents={raw} />
@@ -577,7 +550,7 @@ export function Player({
           place={place}
           close={() => setConfirming(false)}
           interrupt={interrupt}
-          pause={pause}
+          pause={() => pause()}
         />
       )}
     </div>
@@ -681,9 +654,7 @@ function QuickResult({
     update((latest) => {
       if (!more || latest.place?.id !== attempt.sessionId) return
       const close = finishPatch(latest, 'place', { id: attempt.sessionId, day: today, seconds: seconds() })
-      return close
-        ? { ...close, place: { ...more, startedAt: Date.now(), deadline: Date.now() + 300000 } }
-        : undefined
+      return close ? { ...close, place: { ...more, startedAt: Date.now() } } : undefined
     })
   return (
     <>

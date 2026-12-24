@@ -132,7 +132,7 @@ test('a narrow exclusion in a live lesson preserves the selection and start time
   expect((await state(page)).book.course.attempts).toHaveLength(1)
 })
 
-test('offline quick failure stays due, clean success advances three days, timed review preserves its queue and skips do not count', async ({
+test('offline quick checks survive midnight, clean success advances three days and review skips do not count', async ({
   page,
 }) => {
   const { path, contents } = await prepare(page, 'Review')
@@ -148,7 +148,7 @@ test('offline quick failure stays due, clean success advances three days, timed 
       origin: e.quick ? 'inline' : 'practice',
       firstSubmission: true,
       objectiveId: e.objectiveId,
-      day: shift(today, -1),
+      day: shift(today, -2),
       skill: e.skill,
       result: 'correct',
       assisted: false,
@@ -165,6 +165,10 @@ test('offline quick failure stays due, clean success advances three days, timed 
     if (request.method() === 'POST' && request.url().endsWith('/api/path'))
       sent.push(request.postDataJSON().action)
   })
+  // Start just before midnight and submit on the server's actual local day.
+  const midnight = new Date(today + 'T00:00:00').getTime()
+  await page.clock.install({ time: midnight - 120000 })
+  await page.clock.pauseAt(midnight - 60000)
   await page.goto('/')
   const panel = page.getByRole('region', { name: 'Ripasso' })
   const start = (title: string) =>
@@ -173,18 +177,37 @@ test('offline quick failure stays due, clean success advances three days, timed 
   const finish = page.getByRole('button', { name: 'Termina', exact: true })
   await expect(panel).toContainText('2 argomenti in scadenza')
   await start(a.objectives[0].title).click()
-  await page.getByRole('button', { name: /Lettura senza scadenza/ }).click()
+  const selection = page.getByRole('button', { name: /Lettura senza scadenza/ })
+  await selection.click()
+  const timer = page.getByRole('timer')
+  await expect(timer).toHaveText('00:00 attivi')
+  await page.clock.fastForward(120000)
+  await expect(timer).toHaveText('02:00 attivi')
+  await expect(selection).toHaveAttribute('aria-pressed', 'true')
   await submit.click()
-  await expect.poll(async () => (await state(page)).book.course.attempts.at(-1)?.result).toBe('incorrect')
+  await expect
+    .poll(async () => (await state(page)).book.course.attempts.at(-1))
+    .toMatchObject({
+      result: 'incorrect',
+      seconds: 120,
+      day: today,
+    })
   await expect(page.getByRole('button', { name: 'Riprova' })).toHaveCount(0)
-  await finish.click()
+  await page.getByRole('button', { name: 'Ripassa questo punto' }).click()
+  await expect(timer).toHaveText('00:00 attivi')
+  await page.clock.fastForward(6 * 60000)
+  await expect(timer).toHaveText('06:00 attivi')
+  await expect.poll(async () => (await state(page)).book.place?.seconds).toBe(360)
+  const followUp = (await state(page)).book.place!
+  expect(followUp.deadline).toBeUndefined()
+  for (const _ of followUp.plan!) await page.getByRole('button', { name: /^Salta( e termina)?$/ }).click()
   await expect.poll(async () => (await state(page)).book.place).toBeUndefined()
   await page.goto('/')
   await page.reload()
   await expect(panel).toContainText('Verifica già usata oggi')
   await expect(start(a.objectives[0].title)).toHaveCount(0)
   const failed = (await state(page)).book
-  expect(statusFor(failed.course, a.objectives[0].id, today).due).toBe(today)
+  expect(statusFor(failed.course, a.objectives[0].id, today).due).toBe(shift(today, -1))
   await start(b.objectives[0].title).click()
   await page.getByRole('button', { name: /Controlli indipendenti sul contratto/ }).click()
   await submit.click()
@@ -204,6 +227,7 @@ test('offline quick failure stays due, clean success advances three days, timed 
   await expect(page.getByRole('button', { name: 'Interrompi il ripasso' })).toBeVisible()
   await expect.poll(async () => (await state(page)).book.place?.minutes).toBe(10)
   const queue = (await state(page)).book.place!
+  expect(queue.deadline).toBeUndefined()
   expect(queue.plan!.every((s) => s.reason && s.phase === 'review')).toBe(true)
   await page.reload()
   await expect(page.getByRole('button', { name: 'Interrompi il ripasso' })).toBeVisible()

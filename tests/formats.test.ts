@@ -2,12 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildPlan,
+  checkpointPlace,
   closeRun,
   estimatePlan,
   pendingRecaps,
   restoreDrafts,
   resumeBlock,
-  reviewDeadline,
   startPlace,
 } from '../lib/session'
 import { verdict, type Contents } from '../lib/path'
@@ -100,7 +100,6 @@ test('resuming a saved lesson counts overtime, excludes time away and ignores a 
     paused: true,
     exitedAt: 100 * minute,
   }
-  assert.equal(reviewDeadline(saved), undefined)
   const resumed = resumeBlock(saved, 120 * minute)
   assert.equal(resumed.deadline, undefined)
   assert.equal(resumed.step, saved.step)
@@ -111,19 +110,29 @@ test('resuming a saved lesson counts overtime, excludes time away and ignores a 
   assert.equal(run.planned, 90 * 60)
 })
 
-test('separate timed reviews retain their limit when resumed', () => {
-  const review = {
-    ...place,
-    kind: 'review' as const,
-    minutes: 5,
-    startedAt: 0,
-    deadline: 300000,
-    paused: true,
-  }
-  assert.equal(reviewDeadline(resumeBlock(review, 120000)), review.deadline)
-  const later = resumeBlock(review, 400000)
-  assert.equal(later.elapsedBefore, 300000)
-  assert.equal(reviewDeadline(later), 700000)
+test('review estimates only size the plan and an old limit never caps the time or resets the draft', () => {
+  const minute = 60000
+  const review = startPlace(
+    { ...place, kind: 'review', parts: [], exercises: ['twoa'] },
+    contents(),
+    course,
+    5,
+    false,
+    0,
+  )
+  assert.equal(review.deadline, undefined)
+  const saved = { ...checkpointPlace(review, 420), deadline: 5 * minute, paused: true, draft: 'in progress' }
+  const resumed = resumeBlock({ ...saved, exitedAt: 7 * minute }, 20 * minute)
+  assert.equal(resumed.deadline, undefined)
+  assert.equal(resumed.draft, saved.draft)
+  assert.equal(resumed.seconds, saved.seconds)
+  const run = closeRun(resumed, [], '2026-03-30', 480, 'finished', 21 * minute)
+  assert.equal(run.planned, 300)
+  assert.equal(run.elapsed, 480)
+  assert.deepEqual(run.timing, { twoa: 480 })
+  const paused = resumeBlock(saved, 20 * minute)
+  assert.equal(paused.deadline, undefined)
+  assert.equal(paused.startedAt, saved.startedAt)
 })
 
 test('justification is never correct on a wrong selection or incomplete reason', () => {
@@ -160,7 +169,7 @@ test('after closing B, the new block for A restores its missed selection, hint a
     false,
   )
   assert.ok(next.plan!.some((s) => s.id === 'casea'))
-  assert.equal(closeRun(next, attempts, '2026-03-30', 60, 'expired').purpose, 'remaining')
+  assert.equal(closeRun(next, attempts, '2026-03-30', 60, 'finished').purpose, 'remaining')
 })
 
 test('a missed recap after an earlier success is pending again until submitted', () => {

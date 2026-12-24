@@ -362,7 +362,7 @@ test('required work uses compatible study submissions and counts unfinished reca
   assert.deepEqual(requiredProgress(b, today, path, raw), { done: 1, total: 1, recaps: 0 })
 })
 
-test('the first actionable target opens a timed review restricted to the missed skill and objective', () => {
+test('the first actionable target opens a review restricted to the missed skill and objective', () => {
   const b = book(
     attempt('mistake', 0, { result: 'incorrect', confidence: 3, skill: 'apply' }),
     attempt('other', 2, { objectiveId: 'firewall' }),
