@@ -38,10 +38,14 @@ const nav = {
 }
 // Each screen has its own address, such as /#course, so the browser can go back to it.
 const screens: Screen[] = ['Today', 'Course', 'Percorso', 'Study', 'Exam', 'Statistiche']
-const address = (screen: Screen) => (screen === 'Today' ? '/' : '/#' + screen.toLowerCase())
-const addressed = () => screens.find((s) => '#' + s.toLowerCase() === location.hash) ?? 'Today'
+const address = (screen: Screen) => (screen === 'Today' ? '' : '#' + screen.toLowerCase())
+const lessonPrefix = address('Percorso') + '/'
+const lessonPath = (id: string) => lessonPrefix + encodeURIComponent(id) + '/'
+const addressed = (hash: string) =>
+  hash.startsWith(lessonPrefix) ? 'Percorso' : (screens.find((s) => address(s) === hash) ?? 'Today')
+const currentBook = (w?: Workspace) => w?.books.find((b) => b.id === w.current)
 const examRunning = (w?: Workspace) => {
-  const mock = w?.books.find((b) => b.id === w.current)?.mock
+  const mock = currentBook(w)?.mock
   return !!mock && !mock.finished
 }
 type Dialog = 'settings' | 'create' | 'edit' | 'history' | 'add'
@@ -60,12 +64,23 @@ export default function Home() {
   const [today, setToday] = useState(localDay)
   const [accounts, setAccounts] = useState<Accounts>({ active: -1, accounts: [] })
   const [notice, setNotice] = useState('')
-  const [screen, setScreen] = useState<Screen>('Today')
+  const [hash, setHash] = useState('')
+  const screen = addressed(hash)
   const [dialog, setDialog] = useState<Dialog>()
   const [menu, setMenu] = useState(false)
   const [ref, setRef] = useState<Ref>()
-  // Where this screen is in the browser history.
+  // Only travel within known Folio entries when skipping steps from closed lessons.
   const position = useRef(0)
+  const lastPosition = useRef(0)
+  const navigate = useCallback((hash: string, replace = false) => {
+    if (hash === location.hash) return
+    if (replace) history.replaceState({ position: position.current }, '', '/' + hash)
+    else {
+      history.pushState({ position: ++position.current }, '', '/' + hash)
+      lastPosition.current = position.current
+    }
+    setHash(hash)
+  }, [])
   const picker = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let cancelled = false
@@ -90,9 +105,9 @@ export default function Home() {
       setDialog('settings')
       history.replaceState(history.state, '', '/')
     }
-    position.current = history.state?.position ?? 0
+    lastPosition.current = position.current = history.state?.position ?? 0
     history.replaceState({ ...history.state, position: position.current }, '')
-    setScreen(addressed())
+    setHash(location.hash)
     function travel() {
       const target: number | undefined = history.state?.position
       if (target === position.current) return
@@ -106,8 +121,24 @@ export default function Home() {
       if (target === undefined) {
         // An address typed by hand is a new entry after this one.
         history.replaceState({ position: ++position.current }, '')
-      } else position.current = target
-      setScreen(addressed())
+        lastPosition.current = position.current
+      } else {
+        const w = latest.current
+        if (w && location.hash.startsWith(lessonPrefix)) {
+          const place = currentBook(w)?.place
+          const back = target < position.current
+          if (
+            (!place || place.paused || !location.hash.startsWith(lessonPath(place.id))) &&
+            (back ? target > 0 : target < lastPosition.current)
+          ) {
+            history.go(back ? -1 : 1)
+            return
+          }
+        }
+        position.current = target
+        lastPosition.current = Math.max(lastPosition.current, target)
+      }
+      setHash(location.hash)
       setMenu(false)
     }
     window.addEventListener('popstate', travel)
@@ -238,19 +269,22 @@ export default function Home() {
     setDialog(undefined)
     go(action === 'reset' ? 'Percorso' : 'Today')
   }
-  const book = workspace?.books.find((b) => b.id === workspace.current)
+  const book = currentBook(workspace)
   useEffect(() => {
-    if (!book?.mock || book.mock.finished || screen === 'Exam') return
-    history.replaceState({ position: position.current }, '', address('Exam'))
-    setScreen('Exam')
-  }, [book?.mock, screen])
+    if (!book) return
+    if (book.mock && !book.mock.finished && screen !== 'Exam') navigate(address('Exam'), true)
+    else if (hash.startsWith(lessonPrefix) && (!book.place || book.place.paused))
+      navigate(address('Percorso'), true)
+  }, [book, hash, screen, navigate])
   if (!workspace || !book) return <div className="loading">{error || 'Opening Folio…'}</div>
   function go(next: Screen) {
     setMenu(false)
     if (next !== 'Exam' && examRunning(latest.current)) return
-    if (next !== addressed()) {
-      history.pushState({ position: ++position.current }, '', address(next))
-      setScreen(next)
+    if (next !== screen) {
+      // Save and exit leaves one paused screen to come back to.
+      const place = currentBook(latest.current)?.place
+      if (place?.paused && hash.startsWith(lessonPath(place.id))) navigate(address('Percorso'), true)
+      navigate(address(next))
     }
     window.scrollTo({ top: 0 })
   }
@@ -299,6 +333,7 @@ export default function Home() {
     ai: !!active?.sharing,
   }
   const mock = book.mock && (!book.mock.finished || screen === 'Exam')
+  const prefix = lessonPath(book.place?.id ?? '')
   // The history can hold a screen that this course does not have.
   const shown = screen === 'Exam' ? 'Course' : screen === 'Study' && book.course.guided ? 'Percorso' : screen
   return (
@@ -414,7 +449,13 @@ export default function Home() {
         ) : shown === 'Statistiche' ? (
           <Statistics key={book.id} {...actions} />
         ) : shown === 'Percorso' ? (
-          <PathPage {...actions} />
+          <PathPage
+            {...actions}
+            navigation={{
+              step: hash.startsWith(prefix) ? hash.slice(prefix.length) : '',
+              visit: (step, replace) => navigate(prefix + step, replace),
+            }}
+          />
         ) : (
           <Study {...actions} />
         )}

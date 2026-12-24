@@ -126,6 +126,79 @@ async function answerBThroughMatch(page: Page) {
   await button(page, 'Avanti').click()
 }
 
+test('browser history revisits lesson steps with their feedback, drafts and active time', async ({
+  page,
+}) => {
+  const { a, place } = await startModule(page)
+  const reading = page.url()
+  await page.clock.fastForward(3000)
+  await button(page, 'Passa agli esercizi').click()
+  const first = page.url()
+  await page.getByLabel('Spazio 1').fill('privilege')
+  await correct(page)
+  await expect(page).toHaveURL(first)
+  await button(page, 'Avanti').click()
+  const second = page.url()
+  const choice = option(page, 'Accesso al solo file richiesto')
+  await choice.click()
+  await button(page, 'Salta').click()
+  const third = page.url()
+  expect(new Set([reading, first, second, third]).size).toBe(4)
+  const draft = page.getByLabel('La tua risposta')
+  await draft.fill(reason)
+  await page.clock.fastForward(5000)
+  await page.goBack()
+  await expect(page).toHaveURL(second)
+  await expect(choice).toHaveAttribute('aria-pressed', 'true')
+
+  // Closing a dialog with Back must leave both the step and the forward entry intact.
+  await button(page, 'Interrompi la lezione').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(page).toHaveURL(second)
+  await expect(choice).toHaveAttribute('aria-pressed', 'true')
+  await page.goForward()
+  await expect(page).toHaveURL(third)
+  await expect(draft).toHaveValue(reason)
+
+  await page.goBack()
+  await expect(choice).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(first)
+  await expect(page.getByText('Corretta', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await state(page)).book.place?.step).toBe(1)
+  await page.reload()
+  await expect(button(page, 'Avanti')).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(reading)
+  await expect(page.getByRole('heading', { name: a.title })).toBeVisible()
+  await page.goForward()
+  await expect(page).toHaveURL(first)
+  await expect(button(page, 'Avanti')).toBeVisible()
+  await page.goForward()
+  await expect(choice).toHaveAttribute('aria-pressed', 'true')
+  await page.goForward()
+  await expect(draft).toHaveValue(reason)
+  await expect(page.getByRole('timer')).toHaveText('00:08 attivi')
+  await expect
+    .poll(async () => (await state(page)).book.place)
+    .toMatchObject({
+      id: place.id,
+      step: 3,
+      draft: reason,
+      timing: { ['read:' + a.id]: 3, [place.plan![4].id]: 5 },
+    })
+  expect((await state(page)).book.course.attempts).toHaveLength(1)
+
+  await button(page, 'Indietro').click()
+  await expect(page).toHaveURL(second)
+  await expect(choice).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Salta').click()
+  await expect(page).toHaveURL(third)
+  await expect(draft).toHaveValue(reason)
+})
+
 test('complete 90-minute module retains an optional break through reload and records the joint recap once', async ({
   page,
 }) => {
@@ -753,6 +826,10 @@ test('an early break is optional after reload and cannot interrupt B later at mi
   await button(page, 'Inizia la parte B').press('Enter')
   await expect(page.getByRole('heading', { name: b.title })).toBeVisible()
   await expect(page.getByRole('timer')).toHaveText('00:00 attivi')
+  await page.goBack()
+  await expect(page.getByRole('timer')).toHaveText('08:00')
+  await page.goForward()
+  await expect(page.getByRole('heading', { name: b.title })).toBeVisible()
   await page.clock.fastForward(40 * minute)
   await expect(page.getByRole('timer')).toHaveText('40:00 attivi')
   await expect(page.getByRole('heading', { name: b.title })).toBeVisible()

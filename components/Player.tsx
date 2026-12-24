@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, X } from 'lucide-react'
 import { request, type Actions } from '../lib/client'
 import { clock, shift, localDay } from '../lib/dates'
@@ -25,8 +25,14 @@ export const dayName = (day: string, today: string) =>
       ? 'domani'
       : new Date(day + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })
 
+export type LessonNavigation = {
+  step: string
+  visit: (step: string, replace?: boolean) => void
+}
+
 export function Player({
   actions,
+  navigation,
   path,
   contents,
   raw,
@@ -35,6 +41,7 @@ export function Player({
   finished,
 }: {
   actions: Actions
+  navigation: LessonNavigation
   path: StudyPath
   contents: Contents
   raw: Contents
@@ -111,6 +118,28 @@ export function Player({
   }, [index])
 
   const staleQuick = place.verification && place.verification.day !== localDay(new Date(now))
+  // Use stable IDs so a plan edit cannot redirect an old link to a different exercise.
+  const addresses = steps.map((s, i) => {
+    if (plan) return encodeURIComponent(plan[i].id)
+    if (s?.kind === 'exercise') return encodeURIComponent(s.exercise.id)
+    if (s?.kind === 'read') return encodeURIComponent('read:' + s.part)
+    return ''
+  })
+  const currentAddress = addresses[index]
+  const lastAddress = useRef<string>(null)
+  useLayoutEffect(() => {
+    if (!currentAddress) return
+    if (currentAddress === navigation.step) {
+      lastAddress.current = currentAddress
+      return
+    }
+    const target = addresses.indexOf(navigation.step)
+    // Follow a browser move once. If only the plan changed, keep its reconciled step.
+    if (navigation.step !== lastAddress.current && target >= 0 && !expired && !staleQuick)
+      moveTo(target, false)
+    else navigation.visit(currentAddress, true)
+  }, [navigation.step, currentAddress])
+
   if (staleQuick)
     return (
       <div className="panel stack">
@@ -362,7 +391,7 @@ export function Player({
     if (expired) finished({ ...place, seconds })
     else activity.abort()
   }
-  function moveTo(step: number) {
+  function moveTo(step: number, push = true) {
     const from = steps[index],
       to = steps[step]
     const inputs = { ...place.inputs }
@@ -374,7 +403,11 @@ export function Player({
       }
     patch({
       step,
-      breakUntil: to?.kind === 'break' ? Date.now() + to.seconds * 1000 : undefined,
+      // Revisit the same optional break without restarting its countdown. Ignore legacy scheduled breaks.
+      breakAt: undefined,
+      breakUntil:
+        (place.breakAt === undefined ? place.breakUntil : undefined) ??
+        (to?.kind === 'break' ? Date.now() + to.seconds * 1000 : undefined),
       exposedItems:
         from?.kind === 'exercise'
           ? [...new Set([...(place.exposedItems ?? []), from.exercise.id])]
@@ -385,6 +418,7 @@ export function Player({
       inlineId: undefined,
       consulted: undefined,
     })
+    if (push) navigation.visit(addresses[step])
   }
   function finish() {
     const seconds = timer.read()

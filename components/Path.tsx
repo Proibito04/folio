@@ -51,7 +51,7 @@ import { Modal, Paused, References } from './Common'
 import { TimeOfDayPhoto } from './TimeOfDayPhoto'
 import { EnglishMistakes } from './English'
 import { move } from './Exercise'
-import { dayName, Finished, Player } from './Player'
+import { dayName, Finished, Player, type LessonNavigation } from './Player'
 import styles from './Path.module.css'
 
 interface Snapshot {
@@ -383,7 +383,7 @@ function Gaps({ actions }: { actions: Actions }) {
   )
 }
 
-export function PathPage(actions: Actions) {
+export function PathPage({ navigation, ...actions }: Actions & { navigation: LessonNavigation }) {
   const { book, today, update } = actions
   const { course } = book
   const { data, setData, error, act } = usePath(book.id)
@@ -439,6 +439,7 @@ export function PathPage(actions: Actions) {
       <Player
         key={book.place.id}
         actions={actions}
+        navigation={navigation}
         path={path}
         contents={contents}
         raw={data.contents}
