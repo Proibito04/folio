@@ -54,6 +54,8 @@ Il modello degli esercizi produce una sola lingua, con una variante breve per ci
 
 La lingua della risposta scritta è una preferenza separata. Il server ricava il testo della scelta dai dati salvati prima di valutare la giustificazione. Rifiuta indici fuori intervallo e correzioni incomplete. Le lezioni bilingui esistenti conservano la seconda versione della domanda.
 
+Quando un esercizio viene scartato, la seconda richiesta riporta nel campo `rejected` i motivi dello scarto. Gli stessi motivi compaiono nel log del servizio, senza testo del corso né risposte. Il campo `knowledge` ammette 1500 caratteri, perché un test da dieci domande elenca i requisiti di ciascuna. L'etichetta `codes` riguarda i numeri di norme e standard. Se il modello la usa per un numero di protocollo, l'esercizio resta valido, a meno che lo studente abbia escluso i codici.
+
 ## Correzioni indipendenti
 
 Le azioni `grade` e `english` condividono l'identificatore del tentativo. Il correttore linguistico riceve soltanto il testo inglese congelato. Una richiesta per una risposta italiana, una scelta priva di motivazione o un esercizio non più attivo viene rifiutata. Il server ricontrolla il consenso anche dopo la richiesta del catalogo, prima dell'invio dei dati. Le impostazioni aggiornano un ruolo alla volta. Un valore esplicito `null` rimuove la relativa preferenza.

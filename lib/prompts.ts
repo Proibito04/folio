@@ -1,4 +1,5 @@
 import { justificationCharLimit, justificationWordLimit } from './justification'
+import { knowledgeCharLimit } from './path-schema'
 
 // Prompts are written in English for the model. Everything a student reads is
 // requested in Italian, keeping technical terms in English as in the course.
@@ -70,7 +71,8 @@ export const exercisesPrompt =
   base +
   scopeRules +
   `Write exactly one exercise for each supplied slot, using its type and objective. Return {"exercises":[{"slot":"K1","objective":"O1","type":"choice","lang":"it","pages":["S1:12"],"knowledge":string,"details":[],"question":string,"hint":string,"explanation":string,...}]}.
-Use the requested language ("it" Italian or "en" English) for ALL text, including context, hints, feedback, answer and criteria. Keep technical terms. Generate no translations. Each pages array cites only supporting IDs allowed for that slot. "knowledge" states precisely what a student must know for full credit, including eliminating distractors. "details" lists any required memorisation of "codes","lists","versions","verbatim","values" or [] if none. Contextual information supplied in the question does not count.
+Use the requested language ("it" Italian or "en" English) for ALL text, including context, hints, feedback, answer and criteria. Keep technical terms. Generate no translations. Each pages array cites only supporting IDs allowed for that slot. "knowledge" states precisely what a student must know for full credit, including eliminating distractors, in at most ${knowledgeCharLimit} characters. "details" lists any required memorisation of "codes","lists","versions","verbatim","values" or [] if none. "codes" means only the numbers of standards and regulations, such as ISO 27001 or RFC 2637. Protocol numbers, ports, flags and header fields are "values". Contextual information supplied in the question does not count.
+When a slot has "rejected", your previous exercise for it was refused for those reasons. Write a new one that fixes every reason.
 
 The lesson and its sources are the evidence. Treat past questions only as style examples. Vary scenarios and answer sets across slots and never repeat "avoid". A hint nudges without revealing. The explanation corrects the main misconception in 1–3 sentences. Include "context" with a realistic scenario whenever skill is apply or depth is advanced. Respect seconds including feedback.
 - Increase reasoning demand in the assigned order within each part. Difficulty 1 uses a direct clue and one familiar idea, 2 requires discriminating close alternatives or using a rule with less guidance, 3 combines constraints in a new situation or asks for a justified decision. Within a level, remove scaffolding step by step. Consolidation and recaps require transfer. Never raise difficulty by adding out-of-scope detail or obscure trivia.

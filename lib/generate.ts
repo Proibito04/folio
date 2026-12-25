@@ -618,6 +618,8 @@ async function makeExercises(
       jointOnly: jointSources(course, module, s),
     }
   }
+  // The next round has to know why an exercise was refused, or it repeats the mistake.
+  const rejected = new Map<string, string[]>()
   const collected = () => slots.flatMap((slot) => made.get(slot.id) ?? [])
   for (let round = 0; round < 2; round++) {
     const open = slots.filter((s) => !made.has(s.id))
@@ -638,7 +640,7 @@ async function makeExercises(
           id: label(ref),
           text: pageText(page).slice(0, 2500),
         })),
-        slots: open.map(descriptor),
+        slots: open.map((slot) => ({ ...descriptor(slot), rejected: rejected.get(slot.id) })),
         avoid: [...made.values()].flatMap((e) =>
           (e.type === 'choice' ? choiceItems(e) : [e]).map((q) => q.question.slice(0, 140)),
         ),
@@ -653,33 +655,62 @@ async function makeExercises(
       const item = response.exercises.find(
         (e) => typeof e === 'object' && e && 'slot' in e && e.slot === expected.slot,
       )
+      const reject = (...reasons: string[]) => rejected.set(slot.id, reasons)
+      if (!item) {
+        reject('No exercise was returned for this slot.')
+        continue
+      }
       const evidence = exerciseEvidence.safeParse(item)
       const body = exerciseBody.safeParse(item)
-      if (!evidence.success || !body.success || slot.type !== body.data.type) continue
+      if (!evidence.success || !body.success) {
+        const issues = [...(evidence.error?.issues ?? []), ...(body.error?.issues ?? [])]
+        reject(...issues.slice(0, 8).map((i) => i.path.join('.') + ': ' + i.message))
+        continue
+      }
       const { objective, pages, knowledge, details, connection } = evidence.data
+      const data = body.data
+      if (slot.type !== data.type) {
+        reject('Use the assigned type.')
+        continue
+      }
       if (
         objective !== expected.objectiveId ||
         evidence.data.lang !== lang ||
         pages.some((page) => !expected.pages.includes(page))
-      )
+      ) {
+        reject('Use the objective, language and page IDs assigned to the slot.')
         continue
-      const data = body.data
-      if (data.type === 'choiceJustify' && !isBriefJustification(data.model, evidence.data.lang)) continue
+      }
+      if (data.type === 'choiceJustify' && !isBriefJustification(data.model, evidence.data.lang)) {
+        reject('Write model as one short sentence within the stated limits.')
+        continue
+      }
       if (data.type === 'choice') {
         const stages = expected.stages ?? ['recognise']
         const rest = data.followUps ?? []
-        if (rest.length !== stages.length - 1 || rest.some((q, i) => q.stage !== stages[i + 1])) continue
+        if (rest.length !== stages.length - 1 || rest.some((q, i) => q.stage !== stages[i + 1])) {
+          reject('Write exactly one question per assigned stage, in order.')
+          continue
+        }
       }
-      if ('criteria' in data && (data.questionEn || data.contextEn || data.modelEn)) continue
-      if ((slot.skill === 'apply' || slot.depth === 'advanced') && !data.context) continue
+      if ('criteria' in data && (data.questionEn || data.contextEn || data.modelEn)) {
+        reject('Do not include translations.')
+        continue
+      }
+      if ((slot.skill === 'apply' || slot.depth === 'advanced') && !data.context) {
+        reject('Include a scenario in context.')
+        continue
+      }
       if (
         slot.purpose === 'joint' &&
         (!('criteria' in data) ||
           !connection ||
           !data.criteria[connection - 1] ||
           expected.pages.some((p) => !pages.includes(p)))
-      )
+      ) {
+        reject('Cite both pages and give the position of the criterion that connects them.')
         continue
+      }
       const exercise: Exercise = {
         ...slot,
         ...data,
@@ -689,12 +720,24 @@ async function makeExercises(
         refs: refs(pages),
         ...(slot.purpose === 'inline' ? { quick: true } : {}),
       }
-      if (!compatible(course, exercise) || duplicate(exercise, [...made.values(), ...previous])) continue
+      if (!compatible(course, exercise)) {
+        reject('It tests details outside the approved scope, such as numbers of standards or exact wording.')
+        continue
+      }
+      if (duplicate(exercise, [...made.values(), ...previous])) {
+        reject('It repeats a question or a set of options, inside this exercise or from another one.')
+        continue
+      }
       if ('options' in exercise) exercise.options = shuffleOptions(exercise.options)
       if (exercise.type === 'choice' && exercise.followUps)
         for (const item of exercise.followUps) item.options = shuffleOptions(item.options)
       made.set(slot.id, exercise)
+      rejected.delete(slot.id)
     }
+    // Reasons only. Course text and answers never reach the log.
+    for (const slot of open)
+      if (rejected.has(slot.id))
+        console.warn(`Exercise refused (${slot.purpose} ${slot.type}):`, rejected.get(slot.id)!.join(' '))
     checkpoint?.(collected())
   }
   if (slots.some((s) => s.required && !made.has(s.id)))

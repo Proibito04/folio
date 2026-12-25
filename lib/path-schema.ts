@@ -143,10 +143,12 @@ export const lessonOutput = z.object({
   workedExample: citation.extend({ title: text(160), text: text(3000) }).optional(),
 })
 
+/** A ten-question test lists the requirements of every question here. */
+export const knowledgeCharLimit = 1500
 export const exerciseEvidence = citation.extend({
   slot: text(10),
   lang: z.enum(['it', 'en']),
-  knowledge: text(500),
+  knowledge: text(knowledgeCharLimit),
   details: z.array(z.enum(['codes', 'lists', 'versions', 'verbatim', 'values'])).max(5),
   connection: z.number().int().min(1).max(5).optional(),
 })

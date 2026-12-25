@@ -73,7 +73,7 @@ const code = /\b(?:(?:ISO(?:\s*\/\s*IEC)?|IEC|RFC|IEEE|NIST(?:\s+SP)?)\s*[-:]?\s
 // mapping. A source number supplied in the scenario is not a tested fact.
 const prompts: Record<Detail, RegExp> = {
   codes:
-    /\b(?:numbered standards?|standard (?:numbers?|codes?|identifiers?)|numer[oi] (?:dell[ae] |di )?(?:norm[ae]|standard)|codic[ei] (?:iso|dell[ae] norm[ae])|(?:which|what|quale|quali) (?:numbered |numero di |norma |specific )?(?:standard|norma|iso|rfc|identifier|codice)\b|(?:match|identify|recall|abbina\w*|associa\w*|ricorda\w*|indica\w*) .{0,55}\b(?:iso|norme|standards?|codic[ei]|rfc|numero)\b)/i,
+    /\b(?:numbered standards?|standard (?:numbers?|codes?|identifiers?)|numer[oi] (?:dell[ae] |di )?(?:norm[ae]|standard)|codic[ei] (?:iso|dell[ae] norm[ae])|(?:which|what|quale|quali) (?:numbered |numero di |norma |specific )?(?:standard|norma|iso|rfc|codice)\b|(?:match|identify|recall|abbina\w*|associa\w*|ricorda\w*|indica\w*) .{0,55}\b(?:iso|norme|standards?|codic[ei]|rfc|numero)\b)/i,
   lists:
     /\b(?:enumerate|list (?:all|the)|name (?:all|the)|elenc\w*|lista completa|tutt[ei] (?:gli|i|le) (?:enti|nomi|elementi|fasi|organizzazioni))\b/i,
   versions:
@@ -91,7 +91,7 @@ const purposeOnly = (text: string) =>
   !prompts.codes.test(text) &&
   !/\b(?:memorize|recall|remember|citare|memorizzare|ricordare)\b/i.test(text)
 const reliesOnCode = (text: string) => code.test(text) && !purposeOnly(text)
-function dependencies(e: Exercise) {
+function dependencies(e: Exercise, declared = e.details) {
   const choices = e.type === 'choice' ? choiceItems(e) : e.type === 'choiceJustify' ? [e] : []
   const key =
     'options' in e
@@ -115,7 +115,7 @@ function dependencies(e: Exercise) {
     ...rubric,
     ...feedback,
   ].filter((s): s is string => !!s)
-  const found = new Set(e.details)
+  const found = new Set(declared)
   for (const d of details) if (requirements.some((s) => prompts[d].test(s))) found.add(d)
   if (
     key.some((s) => code.test(s)) ||
@@ -138,7 +138,7 @@ export function suggestedDetail(e: Exercise): Detail {
     : ([...found][0] ?? (e.type === 'match' || e.type === 'order' ? 'lists' : 'verbatim'))
 }
 
-function accepts(course: Course, id: string, exercise: Exercise, needs: Set<Detail>) {
+function accepts(course: Course, id: string, exercise: Exercise, needs: Set<Detail>, tested: Set<Detail>) {
   const pref = course.scopes?.objectives[id]
   if (pref?.flagged.includes(exercise.id)) return false
   if (exercise.depth === 'concept' && pref?.depth !== 'concept') return false
@@ -166,7 +166,9 @@ function accepts(course: Course, id: string, exercise: Exercise, needs: Set<Deta
     if (['joint', 'recap', 'consolidation'].includes(exercise.purpose ?? '')) return false
   }
   // Names in an approved goal alone do not mandate verbatim recall.
-  if (exercise.knowledge && (needs.has('codes') || needs.has('verbatim'))) {
+  // A model may also label a protocol number as a code. Unless the student
+  // excluded codes, rely on the standard numbers actually found in the text.
+  if (exercise.knowledge && (tested.has('codes') || needs.has('verbatim'))) {
     const goal = course.objectives.find((o) => o.id === id)?.description ?? ''
     if (
       !/\b(?:memorize|memorizzare|recite|citare|verbatim|a memoria|recall|ricordare)\b/i.test(
@@ -190,9 +192,10 @@ export function compatible(course: Course, exercise: Exercise): boolean {
   if (course.scopes?.reports.some((r) => r.exerciseId === exercise.id)) return false
   if (exercise.refs.some((r) => !eligiblePage(course, r))) return false
   const needs = dependencies(exercise)
+  const tested = dependencies(exercise, [])
   return (
-    accepts(course, exercise.objectiveId, exercise, needs) &&
-    (!exercise.linkedObjectiveId || accepts(course, exercise.linkedObjectiveId, exercise, needs))
+    accepts(course, exercise.objectiveId, exercise, needs, tested) &&
+    (!exercise.linkedObjectiveId || accepts(course, exercise.linkedObjectiveId, exercise, needs, tested))
   )
 }
 

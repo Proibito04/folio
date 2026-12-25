@@ -210,6 +210,23 @@ test('remove number recall from direct, indirect, key, wrong answer, feedback, r
   assert.equal(scopedContents(next, contents).a.lesson.blocks.length, 4)
 })
 
+test('a protocol number labelled as a code stays available unless codes are excluded', () => {
+  const gre: Exercise = {
+    ...choice,
+    question: 'Which payload does this packet carry?',
+    knowledge: 'Recognise GRE from IP protocol number 47.',
+    details: ['codes', 'versions'],
+  }
+  assert.equal(compatible(course, gre), true)
+  assert.equal(compatible(changeScope(course, contents, iso, limited), gre), false)
+  assert.equal(compatible(course, { ...gre, knowledge: 'Recall which standard is ISO 27001.' }), false)
+  // Tunnel and session identifiers are header fields, not numbers of standards.
+  const l2tp = { ...gre, question: 'Which identifier pair belongs in this message?', details: [] }
+  assert.equal(compatible(course, l2tp), true)
+  assert.equal(compatible(changeScope(course, contents, iso, limited), l2tp), true)
+  assert.equal(compatible(course, { ...l2tp, question: 'Which standard identifier applies?' }), false)
+})
+
 test('one question per conceptual objective, no reserve consumed. Missing evidence stays pending even offline', () => {
   const next = changeScope(course, contents, iso, concept)
   const active = scopedContents(next, contents).a

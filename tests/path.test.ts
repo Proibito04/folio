@@ -1137,6 +1137,33 @@ test('repair only incompatible types, objective mappings and missing essential r
   assert.equal(Object.keys(generate.readContents('b')).length, 2)
 })
 
+test('a refused exercise is requested again with the reason, and a ten-question test may list long requirements', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  let refused = false
+  Object.assign(rules, {
+    alter: (item: Exercise, slot: Exercise & { rejected?: string[] }) => {
+      if (slot.choiceCount === 10) return { ...item, knowledge: 'x'.repeat(900) }
+      if (slot.type !== 'cloze' || slot.rejected) return item
+      refused = true
+      return { ...item, hint: 'x'.repeat(501) }
+    },
+  })
+  await generate.makeModule('b', module.id, () => {})
+  assert.ok(refused)
+  assert.equal(Object.keys(generate.readContents('b')).length, 2)
+  const calls = seen.filter((s: { kind: string }) => s.kind === 'exercises')
+  const slots = calls.flatMap(
+    (c: { input: { slots: (Exercise & { rejected?: string[] })[] } }) => c.input.slots,
+  )
+  const again = slots.filter((s: { rejected?: string[] }) => s.rejected)
+  assert.deepEqual(
+    again.map((s: Exercise) => s.type),
+    ['cloze'],
+  )
+  assert.match(again[0].rejected![0], /^hint: .*500/)
+})
+
 test('duplicates cannot become a fresh reserve and never block a lesson', async () => {
   await generate.makeSkeleton('b', false)
   const [module] = generate.readPath('b').modules
