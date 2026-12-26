@@ -865,7 +865,7 @@ function generatedItem(input, s) {
   }
   if (s.choiceCount) body.followUps = followUps(s, en, other, variant)
   const item = { ...basic, ...body }
-  if (s.scope.depth === 'concept' && s.type === 'choice' && input.avoid.includes(item.question)) {
+  if (s.scope.depth !== 'exam' && s.type === 'choice' && input.avoid.includes(item.question)) {
     const prefix = en ? 'Example · ' : 'Esempio · '
     for (const q of [item, ...(item.followUps ?? [])]) {
       q.question = prefix + q.question

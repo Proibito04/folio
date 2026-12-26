@@ -55,7 +55,12 @@ export function Player({
   contents: Contents
   raw: Contents
   setPath: (change: Partial<StudyPath>) => void
-  replacement: { waiting: boolean; request: (objectiveId: string) => void; error?: string }
+  replacement: {
+    waiting: boolean
+    request: (objectiveId: string) => void
+    repair?: () => void
+    error?: string
+  }
   finished: (place: Place) => void
 }) {
   const { book, today, update } = actions
@@ -501,9 +506,13 @@ export function Player({
               <button
                 className="secondary"
                 disabled={replacement.waiting || actions.saveStatus !== 'saved'}
-                onClick={() => replacement.request(meta.objectiveId!)}
+                onClick={replacement.repair ?? (() => replacement.request(meta.objectiveId!))}
               >
-                {replacement.waiting ? 'In preparazione…' : 'Genera una sostituzione'}
+                {replacement.waiting
+                  ? 'In preparazione…'
+                  : replacement.repair
+                    ? 'Genera verifiche mancanti'
+                    : 'Genera una sostituzione'}
               </button>
             ) : (
               <small>Puoi richiedere una sostituzione quando il corso è autorizzato e connesso.</small>

@@ -382,6 +382,33 @@ export function practiceNeeds(content: PartContent, first: boolean) {
   }
 }
 
+/** Restore only checks that belonged to this lesson. Upgrading a legacy
+ * lesson to the new test format is a separate, explicit action. */
+export function practiceGaps(
+  course: Course,
+  part: PathPart,
+  first: boolean,
+  raw: Contents,
+  active: Contents,
+) {
+  const saved = raw[part.id]
+  if (!saved) return
+  const needs = practiceNeeds(active[part.id], first)
+  const test = needs.test && saved.exercises.some((e) => e.choiceCount === 10)
+  const inline = needs.inline && saved.exercises.some((e) => chapterCheck(saved, e))
+  const objectives = missingObjectives(course, part, active)
+  if (test || inline || objectives.length) return { test, inline, objectives }
+}
+
+function coversObjective(course: Course, content: PartContent, e: Exercise, apply: boolean) {
+  return (
+    !chapterCheck(content, e) &&
+    (!e.purpose || e.purpose === 'core' || e.purpose === 'inline') &&
+    (effectiveScope(course, e.objectiveId).depth === 'concept' ||
+      ((e.required ?? !e.quick) && (!apply || e.skill === 'apply')))
+  )
+}
+
 /** Produce an active view only. Keep the saved bodies, answer indexes and
  * the complete reading available for history, details and undo. */
 export function scopedContents(course: Course, contents: Contents): Contents {
@@ -400,9 +427,7 @@ export function scopedContents(course: Course, contents: Contents): Contents {
           .filter(
             (e) =>
               !e.replacementFor &&
-              (!e.purpose || e.purpose === 'core' || (e.purpose === 'inline' && !chapterCheck(content, e))) &&
-              (e.required ?? !e.quick) &&
-              (!requiresApplication(course, e.objectiveId) || e.skill === 'apply'),
+              coversObjective(course, content, e, requiresApplication(course, e.objectiveId)),
           )
           .map((e) => e.objectiveId),
       )
@@ -432,7 +457,17 @@ export function scopedContents(course: Course, contents: Contents): Contents {
         practice: content.lesson.practice.filter((slot) => ids.has(slot.id)),
         // Keep original block indexes for notes, even when a check is retired.
       }
-      return [id, { ...content, exercises, lesson }]
+      // Remember the original objectives even if the new depth filtered out
+      // every exercise. Both a new session and a live edit need these steps.
+      const pendingObjectives = [...new Set(content.exercises.map((e) => e.objectiveId))].filter(
+        (objectiveId) =>
+          !exercises.some(
+            (e) =>
+              e.objectiveId === objectiveId &&
+              coversObjective(course, content, e, requiresApplication(course, objectiveId)),
+          ),
+      )
+      return [id, { ...content, exercises, lesson, pendingObjectives }]
     }),
   )
 }
@@ -440,20 +475,9 @@ export function scopedContents(course: Course, contents: Contents): Contents {
 export function missingObjectives(course: Course, part: PathPart, contents: Contents): PathObjective[] {
   const content = contents[part.id]
   if (!content) return []
-  const eligible = content.exercises.filter(
-    (e) =>
-      !chapterCheck(content, e) &&
-      !['joint', 'recap', 'reserve', 'consolidation'].includes(e.purpose ?? '') &&
-      compatible(course, e),
-  )
+  const eligible = content.exercises.filter((e) => compatible(course, e))
   return part.objectives.filter(
-    (o) =>
-      !eligible.some(
-        (e) =>
-          e.objectiveId === o.id &&
-          (effectiveScope(course, o.id).depth === 'concept' ||
-            ((e.required ?? !e.quick) && (!o.apply || e.skill === 'apply'))),
-      ),
+    (o) => !eligible.some((e) => e.objectiveId === o.id && coversObjective(course, content, e, o.apply)),
   )
 }
 

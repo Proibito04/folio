@@ -1,11 +1,4 @@
-import {
-  chapterCheck,
-  scopedContents,
-  requiresApplication,
-  compatibleAttempt,
-  effectiveScope,
-  reviewEligible,
-} from './scope'
+import { scopedContents, compatibleAttempt, effectiveScope, reviewEligible } from './scope'
 import type { Contents } from './path'
 import { choiceItems } from './choices'
 import type { Exercise } from './path-schema'
@@ -85,8 +78,8 @@ export function buildPlan(
         if (written) continue
         written = true
         step.seconds = full ? 180 : 360
-      } else if (!e.supplement) {
-        // Adding a test to an older lesson must not displace its existing practice.
+      } else if (!e.supplement && !e.replacementFor) {
+        // Supplemental tests and replacements have their own time allowance.
         if (step.seconds > budget) continue
         budget -= step.seconds
       }
@@ -94,6 +87,15 @@ export function buildPlan(
       if (remaining && step.phase === 'inline') step.phase = 'practice'
       plan.push(step)
     }
+    for (const objectiveId of contents[part].pendingObjectives ?? [])
+      plan.push({
+        id: 'pending:' + objectiveId,
+        part,
+        objectiveId,
+        phase: 'pending',
+        required: true,
+        seconds: 0,
+      })
     if (full && !index && !remaining) {
       const consolidation = exercises.find((e) => e.purpose === 'consolidation')
       if (consolidation && !(written && !recap))
@@ -375,30 +377,6 @@ export function reconcilePlan(course: Course, place: Place, raw: Contents): Plac
     )
   } else {
     plan = buildPlan(place.parts, place.minutes ?? 30, contents, studyAttempts(course), place.remaining)
-    for (const part of place.parts) {
-      const ids = new Set(raw[part]?.exercises.map((e) => e.objectiveId))
-      for (const objectiveId of ids) {
-        if (!course.scopes?.objectives[objectiveId] && !course.scopes?.reports.length) continue
-        const hasCore = contents[part]?.exercises.some(
-          (e) =>
-            e.objectiveId === objectiveId &&
-            !chapterCheck(contents[part], e) &&
-            requiredStudy(e) &&
-            (!requiresApplication(course, objectiveId) || e.skill === 'apply'),
-        )
-        if (!hasCore) {
-          const last = plan.findLastIndex((s) => s.part === part)
-          plan.splice(last < 0 ? plan.length : last + 1, 0, {
-            id: 'pending:' + objectiveId,
-            part,
-            objectiveId,
-            phase: 'pending',
-            required: true,
-            seconds: 0,
-          })
-        }
-      }
-    }
   }
   const visible = visibleSteps(plan)
   const match = visible.findIndex((s) => s.id === (undo ? undo.id : current?.id))

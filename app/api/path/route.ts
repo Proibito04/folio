@@ -19,6 +19,7 @@ import {
   readContents,
   readPath,
   readyParts,
+  repairPractice,
   replaceQuestion,
   savedImages,
   startJob,
@@ -90,6 +91,7 @@ const action = z.discriminatedUnion('action', [
     })
     .refine((body) => [body.replace, body.replenish, body.addTests].filter(Boolean).length <= 1),
   z.object({ action: z.literal('dequeue'), book, module: id }),
+  z.object({ action: z.literal('repair'), book, modules: z.array(id).min(1) }),
   z.object({ action: z.literal('clarify'), book, exercise: id, input: followUp }),
   z.object({
     action: z.literal('english'),
@@ -192,7 +194,9 @@ export async function POST(req: Request) {
       }))
     }
     // Everything below sends course content to the model.
-    if (['skeleton', 'generate', 'grade', 'clarify', 'english', 'priorities'].includes(body.action)) {
+    if (
+      ['skeleton', 'generate', 'repair', 'grade', 'clarify', 'english', 'priorities'].includes(body.action)
+    ) {
       if (!readPath(body.book).consent)
         return fail('Prima autorizza l’invio dei materiali di questo corso.', 403)
     }
@@ -221,6 +225,21 @@ export async function POST(req: Request) {
         body.selected,
       )
       return reply({ ...grade, attemptId: body.attemptId })
+    }
+    if (body.action === 'repair') {
+      const { book } = body
+      const modules = new Set(body.modules)
+      const path = readPath(book)
+      if (path.modules.filter((m) => modules.has(m.id)).length !== modules.size)
+        return fail('Elenco di moduli non valido.')
+      if (jobsOf(book).jobs.some((j) => j.kind === 'skeleton' || (j.module && modules.has(j.module))))
+        return fail('Una generazione è già in corso per questi moduli.', 409)
+      for (const id of modules) {
+        const done = startJob(book, { kind: 'module', module: id, label: 'Aggiorno le verifiche' }, () =>
+          repairPractice(book, id),
+        )
+        after(() => done)
+      }
     }
     if (body.action === 'skeleton' || body.action === 'generate') {
       const { book } = body

@@ -292,6 +292,55 @@ test('a lesson card shows inherited depth once and lets the keyboard set and cle
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
 })
 
+test('a depth change before starting leaves a pending step and one repair restores both parts', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  const { path, contents } = await prepare(page, 'Review')
+  const [module] = path.modules
+  const [a, b] = module.parts
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const repair = button('Genera verifiche mancanti')
+  await expect(repair).toHaveCount(0)
+  for (const part of module.parts) {
+    await page.getByRole('button', { name: 'Profondità ' + part.title }).click()
+    const dialog = page.getByRole('dialog', { name: 'Profondità' })
+    await dialog.getByLabel('Livello').selectOption('advanced')
+    await dialog.getByRole('button', { name: 'Applica' }).click()
+    await expect(repair).toBeEnabled()
+  }
+  await page.reload()
+  await button('Studia ' + b.title).click()
+  await button('Passa agli esercizi').click()
+  await expect(page.getByRole('heading', { name: 'Verifica in attesa' })).toBeVisible()
+  await button('Interrompi la lezione').click()
+  await button('Sì').click()
+  await expect(repair).toBeEnabled()
+  const request = page.waitForRequest(
+    (req) =>
+      req.url().endsWith('/api/path') && req.method() === 'POST' && req.postDataJSON().action === 'repair',
+  )
+  await repair.click()
+  expect((await request).postDataJSON().modules).toEqual([module.id])
+  await expect(repair).toHaveCount(0, { timeout: 10000 })
+  await page.reload()
+  await expect(button('Studia ' + a.title)).toBeVisible()
+  await expect(page.getByText('Verifica in attesa')).toHaveCount(0)
+  await expect(button('Genera una sostituzione')).toHaveCount(0)
+  const { book } = await state(page)
+  const saved = await (await page.request.get('/api/path?book=' + book.id)).json()
+  for (const part of module.parts) {
+    const before = contents[part.id]
+    const now = saved.contents[part.id]
+    expect(now.exercises.slice(0, before.exercises.length)).toEqual(before.exercises)
+    expect(now.lesson.blocks.slice(0, before.lesson.blocks.length)).toEqual(before.lesson.blocks)
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+  await button('Studia ' + b.title).click()
+  await button('Passa agli esercizi').click()
+  await expect(page.getByText('Test di 10 domande', { exact: true })).toBeVisible()
+})
+
 test('advanced scope persists, requests only the missing requirement, and opens a short baseline', async ({
   page,
 }) => {

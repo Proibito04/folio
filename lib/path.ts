@@ -54,6 +54,8 @@ export interface PartContent {
   generation?: Generation
   lesson: LessonContent
   exercises: Exercise[]
+  /** Derived for the current study plan only. Never written to the lesson archive. */
+  pendingObjectives?: string[]
   /** How many page images the model could look at while writing. */
   images: number
 }

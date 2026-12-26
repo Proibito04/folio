@@ -21,6 +21,7 @@ import {
   changeScope,
   compatibleAttempt,
   missingObjectives,
+  practiceGaps,
   optionalBlocks,
   reportError,
   reviewEligible,
@@ -29,7 +30,7 @@ import {
   undoScope,
 } from '../lib/scope'
 import { planReview } from '../lib/review'
-import { buildPlan } from '../lib/session'
+import { buildPlan, reconcilePlan, startPlace, visibleSteps } from '../lib/session'
 import { planGeneration } from '../lib/generation-plan'
 import { outlineKey } from '../lib/lectures'
 import { choiceItems, choiceStages } from '../lib/choices'
@@ -1957,6 +1958,130 @@ test('a change of depth or a report only replaces missing practice and undo rest
   assert.equal(current.filter((e) => e.choiceCount === 10).length, 1)
   assert.ok(!current.some((e) => e.id === quiz.id))
   assert.deepEqual(scopedContents(undoScope(reported), replaced)[a.id].exercises, active[a.id].exercises)
+})
+
+test('repair fills four missing objectives in one call, keeping the lesson, answers and undo intact', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  const [a, b] = module.parts
+  b.objectives = Array.from({ length: 4 }, (_, i) => ({
+    ...b.objectives[0],
+    id: 'target' + i,
+    title: 'Tema ' + i,
+  }))
+  const path = generate.editPath('b', (p) => ({ ...p, modules: [module] }))
+  const approved = approve(course, path)
+  saveCourse(approved)
+  await generate.makeModule('b', module.id, () => {})
+  const original = generate.readContents('b')
+  const previous = { id: 'previous', exerciseId: original[b.id].exercises[0].id } as Attempt
+  const updated = changeScope({ ...approved, attempts: [previous] }, original, b, {
+    depth: 'advanced',
+    excluded: [],
+    required: '',
+  })
+  saveCourse(updated)
+  const before = scopedContents(updated, original)
+  assert.equal(before[b.id].exercises.length, 0)
+  const place = startPlace(
+    { id: 'study', kind: 'study', parts: [b.id], exercises: [], step: 0, seconds: 0 },
+    before,
+    updated,
+    50,
+  )
+  assert.deepEqual(
+    place.plan!.map((s) => s.phase),
+    ['read', 'pending', 'pending', 'pending', 'pending'],
+  )
+  const full = buildPlan([a.id, b.id], 90, before, [])
+  assert.equal(full.filter((s) => s.phase === 'pending').length, 4)
+  seen.length = 0
+  await generate.repairPractice('b', module.id)
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].kind, 'exercises')
+  const slots = seen[0].input.slots
+  assert.equal(slots.length, 4)
+  assert.equal(slots.filter((s: Exercise) => s.choiceCount === 10).length, 1)
+  assert.equal(new Set(slots.map((s: Exercise) => s.objectiveId)).size, 4)
+  const saved = generate.readContents('b')
+  assert.deepEqual(saved[a.id], original[a.id])
+  assert.deepEqual(saved[b.id].lesson.blocks, original[b.id].lesson.blocks)
+  assert.deepEqual(saved[b.id].exercises.slice(0, -4), original[b.id].exercises)
+  assert.deepEqual(generate.courseOf('b').attempts, [previous])
+  const active = scopedContents(updated, saved)
+  assert.equal(practiceGaps(updated, b, false, saved, active), undefined)
+  assert.deepEqual(active[b.id].pendingObjectives, [])
+  assert.equal(active[b.id].exercises.length, 4)
+  assert.ok(active[b.id].exercises.every((e) => e.depth === 'advanced' && e.skill === 'apply'))
+  const resumed = reconcilePlan(updated, { ...place, step: 2, seconds: 23 }, saved)
+  assert.equal(visibleSteps(resumed.plan!)[resumed.step].objectiveId, place.plan![2].objectiveId)
+  assert.equal(resumed.seconds, 23)
+  assert.equal(resumed.plan!.filter((s) => s.phase === 'practice').length, 4)
+  await generate.repairPractice('b', module.id)
+  assert.equal(seen.length, 1)
+  assert.deepEqual(scopedContents(undoScope(updated), saved)[b.id].exercises, original[b.id].exercises)
+})
+
+test('repair preserves accepted checks on failure and asks only for the missing skill on retry', async () => {
+  await generate.makeSkeleton('b', false)
+  const path = generate.readPath('b')
+  const [module] = path.modules
+  const [a, b] = module.parts
+  const approved = approve(course, path)
+  saveCourse(approved)
+  await generate.makeModule('b', module.id, () => {})
+  const original = generate.readContents('b')
+  const advanced = changeScope(approved, original, a, { depth: 'advanced', excluded: [], required: '' })
+  saveCourse(advanced)
+  seen.length = 0
+  Object.assign(rules, { alter: (item: Exercise, s: Exercise) => (s.skill === 'apply' ? null : item) })
+  await assert.rejects(generate.repairPractice('b', module.id), /essenziali/)
+  const partial = generate.readContents('b')
+  const active = scopedContents(advanced, partial)
+  assert.deepEqual(
+    active[a.id].exercises.map((e) => e.choiceCount),
+    [undefined, 10],
+  )
+  assert.equal(active[a.id].pendingObjectives?.length, 1)
+  assert.deepEqual(partial[b.id], original[b.id])
+  rules.alter = undefined
+  seen.length = 0
+  await generate.repairPractice('b', module.id)
+  assert.equal(seen.length, 1)
+  assert.deepEqual(
+    seen[0].input.slots.map((s: Exercise) => s.skill),
+    ['apply'],
+  )
+  const saved = generate.readContents('b')
+  assert.deepEqual(saved[a.id].exercises.slice(0, -1), partial[a.id].exercises)
+  assert.equal(practiceGaps(advanced, a, true, saved, scopedContents(advanced, saved)), undefined)
+})
+
+test('repair needs consent, ignores unpublished parts and cannot publish across a depth change', async () => {
+  await generate.makeSkeleton('b', false)
+  const path = generate.readPath('b')
+  const [module] = path.modules
+  const [a] = module.parts
+  const approved = approve(course, path)
+  saveCourse(approved)
+  seen.length = 0
+  await generate.repairPractice('b', module.id)
+  assert.equal(seen.length, 0)
+  assert.equal((await post({ action: 'repair', book: 'b', modules: [module.id, 'absent'] })).status, 400)
+  assert.deepEqual(generate.jobsOf('b').jobs, [])
+  await generate.makeModule('b', module.id, () => {})
+  const original = generate.readContents('b')
+  saveCourse(changeScope(approved, original, a, { depth: 'concept', excluded: [], required: '' }))
+  Object.assign(rules, {
+    alter(item: Exercise) {
+      saveCourse(approved)
+      return item
+    },
+  })
+  await assert.rejects(generate.repairPractice('b', module.id), /profondità/)
+  assert.deepEqual(generate.readContents('b'), original)
+  generate.editPath('b', (p) => ({ ...p, consent: undefined }))
+  assert.equal((await post({ action: 'repair', book: 'b', modules: [module.id] })).status, 403)
 })
 
 test('a chat about a justified choice can explain a visible correction without the model answer', async () => {

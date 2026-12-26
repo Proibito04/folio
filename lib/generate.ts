@@ -10,6 +10,7 @@ import {
   compatible,
   effectiveScope,
   missingObjectives,
+  practiceGaps,
   practiceNeeds,
   scopedContents,
   scopeSignature,
@@ -53,6 +54,7 @@ import type {
   Lang,
   PartContent,
   PathModule,
+  PathObjective,
   PathPart,
   Role,
   StudyPath,
@@ -825,6 +827,74 @@ export async function makeModule(
   for (const result of results) if (result.status === 'rejected') throw result.reason
 }
 
+function replacementSlot(course: Course, objective: PathObjective, lang: Lang) {
+  const slot = plannedSlot(course, objective, lang, 'core', 'choice', 60, true)
+  slot.replacementFor = scopeSignature(course, objective.id)
+  return slot
+}
+
+/** Re-read before appending, so a concurrent reserve and all original keys,
+ * annotation offsets and past answers survive the update. */
+function publishPractice(book: string, part: string, slots: Slot[], additions: Exercise[]) {
+  const latest = checkAdditions(book, part, additions)
+  const { lesson } = latest
+  const filled = slots.filter((s) => additions.some((e) => e.id === s.id))
+  const check = filled.find((s) => s.purpose === 'inline')
+  savePart(book, part, {
+    ...latest,
+    exercises: [...latest.exercises, ...additions],
+    lesson: {
+      ...lesson,
+      blocks: check ? [...lesson.blocks, { type: 'check', slot: check }] : lesson.blocks,
+      practice: [...lesson.practice, ...filled.filter((s) => s !== check)],
+    },
+  })
+}
+
+/** Repair published parts only. A test can itself cover one missing objective.
+ * Save accepted questions each round so retrying requests only the gaps left. */
+export async function repairPractice(book: string, moduleId: string) {
+  const path = readPath(book)
+  const module = path.modules.find((m) => m.id === moduleId)
+  if (!module) throw Error('Modulo non trovato. Ricarica la pagina.')
+  const course = courseOf(book)
+  const raw = readContents(book)
+  const active = scopedContents(course, raw)
+  const results = await Promise.allSettled(
+    module.parts.map(async (part, index) => {
+      const gaps = practiceGaps(course, part, index === 0, raw, active)
+      if (!gaps) return
+      const content = raw[part.id]
+      const lang = content.generation?.lang ?? module.generation?.lang ?? path.lang
+      const slots =
+        gaps.test || gaps.inline
+          ? supplementalTests(course, module, part, lang).filter((slot) =>
+              slot.purpose === 'inline' ? gaps.inline : gaps.test,
+            )
+          : []
+      const test = slots.find((s) => s.choiceCount === 10)
+      for (const objective of gaps.objectives) {
+        if (
+          test?.objectiveId === objective.id &&
+          (!objective.apply || test.depth === 'concept' || test.skill === 'apply')
+        )
+          continue
+        slots.push(replacementSlot(course, objective, lang))
+      }
+      const request = moduleRequest(book, path, module, part, slots)
+      const saved = new Set<string>()
+      await makeExercises(book, request, module, part, content, slots, (accepted) => {
+        const fresh = accepted.filter((e) => !saved.has(e.id))
+        if (!fresh.length) return
+        request.guard()
+        publishPractice(book, part.id, slots, fresh)
+        for (const e of fresh) saved.add(e.id)
+      })
+    }),
+  )
+  for (const result of results) if (result.status === 'rejected') throw result.reason
+}
+
 /** Publish all additions to a chapter together. Keep the saved teaching
  * blocks, original keys and generation snapshot intact. */
 export async function addPracticeTests(book: string, moduleId: string) {
@@ -855,19 +925,7 @@ export async function addPracticeTests(book: string, moduleId: string) {
     checkSession()
     updates.push(() => {
       request.guard()
-      // Re-read after all model calls so a concurrently accepted reserve is kept.
-      const latest = checkAdditions(book, part.id, additions)
-      const { lesson } = latest
-      const check = slots.find((s) => s.purpose === 'inline')
-      savePart(book, part.id, {
-        ...latest,
-        exercises: [...latest.exercises, ...additions],
-        lesson: {
-          ...lesson,
-          blocks: check ? [...lesson.blocks, { type: 'check', slot: check }] : lesson.blocks,
-          practice: [...lesson.practice, ...slots.filter((s) => s !== check)],
-        },
-      })
+      publishPractice(book, part.id, slots, additions)
     })
   }
   if (!updates.length) return
@@ -895,16 +953,18 @@ export async function replaceQuestion(book: string, moduleId: string, objectiveI
   const content = contents[part.id]
   const course = courseOf(book)
   const status = statusFor(course, objective.id, localDay())
-  const application = !reserve || !status.attempted || status.nextSkill === 'apply'
-  const slot = plannedSlot(
-    course,
-    objective,
-    content.generation?.lang ?? path.lang,
-    reserve ? 'reserve' : 'core',
-    'choice',
-    60,
-    application,
-  )
+  const lang = content.generation?.lang ?? module.generation?.lang ?? path.lang
+  const slot = reserve
+    ? plannedSlot(
+        course,
+        objective,
+        lang,
+        'reserve',
+        'choice',
+        60,
+        !status.attempted || status.nextSkill === 'apply',
+      )
+    : replacementSlot(course, objective, lang)
   if (
     reserve
       ? content.exercises.some(
@@ -915,10 +975,9 @@ export async function replaceQuestion(book: string, moduleId: string, objectiveI
             compatible(course, e) &&
             !course.attempts.some((a) => a.exerciseId === e.id),
         )
-      : !missingObjectives(course, part, contents).some((o) => o.id === objectiveId)
+      : !missingObjectives(course, part, scopedContents(course, contents)).some((o) => o.id === objectiveId)
   )
     return
-  if (!reserve) slot.replacementFor = scopeSignature(course, objective.id)
   const request = moduleRequest(book, path, module, part, [slot])
   const [exercise] = await makeExercises(book, request, module, part, content, [slot])
   request.guard()

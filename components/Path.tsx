@@ -32,7 +32,7 @@ import {
 } from '../lib/path'
 import { eligibleSource, teaches, teachingPage } from '../lib/source-eligibility'
 import { outlineKey, pathLectures, unassignedPages, unassignedReason } from '../lib/lectures'
-import { scopedContents, missingObjectives, practiceNeeds } from '../lib/scope'
+import { scopedContents, missingObjectives, practiceGaps, practiceNeeds } from '../lib/scope'
 import { ReviewCard } from './ReviewCard'
 import { Depth, UndoScope } from './Depth'
 import { Priorities } from './Priorities'
@@ -82,16 +82,21 @@ export function usePath(book: string) {
     window.addEventListener('folio-reserve-added', changed)
     return () => window.removeEventListener('folio-reserve-added', changed)
   }, [refresh])
-  const known = useRef(0)
-  known.current = data?.ready.length ?? 0
+  const known = useRef(data)
+  known.current = data
   const running = !!data?.jobs.length
   useEffect(() => {
     if (!running) return
     const timer = setInterval(async () => {
       try {
         const next: Snapshot = await request(url + '&light=1')
-        // Lessons are large. Download them again only when one is added.
-        if (!next.jobs.length || next.ready.length !== known.current) await refresh()
+        // A repair changes an existing part without changing the ready count.
+        if (
+          !next.jobs.length ||
+          next.ready.length !== known.current?.ready.length ||
+          known.current.jobs.some((job) => !next.jobs.some((j) => j.module === job.module))
+        )
+          await refresh()
         else setData((old) => old && { ...old, jobs: next.jobs, jobErrors: next.jobErrors })
       } catch {}
     }, 2500)
@@ -401,7 +406,15 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
   useEffect(() => {
     if (book.place) setEnded(undefined)
   }, [book.place?.id])
-  const pendingStep = book.place?.plan?.find((s) => s.phase === 'pending')
+  const pendingSteps = book.place?.plan?.filter((s) => s.phase === 'pending') ?? []
+  const pendingStep = pendingSteps[0]
+  const repairs = useMemo(() => {
+    if (!data) return []
+    return data.path.modules.filter((m) =>
+      m.parts.some((p, index) => practiceGaps(course, p, index === 0, data.contents, contents)),
+    )
+  }, [course, contents, data?.path, data?.contents])
+  const repair = (modules: PathModule[]) => void act({ action: 'repair', modules: modules.map((m) => m.id) })
   // Only reconcile a frozen plan when a previously missing question arrives.
   // Keep the original undo checkpoint, including its cursor and inputs.
   useEffect(() => {
@@ -435,7 +448,10 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
         <ReviewCard actions={actions} contents={data.contents} start={start} />
       </>
     )
-  if (book.place)
+  if (book.place) {
+    const pendingModules = repairs.filter((m) =>
+      m.parts.some((p) => pendingSteps.some((s) => s.part === p.id)),
+    )
     return (
       <Player
         key={book.place.id}
@@ -446,6 +462,7 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
         raw={data.contents}
         replacement={{
           waiting: !!jobs.length,
+          repair: pendingSteps.length > 1 && pendingModules.length ? () => repair(pendingModules) : undefined,
           request: (replace) => {
             const module = path.modules.find((m) =>
               m.parts.some((p) => p.objectives.some((o) => o.id === replace)),
@@ -464,6 +481,7 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
         finished={setEnded}
       />
     )
+  }
 
   const teaching = course.sources.filter((s) => teaches(s) && eligibleSource(course, s))
   const fresh = teaching.filter((s) => !path.covered.includes(s.id))
@@ -571,6 +589,7 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
     </div>
   )
   const outlineError = !outline && jobErrors.find((e) => !e.module)?.message
+  const repairError = jobErrors.find((e) => repairs.some((m) => m.id === e.module))?.message
   const writing = jobs.filter((j) => !j.queued).length
   const queued = jobs.length - writing
   const progress = outline
@@ -579,9 +598,9 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
       (queued ? ' · ' + queued + ' in coda' : '…')
   const status = (
     <>
-      {(error || outlineError) && (
+      {(error || outlineError || repairError) && (
         <div role="alert" className={styles.notice}>
-          {error || outlineError}
+          {error || outlineError || repairError}
         </div>
       )}
       {busy && (
@@ -727,6 +746,26 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
         </div>
       )}
       <UndoScope actions={actions} contents={data.contents} />
+      {!draft && !editing && repairs.length > 0 && (
+        <div className={'inset ' + styles.notice}>
+          <span>
+            <strong>
+              Verifiche da aggiornare · {repairs.length === 1 ? '1 modulo' : repairs.length + ' moduli'}
+            </strong>
+            <small>
+              ChatGPT prepara solo le domande e i test mancanti per il livello scelto. Le letture e le
+              risposte salvate restano invariate.
+            </small>
+          </span>
+          <button
+            className="primary"
+            disabled={busy || !path.consent || !actions.ai || actions.saveStatus !== 'saved'}
+            onClick={() => repair(repairs)}
+          >
+            <Sparkles size={17} /> Genera verifiche mancanti
+          </button>
+        </div>
+      )}
       <Recaps actions={actions} data={data} />
       {!draft && !editing && (
         <NextCard
