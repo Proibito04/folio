@@ -432,6 +432,59 @@
   border-radius: 16px;
   padding: 20px 22px;
 }
+.exerciseHeader[data-sticky] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.exerciseHeader > div {
+  flex: 1 1 108px;
+  row-gap: 4px;
+}
+.theoryButton {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  padding: 0 12px;
+  min-height: 40px;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--pale);
+  color: var(--green);
+}
+.theoryButton:hover {
+  background: var(--green);
+  color: var(--on-green);
+}
+:global(.dialogBody):has(> .theoryContent) {
+  max-height: 90dvh;
+}
+.theoryContent {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+.theoryContent > * {
+  flex: none;
+}
+.theoryContent > section + section {
+  border-top: 1px solid var(--edge);
+  padding-top: 18px;
+}
+.theoryContent .lesson {
+  gap: 18px;
+}
+.theoryContent h2 {
+  font-size: 24px;
+}
 .exercise h3 p,
 .quick h3 p {
   font: inherit;
@@ -452,6 +505,10 @@
 .choiceItem h3 {
   font-size: 18px;
 }
+.choiceItem h3,
+.choiceItem button {
+  scroll-margin-top: 90px;
+}
 .choiceItem > div > strong,
 .choiceItem [data-right='true'] {
   color: var(--green);
@@ -465,6 +522,21 @@
 .choiceItem .option {
   min-height: 44px;
   padding: 8px 12px;
+}
+.answerFeedback {
+  display: grid;
+  gap: 7px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: var(--pale);
+}
+.answerFeedback > strong {
+  color: var(--green);
+  font-size: 14px;
+}
+.answerFeedback p {
+  font-size: 15px;
+  line-height: 1.5;
 }
 .options {
   display: grid;

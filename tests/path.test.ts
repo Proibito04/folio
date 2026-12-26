@@ -140,6 +140,86 @@ test('nothing is sent before the course is authorised, and set-aside papers neve
   assert.doesNotMatch(JSON.stringify(seen[0].input), /SET ASIDE/)
 })
 
+const priorities = {
+  action: 'priorities',
+  book: 'b',
+  text: 'Per la prova devo saper limitare i permessi al minimo indispensabile.',
+}
+
+test('priority advice needs consent and a valid teaching source before sending anything', async () => {
+  await generate.makeSkeleton('b', false)
+  seen.length = 0
+  for (const sourceId of ['secret', 'missing'])
+    assert.equal((await post({ ...priorities, sourceId })).status, 400)
+  for (const text of ['   ', 'x'.repeat(30001)])
+    assert.equal((await post({ ...priorities, text })).status, 400)
+  generate.editPath('b', (path) => ({ ...path, consent: undefined }))
+  assert.equal((await post(priorities)).status, 403)
+  assert.equal(seen.length, 0)
+})
+
+test('priority advice sends a reduced outline and returns a preview without changing the course', async () => {
+  await generate.makeSkeleton('b', false)
+  const path = generate.readPath('b')
+  const [first, second] = path.modules[0].parts
+  const [topic] = first.objectives
+  // A stale outline can reference a source that is now set aside.
+  second.objectives[0].refs = [{ sourceId: 'secret', page: 1 }]
+  generate.editPath('b', () => path)
+  saveCourse(changeScope(course, {}, topic, { depth: 'exam', excluded: [], required: 'Private goal' }))
+  const before = generate.courseOf('b')
+  seen.length = 0
+  for (const sourceId of ['slides', undefined]) {
+    const response = await post({ ...priorities, sourceId })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), {
+      matches: [{ id: topic.id, score: 9, reason: 'IA · «limitare i permessi al minimo indispensabile»' }],
+      unmatched: [],
+    })
+    const call = seen.at(-1)
+    assert.equal(call.kind, 'priorities')
+    assert.equal(call.images, 0)
+    assert.deepEqual(call.input, {
+      advice: priorities.text,
+      topics: [
+        {
+          topic: 'O1',
+          title: topic.title,
+          description: topic.description,
+          module: path.modules[0].title,
+          ...(sourceId && { pages: [2] }),
+        },
+      ],
+    })
+  }
+  assert.equal(seen.length, 2)
+  assert.deepEqual(generate.readPath('b'), path)
+  assert.deepEqual(generate.courseOf('b'), before)
+  assert.deepEqual(generate.readContents('b'), {})
+})
+
+test('priority advice rejects unknown topics, invalid scores and invented evidence even after repair', async () => {
+  await generate.makeSkeleton('b', false)
+  for (const invalid of [
+    { topic: 'O3' },
+    { score: 11 },
+    { score: 0 },
+    { score: 5.5 },
+    { quote: 'Invenzione' },
+  ]) {
+    Object.assign(rules, {
+      alter: ({ matches }: { matches: object[] }) => ({
+        matches: [{ ...matches[0], ...invalid }],
+        unmatched: [],
+      }),
+    })
+    seen.length = 0
+    assert.equal((await post(priorities)).status, 400)
+    assert.equal(seen.length, 2)
+    assert.ok(seen[1].repair)
+  }
+})
+
 test('only unambiguous teaching pages survive a restored mock copy, including cached diagrams', async () => {
   const restored = structuredClone(course)
   const [slides, mock] = restored.sources
@@ -844,6 +924,7 @@ test('an English answer gets separate language feedback and the English question
     })
   ).json()
   assert.equal(review.english.corrections.length, 1)
+  assert.equal(review.english.improved, 'You must give read-only access')
   assert.equal(review.attemptId, 'legacy')
   assert.deepEqual(seen.at(-1).input, { studentAnswer: 'You must to give read-only access' })
   assert.equal(verdict(exercise as ReasonedExercise, english), 'partial')
@@ -895,9 +976,15 @@ test('clarifications respect consent, the current exercise and the choice to rev
   assert.equal(seen.length, 0)
   const { reply } = await (await post(request)).json()
   assert.match(reply, /chiave/)
+  assert.match(seen[0].instructions, /general knowledge/i)
+  assert.match(seen[0].instructions, /In generale,/)
+  assert.match(seen[0].instructions, /without disclosing the solution/i)
+  assert.doesNotMatch(seen[0].instructions, /switch topics/i)
   const first = seen[0].input
   assert.equal(first.exercise.question, exercise.questionEn)
   assert.equal(first.exercise.context, exercise.contextEn)
+  assert.equal(first.exercise.explanation, exercise.explanation)
+  assert.equal(first.exercise.solution, undefined)
   assert.equal(first.studentAnswer, input.studentAnswer)
   assert.equal(first.feedback, input.feedback)
   assert.deepEqual(first.pages, ['Least privilege gives the minimum permissions.'])
@@ -909,6 +996,27 @@ test('clarifications respect consent, the current exercise and the choice to rev
   generate.editPath('b', (p) => ({ ...p, consent: undefined }))
   assert.equal((await post(request)).status, 403)
   assert.equal(seen.length, 2)
+})
+
+test('standalone chat asks the tutor to distinguish general knowledge from the lesson in English', async () => {
+  const ai = await import('../app/api/ai/route')
+  const input = {
+    question: 'What is the difference between a role and a group?',
+    exercise: { example: 'A reader only needs to open a report.' },
+    history: [],
+  }
+  const response = await ai.POST(
+    new Request(origin + '/api/ai', {
+      method: 'POST',
+      headers: { host: '127.0.0.1:3177', origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ task: 'clarify', input: JSON.stringify(input), consent: true }),
+    }),
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(seen[0].input, input)
+  assert.match(seen[0].instructions, /general knowledge/i)
+  assert.match(seen[0].instructions, /In general,/)
+  assert.doesNotMatch(seen[0].instructions, /switch topics/i)
 })
 
 const base = {
@@ -1851,7 +1959,36 @@ test('a change of depth or a report only replaces missing practice and undo rest
   assert.deepEqual(scopedContents(undoScope(reported), replaced)[a.id].exercises, active[a.id].exercises)
 })
 
-test('a set clarification includes the other questions but keeps every key and explanation behind reveal', async () => {
+test('a chat about a justified choice can explain a visible correction without the model answer', async () => {
+  await generate.makeSkeleton('b', false)
+  const [module] = generate.readPath('b').modules
+  await generate.makeModule('b', module.id, () => {})
+  const choice = generate
+    .readContents('b')
+    [module.parts[0].id].exercises.find((e) => e.type === 'choiceJustify')!
+  const ask = (result: 'incorrect' | 'ungraded') =>
+    generate.clarifyAnswer('b', choice, {
+      question: 'Perché serve solo la lettura?',
+      studentAnswer: 'Modifica del registro',
+      history: [],
+      result,
+      revealed: false,
+    })
+  await ask('incorrect')
+  const correction = seen.at(-1).input.exercise
+  assert.deepEqual(
+    correction.visibleChoice,
+    choice.options.find((o) => o.correct),
+  )
+  assert.equal(correction.explanation, choice.explanation)
+  assert.equal(correction.solution, undefined)
+  await ask('ungraded')
+  const ungraded = seen.at(-1).input.exercise
+  assert.equal(ungraded.visibleChoice, undefined)
+  assert.equal(ungraded.explanation, undefined)
+})
+
+test('a set clarification includes the other questions but keeps every key behind reveal', async () => {
   await generate.makeSkeleton('b', false)
   const [module] = generate.readPath('b').modules
   await generate.makeModule('b', module.id, () => {})

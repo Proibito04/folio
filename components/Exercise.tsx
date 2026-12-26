@@ -10,6 +10,7 @@ import type { Attempt, ExerciseInput, Response } from '../lib/types'
 import { Clarify } from './Clarify'
 import { LanguageReview } from './English'
 import { Rich } from './Lesson'
+import { TheoryButton } from './Theory'
 import styles from './Path.module.css'
 
 export type Answered = Pick<
@@ -43,6 +44,9 @@ const typeNames: Record<Exercise['type'], string> = {
 }
 const levels = ['', 'Base', 'Intermedio', 'Avanzato']
 const optionLetter = (index: number) => 'ABCDEF'[index]
+const truthLabel = (value: boolean, english: boolean) =>
+  english ? (value ? 'True' : 'False') : value ? 'Vero' : 'Falso'
+type Options = Extract<Exercise, { type: 'choice' }>['options']
 export const verdicts: Record<Attempt['result'], string> = {
   correct: 'Corretta',
   partial: 'Parzialmente corretta',
@@ -66,6 +70,7 @@ export function ExerciseCard({
   input = {},
   edit,
   consulted,
+  showTheory,
   answered,
 }: {
   actions: Actions
@@ -83,13 +88,15 @@ export function ExerciseCard({
   stepStarted: number
   input?: ExerciseInput
   edit: (change: ExerciseInput) => void
-  /** The student opened the source while answering. */
+  /** The student opened the source or theory while answering. */
   consulted: boolean
+  showTheory: (assisted: boolean) => void
   answered: (answer: Answered) => void
 }) {
   const { draft = '', response = initial(e), confidence, hint, retryStarted, solution } = input
   const panelId = useId()
   const focusChoices = useRef(false)
+  const firstError = useRef<HTMLHeadingElement>(null)
   const retry = retryStarted !== undefined
   const choiceDisplay =
     !attempt && !retry && !quickCheck ? reviewChoiceDisplay(actions.book.place!, e) : undefined
@@ -222,11 +229,38 @@ export function ExerciseCard({
   const question = (english && e.questionEn) || e.question
   const context = english ? e.contextEn || e.context : e.context
   const marks = showing && !reasoned ? autoGrade(e, given).right : []
-  const revealed = !!showing && (solution || attempt.result === 'correct')
+  const mistake = !!showing && (attempt.result === 'incorrect' || attempt.result === 'partial')
+  const firstMissedRow = grouped && mistake ? marks.indexOf(false) : -1
+  const canRevealSolution = e.type !== 'choice' && (reasoned || mistake)
   const locked = !!showing || busy
   const questionLang = e.lang ?? (english ? 'en' : 'it')
 
-  function optionsFor(options: Extract<Exercise, { type: 'choice' }>['options'], row = 0) {
+  function questionFor(text: string, options?: Options, row = 0) {
+    const showCorrection = mistake && (!grouped || !marks[row])
+    return (
+      <>
+        <h3
+          className="question"
+          lang={questionLang}
+          ref={row === firstMissedRow ? firstError : undefined}
+          tabIndex={row === firstMissedRow ? -1 : undefined}
+        >
+          <Rich text={text} />
+        </h3>
+        {showCorrection && (
+          <Correction
+            options={options}
+            truth={e.type === 'truefalse' ? truthLabel(e.answer, english) : undefined}
+            explanation={grouped ? undefined : e.explanation}
+            lang={questionLang}
+          />
+        )}
+        {options && optionsFor(options, row, showCorrection)}
+      </>
+    )
+  }
+
+  function optionsFor(options: Options, row: number, showCorrection: boolean) {
     if (waiting) return null
     const multiple = options.filter((o) => o.correct).length > 1
     const selected = selections[row]
@@ -274,7 +308,7 @@ export function ExerciseCard({
                   </span>
                   <span lang={questionLang}>{o.text}</span>
                 </button>
-                {mark && (
+                {(mark === 'wrong' || (mark === 'right' && !showCorrection)) && (
                   <p className={styles.why} lang={questionLang}>
                     {o.why}
                   </p>
@@ -289,17 +323,25 @@ export function ExerciseCard({
 
   return (
     <section className={e.quick ? styles.quick : styles.exercise}>
-      <div className="spread wrap">
-        <span className="eyebrow">
-          {e.quick
-            ? grouped
-              ? 'Verifica nella lettura'
-              : 'Domanda lampo'
-            : mixedTest
-              ? 'Test di 10 domande'
-              : typeNames[e.type]}
-        </span>
-        {(!e.quick || grouped) && <span className="tag practice">{levels[e.difficulty]}</span>}
+      <div className={'spread wrap ' + styles.exerciseHeader} data-sticky={grouped || undefined}>
+        <div className="row wrap">
+          <span className="eyebrow">
+            {e.quick
+              ? grouped
+                ? 'Verifica nella lettura'
+                : 'Domanda lampo'
+              : mixedTest
+                ? 'Test di 10 domande'
+                : typeNames[e.type]}
+          </span>
+          {(!e.quick || grouped) && <span className="tag practice">{levels[e.difficulty]}</span>}
+        </div>
+        <TheoryButton
+          open={() => {
+            if (!locked && !input.consulted) edit({ consulted: true })
+            showTheory(!locked)
+          }}
+        />
       </div>
       {reasoned && !showing && (
         <div className={styles.lang} role="group" aria-label="Lingua della risposta">
@@ -323,34 +365,26 @@ export function ExerciseCard({
           {context}
         </div>
       )}
-      {grouped ? (
-        items.map((item, i) => (
-          <div
-            key={i}
-            className={styles.choiceItem}
-            role="group"
-            aria-label={`Quesito ${i + 1} di ${items.length}`}
-          >
-            <div className="spread wrap small">
-              <strong>
-                {i + 1} · {stageLabels[item.stage]}
-              </strong>
-              {showing && <span data-right={marks[i]}>{marks[i] ? 'Risposta corretta' : 'Da rivedere'}</span>}
+      {grouped
+        ? items.map((item, i) => (
+            <div
+              key={i}
+              className={styles.choiceItem}
+              role="group"
+              aria-label={`Quesito ${i + 1} di ${items.length}`}
+            >
+              <div className="spread wrap small">
+                <strong>
+                  {i + 1} · {stageLabels[item.stage]}
+                </strong>
+                {showing && (
+                  <span data-right={marks[i]}>{marks[i] ? 'Risposta corretta' : 'Da rivedere'}</span>
+                )}
+              </div>
+              {questionFor(item.question, item.options, i)}
             </div>
-            <h3 className="question" lang={questionLang}>
-              <Rich text={item.question} />
-            </h3>
-            {optionsFor(item.options, i)}
-          </div>
-        ))
-      ) : (
-        <>
-          <h3 className="question" lang={questionLang}>
-            <Rich text={question} />
-          </h3>
-          {'options' in e && optionsFor(e.options)}
-        </>
-      )}
+          ))
+        : questionFor(question, 'options' in e ? e.options : undefined)}
       {waiting && (
         <div className="stack">
           <p>Prova a rispondere a mente prima di leggere le alternative.</p>
@@ -455,7 +489,7 @@ export function ExerciseCard({
               aria-pressed={response.truth === value}
               onClick={() => setResponse({ truth: value })}
             >
-              {english ? (value ? 'True' : 'False') : value ? 'Vero' : 'Falso'}
+              {truthLabel(value, english)}
             </button>
           ))}
         </div>
@@ -550,10 +584,9 @@ export function ExerciseCard({
                 </span>
               </>
             )}
-            {reasoned ? (
-              <p>{attempt.feedback}</p>
-            ) : (
-              (quickCheck || attempt.result === 'correct') && <p>{e.explanation}</p>
+            {reasoned && <p>{attempt.feedback}</p>}
+            {(grouped || (!reasoned && attempt.result === 'correct')) && (
+              <p lang={questionLang}>{e.explanation}</p>
             )}
             {!!attempt.review?.criteria.length && attempt.result !== 'ungraded' && (
               <ul className={styles.criteria}>
@@ -572,13 +605,19 @@ export function ExerciseCard({
               </ul>
             )}
           </div>
+          {firstMissedRow >= 0 && (
+            <button className="link" onClick={() => firstError.current?.focus()}>
+              <ArrowUp size={16} />
+              Vai al primo errore · Quesito {firstMissedRow + 1}
+            </button>
+          )}
           {online && consent && (
             <Clarify
               key={attempt.id}
               book={book}
               exercise={e}
               attempt={attempt}
-              revealed={revealed}
+              revealed={!!solution || attempt.result === 'correct' || (mistake && e.type === 'choice')}
               signal={signal}
             />
           )}
@@ -594,7 +633,7 @@ export function ExerciseCard({
                   : 'Riprova'}
               </button>
             )}
-            {(reasoned || attempt.result !== 'correct') && (
+            {canRevealSolution && (
               <button
                 className="link"
                 aria-controls={panelId}
@@ -605,13 +644,15 @@ export function ExerciseCard({
               </button>
             )}
           </div>
-          {solution && (
+          {canRevealSolution && solution && (
             <section className="inset stack" id={panelId} aria-label="Soluzione" tabIndex={0}>
               {reasoned && (
                 <>
                   <strong>
                     {e.type === 'choiceJustify'
-                      ? 'Risposta corretta · ' + optionLetter(e.options.findIndex((o) => o.correct))
+                      ? mistake
+                        ? 'Una motivazione possibile'
+                        : 'Risposta corretta · ' + optionLetter(e.options.findIndex((o) => o.correct))
                       : 'Una risposta completa'}
                   </strong>
                   <p lang={e.lang ?? attempt.review?.lang ?? lang}>
@@ -619,7 +660,9 @@ export function ExerciseCard({
                       ? referenceReason(e, attempt.review?.lang ?? lang)
                       : ((attempt.review?.lang ?? lang) === 'en' && e.modelEn) || e.model}
                   </p>
-                  {e.type === 'truefalse' && <p>L’affermazione è {e.answer ? 'vera' : 'falsa'}.</p>}
+                  {e.type === 'truefalse' && !mistake && (
+                    <p>L’affermazione è {e.answer ? 'vera' : 'falsa'}.</p>
+                  )}
                   {e.type !== 'choiceJustify' && (
                     <ul>
                       {e.criteria.map((c) => (
@@ -629,22 +672,6 @@ export function ExerciseCard({
                   )}
                 </>
               )}
-              {e.type === 'choice' &&
-                (grouped ? items : [e]).map(({ options }, row) => {
-                  const missing = options.filter((o, i) => o.correct && !selections[row].includes(i))
-                  if (!missing.length) return null
-                  return (
-                    <div key={row}>
-                      {grouped && <small>Quesito {row + 1}</small>}
-                      {missing.map((o) => (
-                        <div key={o.text} lang={questionLang}>
-                          <strong>{o.text}</strong>
-                          <p>{o.why}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )
-                })}
               {e.type === 'order' && (
                 <ol>
                   {e.steps.map((s) => (
@@ -668,12 +695,45 @@ export function ExerciseCard({
                   ))}
                 </p>
               )}
-              {!quickCheck && e.type !== 'choiceJustify' && <p>{e.explanation}</p>}
+              {!mistake && e.type !== 'choiceJustify' && <p lang={questionLang}>{e.explanation}</p>}
             </section>
           )}
         </>
       )}
     </section>
+  )
+}
+
+function Correction({
+  options,
+  truth,
+  explanation,
+  lang,
+}: {
+  options?: Options
+  truth?: string
+  explanation?: string
+  lang: Lang
+}) {
+  const answers = options?.flatMap((option, i) =>
+    option.correct ? [{ ...option, letter: optionLetter(i) }] : [],
+  )
+  let title = 'Spiegazione'
+  if (answers) title = answers.length > 1 ? 'Risposte corrette' : 'Risposta corretta'
+  if (truth) title = 'Risposta corretta · ' + truth
+  return (
+    <div className={styles.answerFeedback} role="group" aria-label="Correzione">
+      <strong>{title}</strong>
+      {answers?.map(({ letter, text, why }) => (
+        <div key={letter} lang={lang}>
+          <strong>
+            {letter}. {text}
+          </strong>
+          {why !== explanation && <p>{why}</p>}
+        </div>
+      ))}
+      {explanation && <p lang={lang}>{explanation}</p>}
+    </div>
   )
 }
 

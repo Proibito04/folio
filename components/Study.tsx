@@ -19,6 +19,7 @@ import { planSession, statusFor } from '../lib/planner'
 import type { Session, Lesson, Feedback, Attempt } from '../lib/types'
 import { Paused, References, Send } from './Common'
 import { Clarify } from './Clarify'
+import { TheoryButton, TheoryDialog } from './Theory'
 import { useLessonClock } from './useLessonClock'
 
 export function Study(actions: Actions) {
@@ -26,6 +27,7 @@ export function Study(actions: Actions) {
   const { course, session: s } = book
   const [summary, setSummary] = useState<{ id: string; seconds: number }>()
   const [send, setSend] = useState<'lesson' | 'feedback'>()
+  const [theory, setTheory] = useState(false)
   const timer = useLessonClock(actions, 'session', !!s && !s.paused)
   if (!s) {
     const plan = planSession(course, today, book.time?.day === today ? book.time.minutes : course.minutes)
@@ -92,6 +94,8 @@ export function Study(actions: Actions) {
   const obj = course.objectives.find((o) => o.id === activity.objectiveId)!
   const lesson = s.lesson?.keyPoints.length ? s.lesson : lessonFor(course, activity, s.variant)
   const attempt = course.attempts.find((a) => a.id === s.attemptId)
+  const showExplanation =
+    lesson.keyPoints.length > 0 && (attempt?.result === 'incorrect' || attempt?.result === 'partial')
   const status = statusFor(course, obj.id, today)
   const studyRefs = obj.refs.flatMap((r) => excerpt(course, r)).slice(0, 5)
   const patterns = course.sources
@@ -184,6 +188,18 @@ export function Study(actions: Actions) {
       retry: false,
     })
   }
+  const explanation = (
+    <>
+      <p className="prose">{lesson.explanation}</p>
+      <div className="inset stack">
+        <strong className="row">
+          <Lightbulb size={18} />
+          Worked example
+        </strong>
+        <p className="prose">{lesson.example}</p>
+      </div>
+    </>
+  )
   return (
     <div className="studyWrap stack">
       <div className="spread wrap">
@@ -231,9 +247,21 @@ export function Study(actions: Actions) {
         <Paused actions={actions} />
       ) : (
         <section className="panel stack studyPanel">
-          <div className="eyebrow">
-            Activity {s.index + 1} of {s.activities.length} ·{' '}
-            {s.retry ? 'Variation' : activity.kind === 'new' ? 'New topic' : activity.kind} · {activity.skill}
+          <div className="spread wrap">
+            <div className="eyebrow">
+              Activity {s.index + 1} of {s.activities.length} ·{' '}
+              {s.retry ? 'Variation' : activity.kind === 'new' ? 'New topic' : activity.kind} ·{' '}
+              {activity.skill}
+            </div>
+            {s.stage === 'question' && lesson.keyPoints.length > 0 && (
+              <TheoryButton
+                english
+                open={() => {
+                  if (!s.assisted) patch({ assisted: true })
+                  setTheory(true)
+                }}
+              />
+            )}
           </div>
           <h1>{obj.title}</h1>
           {!lesson.keyPoints.length && s.stage !== 'feedback' && (
@@ -245,14 +273,7 @@ export function Study(actions: Actions) {
           )}
           {s.stage === 'learn' && (
             <>
-              <p className="prose">{lesson.explanation}</p>
-              <div className="inset stack">
-                <strong className="row">
-                  <Lightbulb size={18} />
-                  Worked example
-                </strong>
-                <p className="prose">{lesson.example}</p>
-              </div>
+              {explanation}
               <div className="spread wrap">
                 <button className="link" onClick={() => patch({ stage: 'question' })}>
                   I already know this
@@ -265,6 +286,12 @@ export function Study(actions: Actions) {
           )}
           {s.stage === 'question' && (
             <>
+              {theory && (
+                <TheoryDialog english assisted close={() => setTheory(false)}>
+                  <h3>{obj.title}</h3>
+                  {explanation}
+                </TheoryDialog>
+              )}
               <h3 className="question prose">{lesson.question}</h3>
               <textarea
                 autoFocus
@@ -307,6 +334,7 @@ export function Study(actions: Actions) {
           {s.stage === 'feedback' && attempt && (
             <>
               <h3 className="question prose">{attempt.question}</h3>
+              {showExplanation && <p className="inset prose">{lesson.explanation}</p>}
               <p className="prose">Your answer · {attempt.answer}</p>
               <div className={'inset stack ' + attempt.result}>
                 <strong>
@@ -334,9 +362,11 @@ export function Study(actions: Actions) {
               </div>
               {lesson.keyPoints.length > 0 && (
                 <details>
-                  <summary>Review the explanation and example</summary>
+                  <summary>
+                    {showExplanation ? 'Review the example' : 'Review the explanation and example'}
+                  </summary>
                   <div className="stack">
-                    <p className="prose">{lesson.explanation}</p>
+                    {!showExplanation && <p className="prose">{lesson.explanation}</p>}
                     <p className="inset prose">{lesson.example}</p>
                   </div>
                 </details>

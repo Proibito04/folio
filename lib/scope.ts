@@ -6,6 +6,9 @@ import { choiceItems } from './choices'
 
 export const levels = { concept: 'Solo concetti', exam: 'Da esame', advanced: 'Approfondito' }
 export type DepthLevel = keyof typeof levels
+export function suggestedLevel(score: number): DepthLevel {
+  return score >= 9 ? 'advanced' : score >= 7 ? 'exam' : 'concept'
+}
 export const detailNames = {
   codes: 'Codici e numeri delle norme',
   lists: 'Elenchi a memoria',
@@ -30,6 +33,8 @@ interface Preference extends Scope {
 }
 interface Settings {
   objectives: Record<string, Preference>
+  /** Scores alone do not change requirements or invalidate a generated exercise. */
+  importance?: Record<string, number>
   parts: Record<string, Scope>
   reports: { exerciseId: string; objectiveId?: string; note: string }[]
 }
@@ -234,8 +239,8 @@ export function compatibleAttempt(course: Course, attempt: Attempt) {
 }
 
 function snapshot(course: Course): Settings {
-  const { objectives = {}, parts = {}, reports = [] } = course.scopes ?? {}
-  return { objectives, parts, reports }
+  const { objectives = {}, parts = {}, reports = [], importance } = course.scopes ?? {}
+  return { objectives, parts, reports, importance }
 }
 
 function revised(course: Course, settings: Settings, ids: string[], label?: string): Course {
@@ -252,43 +257,102 @@ function revised(course: Course, settings: Settings, ids: string[], label?: stri
   }
 }
 
-/** Update only the selected objective(s). An inherited part preset never
- * overwrites an explicit preference, even if a new preset is applied later. */
-export function changeScope(
+type Topic = Pick<PathObjective, 'id' | 'title' | 'refs'>
+interface Edit {
+  topic: Topic
+  scope?: Scope
+  score?: number | null
+  inherit?: boolean
+  flag?: string
+}
+
+/** Apply one approval as a single undo checkpoint, including score-only edits. */
+function applyEdits(
   course: Course,
   contents: Contents,
-  target: PathPart | Pick<PathObjective, 'id' | 'title' | 'refs'>,
-  choice: Scope,
-  flag?: string,
-  inherit = false,
+  edits: Edit[],
+  label: string,
+  parts = course.scopes?.parts ?? {},
 ): Course {
   const settings = snapshot(course)
-  const part = 'objectives' in target
-  if (part) settings.parts = { ...settings.parts, [target.id]: choice }
-  const changed = part ? target.objectives.filter((o) => !settings.objectives[o.id]?.explicit) : [target]
+  settings.parts = parts
   settings.objectives = { ...settings.objectives }
-  for (const { id, title, refs } of changed) {
+  const importance = { ...settings.importance }
+  const changed = new Set<string>()
+  for (const {
+    topic: { id, title, refs },
+    scope: choice,
+    score,
+    inherit,
+    flag,
+  } of edits) {
+    if (score !== undefined) {
+      if (score === null) delete importance[id]
+      else importance[id] = score
+      settings.importance = importance
+    }
+    if (!choice) continue
+    changed.add(id)
     const previous = settings.objectives[id]
     const keepFlags =
       !!previous &&
       previous.excluded.every((d) => choice.excluded.includes(d)) &&
       (previous.depth !== 'concept' || choice.depth === 'concept')
     const flagged = [...new Set([...(keepFlags ? previous.flagged : []), ...(flag ? [flag] : [])])]
-    settings.objectives[id] = { ...choice, title, refs, flagged, explicit: !part && !inherit, retired: [] }
+    settings.objectives[id] = { ...choice, title, refs, flagged, explicit: !inherit, retired: [] }
   }
-  const next = revised(
-    course,
-    settings,
-    changed.map((o) => o.id),
-    target.title,
-  )
-  const exercises = Object.values(contents).flatMap((c) => c.exercises)
-  for (const { id } of changed) {
-    settings.objectives[id].retired = exercises
-      .filter((e) => e.objectiveId === id && !compatible(next, e))
-      .map((e) => e.id)
+  const next = revised(course, settings, [...changed], label)
+  for (const content of Object.values(contents)) {
+    for (const exercise of content.exercises) {
+      if (changed.has(exercise.objectiveId) && !compatible(next, exercise))
+        settings.objectives[exercise.objectiveId].retired.push(exercise.id)
+    }
   }
   return next
+}
+
+/** An inherited part preset never overwrites an explicit preference. */
+export function changeScope(
+  course: Course,
+  contents: Contents,
+  target: PathPart | Topic,
+  choice: Scope,
+  flag?: string,
+  inherit = false,
+): Course {
+  if (!('objectives' in target))
+    return changeTopic(course, contents, { topic: target, scope: choice, flag, inherit })
+  const edits = target.objectives
+    .filter((o) => !course.scopes?.objectives[o.id]?.explicit)
+    .map((topic) => ({ topic, scope: choice, flag, inherit: true }))
+  return applyEdits(course, contents, edits, target.title, { ...course.scopes?.parts, [target.id]: choice })
+}
+
+export function changeTopic(course: Course, contents: Contents, edit: Edit) {
+  return applyEdits(course, contents, [edit], edit.topic.title)
+}
+
+export function applyPriorities(
+  course: Course,
+  contents: Contents,
+  choices: { topic: Topic; score: number; depth: DepthLevel }[],
+) {
+  const edits: Edit[] = []
+  for (const { topic, score, depth } of choices) {
+    const current = course.scopes?.objectives[topic.id] ?? standardScope
+    if (current.depth === depth && course.scopes?.importance?.[topic.id] === score) continue
+    edits.push({
+      topic,
+      score,
+      scope:
+        current.depth === depth
+          ? undefined
+          : { depth, required: current.required, excluded: current.excluded },
+    })
+  }
+  if (!edits.length) return course
+  const count = edits.length === 1 ? '1 argomento' : edits.length + ' argomenti'
+  return applyEdits(course, contents, edits, 'Priorità d’esame · ' + count)
 }
 
 export function reportError(course: Course, exercise: Exercise, note: string) {

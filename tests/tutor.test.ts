@@ -202,6 +202,12 @@ test('an exam can set a format without providing a solution, while set-aside pap
   assert.match(quiz.question, /A\..*B\./)
   assert.equal(quiz.refs.length, 2)
   assert.equal(gradeAnswer(course, step, quiz, quiz.keyPoints[0]).result, 'correct')
+  const right = ['A', 'B', 'C'].find((letter) => quiz.question.includes(letter + '. ' + quiz.keyPoints[0]))
+  assert.ok(right)
+  assert.deepEqual(gradeAnswer(course, step, quiz, right === 'A' ? 'B' : 'A'), {
+    result: 'incorrect',
+    feedback: 'Correct answer · ' + right + '. ' + quiz.keyPoints[0],
+  })
   assert.ok(!JSON.stringify(quiz).includes('Secret'))
   course.sources[1].heldOut = true
   const local = lessonFor(course, step, 0)

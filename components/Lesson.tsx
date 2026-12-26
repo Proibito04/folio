@@ -379,6 +379,7 @@ export function LessonView({
   part,
   id,
   check,
+  theoryFor,
 }: {
   lesson: LessonContent
   actions?: Actions
@@ -386,15 +387,37 @@ export function LessonView({
   showExample?: boolean
   part?: PathPart
   id: string
-  check: (slot: Slot) => ReactNode
+  check?: (slot: Slot) => ReactNode
+  /** Read-only reference for a single exercise objective. */
+  theoryFor?: string
 }) {
-  const passages = useMemo(() => (part ? lessonPassages(part, lesson) : []), [part, lesson])
+  const passages = useMemo(
+    () => (part && !theoryFor ? lessonPassages(part, lesson) : []),
+    [part, lesson, theoryFor],
+  )
+  // Older lessons have no per-block objectives. Keep their shared passages available.
+  const relevant = (block: { objectiveId?: string }) =>
+    !theoryFor || !block.objectiveId || block.objectiveId === theoryFor
+  const summary = (
+    <section className={styles.summary} data-passage="summary">
+      <strong>Da ricordare</strong>
+      <ul>
+        {lesson.summary.map((s, i) => (
+          <li key={i}>
+            <Rich text={s} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
   const content = (
     <div className={styles.lesson}>
+      {theoryFor && part?.objectives.length === 1 && summary}
       {lesson.blocks
         .map((block, i) => {
           const key = id + '-' + i
-          if (block.type === 'check') return <Fragment key={key}>{check(block.slot)}</Fragment>
+          if (block.type === 'check') return check && <Fragment key={key}>{check(block.slot)}</Fragment>
+          if (!relevant(block)) return null
           if (block.type === 'figure')
             return <LessonFigure key={key} block={block} index={i} actions={actions} />
           if (block.type === 'text')
@@ -475,7 +498,7 @@ export function LessonView({
           )
         })
         .map((node, i) =>
-          optionalBlocks?.has(i) ? (
+          node && optionalBlocks?.has(i) ? (
             <details key={id + '-' + i}>
               <summary>Approfondisci · facoltativo</summary>
               {node}
@@ -484,7 +507,7 @@ export function LessonView({
             node
           ),
         )}
-      {lesson.workedExample && (
+      {lesson.workedExample && relevant(lesson.workedExample) && (
         <details open={showExample}>
           <summary>Esempio svolto · facoltativo</summary>
           <section className={styles.example} data-passage="example">
@@ -493,19 +516,10 @@ export function LessonView({
           </section>
         </details>
       )}
-      <section className={styles.summary} data-passage="summary">
-        <strong>Da ricordare</strong>
-        <ul>
-          {lesson.summary.map((s, i) => (
-            <li key={i}>
-              <Rich text={s} />
-            </li>
-          ))}
-        </ul>
-      </section>
+      {!theoryFor && summary}
     </div>
   )
-  return actions && part ? (
+  return actions && part && !theoryFor ? (
     <Annotatable actions={actions} passages={passages}>
       {content}
     </Annotatable>

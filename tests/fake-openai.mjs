@@ -126,6 +126,14 @@ const outputs = {
   selection: (input, body) => ({
     reply: 'Risposta al testo selezionato · ' + body.model + ' · ' + input.quote.slice(0, 300),
   }),
+  priorities: (input) => {
+    const quote = 'limitare i permessi al minimo indispensabile'
+    const proposal = {
+      matches: input.advice.includes(quote) ? [{ topic: 'O1', score: 9, quote }] : [],
+      unmatched: [],
+    }
+    return rules.alter ? rules.alter(proposal) : proposal
+  },
   clarify: (input) => ({
     reply: input.exercise.example
       ? 'Only that report is needed for the task.'
@@ -133,11 +141,16 @@ const outputs = {
         ? 'Quando finisce il compito, togli il permesso.'
         : 'Pensa a una chiave che apre solo la porta necessaria.',
   }),
-  english: () => ({
-    clarity: 'understandable',
-    corrections: [{ original: 'must to give', better: 'must give', why: 'Dopo must non si usa to.' }],
-    improved: 'She must be given read-only access.',
-  }),
+  english: ({ studentAnswer }) => {
+    const quote = studentAnswer.slice(0, 400)
+    return {
+      clarity: 'understandable',
+      corrections: [
+        { original: quote, better: quote, why: 'La frase è già corretta.' },
+        { original: 'must to give', better: 'must give', why: 'Dopo must non si usa to.' },
+      ],
+    }
+  },
   grade: (input) => {
     const good = /minimum|minimo|sola lettura|read-only/i.test(input.studentAnswer)
     const time = /time|tempo|giornata|day/i.test(input.studentAnswer)
@@ -873,6 +886,7 @@ export async function reply(body) {
   const input = JSON.parse(text.split('\n\nYour previous reply')[0])
   const call = {
     kind,
+    instructions: body.instructions,
     model: body.model,
     effort: body.reasoning?.effort,
     images,

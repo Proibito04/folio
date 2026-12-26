@@ -16,6 +16,8 @@ I colori nel testo usano CSS Custom Highlight. Con un browser privo di questa AP
 
 Con il corso autorizzato in **Percorso**, seleziona il testo e apri **Chiedi**. Controlla la citazione, poi fai una domanda, chiedi una spiegazione più semplice o un esempio. Il modello si sceglie in **Impostazioni IA**. Il collegamento alla fonte riapre la pagina consultata.
 
+Puoi fare anche domande generali, sia qui sia nella chat dopo la correzione di un esercizio. Quando un dettaglio manca nel materiale, il tutor può usare le proprie conoscenze e segnala quali informazioni aggiunge. La **Pagina consultata** indica il contesto inviato al tutor e può non contenere questi approfondimenti.
+
 Il server ricostruisce il passaggio dal corso attivo. Accetta dispense, soluzioni e programma, esclude gli esami tenuti da parte e ricontrolla l’autorizzazione prima dell’invio. Una pagina lunga viene limitata a 6.000 caratteri attorno alla selezione. Per una lezione viene usato il blocco e, se presente, una sua pagina verificata. Se la vecchia lezione non indica una fonte esatta, si può aggiungere una pagina della parte, identificata come tale.
 
 Se hai impostato la profondità di un obiettivo e il blocco ha riferimenti verificati per quell’obiettivo, il tutor riceve la profondità, i requisiti e le esclusioni correnti con la revisione. I dettagli esclusi restano facoltativi. Se la profondità cambia mentre fai una domanda, Folio ti chiede di ripetere la selezione.

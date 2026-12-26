@@ -110,8 +110,9 @@ export function SelectionChat({
         ) : (
           <div className={pathStyles.clarify + ' ' + styles.chat}>
             <p className="small">
-              Invii la selezione, il suo contesto e fino a quattro scambi. Le note restano private. Durante un
-              esercizio ricevi un indizio che conta come aiuto.
+              Puoi fare anche domande generali. Invii la selezione, il suo contesto e fino a quattro scambi.
+              Le note restano private. Se hai un esercizio da risolvere, la domanda conta come aiuto e il
+              tutor può darti indizi.
             </p>
             <div ref={log} role="log" aria-label="Conversazione sul passaggio">
               {turns.map(({ question, reply }, i) => (
@@ -131,7 +132,7 @@ export function SelectionChat({
                   actions.source(source)
                 }}
               >
-                {label(source)} <ArrowUpRight size={14} />
+                Pagina consultata · {label(source)} <ArrowUpRight size={14} />
               </button>
             )}
             {error && <p role="alert">{error}</p>}

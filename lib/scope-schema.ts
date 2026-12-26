@@ -8,6 +8,7 @@ const scope = z.strictObject({
   required: z.string().max(200),
 })
 const settings = z.strictObject({
+  importance: z.record(id, z.number().int().min(1).max(10)).optional(),
   objectives: z.record(
     id,
     scope.extend({

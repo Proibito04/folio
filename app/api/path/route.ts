@@ -26,6 +26,7 @@ import {
 import { effortLevels, isReasoned, type Role } from '../../../lib/path'
 import { followUp } from '../../../lib/path-schema'
 import { outlineKey } from '../../../lib/lectures'
+import { interpretPriorities } from '../../../lib/priority-ai'
 
 const book = z.string().min(1).max(100)
 const id = z.string().min(1).max(100)
@@ -56,6 +57,12 @@ const action = z.discriminatedUnion('action', [
       .optional(),
   }),
   z.object({ action: z.literal('models') }),
+  z.object({
+    action: z.literal('priorities'),
+    book,
+    text: z.string().trim().min(1).max(30000),
+    sourceId: id.optional(),
+  }),
   z.object({ action: z.literal('skeleton'), book, extend: z.boolean(), recover: z.boolean().optional() }),
   z.object({
     action: z.literal('edit'),
@@ -185,10 +192,12 @@ export async function POST(req: Request) {
       }))
     }
     // Everything below sends course content to the model.
-    if (['skeleton', 'generate', 'grade', 'clarify', 'english'].includes(body.action)) {
+    if (['skeleton', 'generate', 'grade', 'clarify', 'english', 'priorities'].includes(body.action)) {
       if (!readPath(body.book).consent)
         return fail('Prima autorizza l’invio dei materiali di questo corso.', 403)
     }
+    if (body.action === 'priorities')
+      return reply(await interpretPriorities(body.book, body.text, body.sourceId, req.signal))
     if (body.action === 'grade' || body.action === 'clarify' || body.action === 'english') {
       const exercise = Object.values(readContents(body.book))
         .flatMap((c) => c.exercises)

@@ -5,6 +5,7 @@ import { infer, InferError } from './auth'
 import { database } from './local'
 import { choiceItems, choiceStages, quickView, shuffleOptions } from './choices'
 import { isBriefJustification } from './justification'
+import { applyEnglishCorrections } from './english'
 import {
   compatible,
   effectiveScope,
@@ -1050,7 +1051,14 @@ export async function clarifyAnswer(book: string, saved: Exercise, input: Follow
   const { path, scope, guard } = exerciseRequest(book, saved)
   const exercise = saved.purpose === 'reserve' && notebookOf(book).place?.quick ? quickView(saved) : saved
   const english = input.review?.lang === 'en' && 'questionEn' in exercise
-  // Keep the solution and the grading key out of a hint before a retry.
+  // The student can see the correction before opening a full written solution.
+  const corrected = input.result === 'incorrect' || input.result === 'partial'
+  const visibleChoice =
+    exercise.type === 'choiceJustify'
+      ? exercise.options.find((option) => option.correct)
+      : exercise.type === 'truefalse'
+        ? exercise.answer
+        : undefined
   return ask(
     clarification,
     'teach',
@@ -1073,7 +1081,8 @@ export async function clarifyAnswer(book: string, saved: Exercise, input: Follow
                 solution: input.revealed ? q.options : undefined,
               }))
             : undefined,
-        explanation: input.revealed ? exercise.explanation : undefined,
+        explanation: input.revealed || corrected ? exercise.explanation : undefined,
+        visibleChoice: corrected && !input.revealed ? visibleChoice : undefined,
         solution: input.revealed ? solutionFor(exercise, english) : undefined,
       },
       pages: exercisePages(book, exercise),
@@ -1157,7 +1166,15 @@ export async function correctEnglish(
   signal?: AbortSignal,
 ) {
   const { path, guard } = exerciseRequest(book, exercise)
-  return ask(englishOutput, 'english', path, englishPrompt, { studentAnswer: answer }, { signal, guard })
+  const proposal = await ask(
+    englishOutput.omit({ improved: true }),
+    'english',
+    path,
+    englishPrompt,
+    { studentAnswer: answer },
+    { signal, guard },
+  )
+  return applyEnglishCorrections(answer, proposal)
 }
 
 // Jobs live in this process. If it restarts, finished parts are already saved

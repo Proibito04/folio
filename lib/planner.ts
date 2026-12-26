@@ -117,7 +117,7 @@ export function statusFor(course: Course, id: string, today: string) {
 
 // Import already rejects duplicates. Also deduplicate here so a restored
 // notebook cannot count two files for the same exam or expose a set-aside copy.
-function papers(course: Course) {
+export function examPapers(course: Course) {
   const seen = new Set<string>()
   return course.sources
     .filter((s) => s.kind === 'exam')
@@ -134,7 +134,7 @@ function papers(course: Course) {
 const appliedTask = (task: string) => /^(apply|design|calculate)$/i.test(task)
 
 export function examStats(course: Course, id: string) {
-  const exams = papers(course)
+  const exams = examPapers(course)
   const sourceIds: string[] = []
   const shares: number[] = []
   let applicationShare = 0

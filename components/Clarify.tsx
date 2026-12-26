@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { SendHorizontal } from 'lucide-react'
 import { message, request } from '../lib/client'
+import { reviewForAttempt } from '../lib/english'
 import { isReasoned } from '../lib/path'
 import { selectedText } from '../lib/choices'
 import type { Exercise, FollowUp } from '../lib/path-schema'
@@ -47,7 +48,7 @@ export function Clarify({ attempt, ...target }: Target & { attempt: Attempt }) {
           : exercise.type === 'choice'
             ? selectedText(exercise, attempt.response ?? {}, 'why').slice(0, 4000)
             : undefined,
-        review: attempt.review,
+        review: reviewForAttempt(attempt),
         revealed,
       }
       const { reply } = await request(
@@ -119,6 +120,9 @@ export function Clarify({ attempt, ...target }: Target & { attempt: Attempt }) {
           </button>
         </form>
       </div>
+      {!turns.length && (
+        <small>{guided ? 'Puoi fare anche domande generali.' : 'You can also ask general questions.'}</small>
+      )}
       {!guided && pending && (
         <Send<{ reply: string }>
           task="clarify"

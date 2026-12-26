@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect, install, seen } from './fake-openai.mjs'
 import { anchorAt, lessonPassages, type Passage } from '../lib/annotations'
-import { recordHelp } from '../lib/selection'
+import { assistanceFor, recordHelp } from '../lib/selection'
 import { changeScope, effectiveScope } from '../lib/scope'
 import { reserveBody, type LessonContent } from '../lib/path-schema'
 import { autoGrade, type PathPart } from '../lib/path'
@@ -134,6 +134,9 @@ test('selected model gets only the quote, bounded page and explicit conversation
   const response = await post()
   assert.equal(response.status, 200)
   assert.deepEqual((await response.json()).ref, ref)
+  assert.match(seen[0].instructions, /general knowledge/i)
+  assert.match(seen[0].instructions, /In generale,/)
+  assert.doesNotMatch(seen[0].instructions, /Usa solo il testo fornito|give only a hint/i)
   assert.deepEqual(
     seen.map(({ kind, model, effort, images, repair, input }) => ({
       kind,
@@ -262,6 +265,7 @@ test('approved lesson block gives only a hint, credits no answer and points to i
     place: { ...live.place, inputs: { q: { draft: 'PRIVATE DRAFT', consulted: true } } },
   })
   assert.equal(recordHelp(book, result.help), undefined)
+  assert.match(seen[0].instructions, /give only a hint/i)
   assert.deepEqual(seen[0].input, {
     block: 'Solo i permessi necessari.',
     quote: 'permessi',
@@ -459,7 +463,8 @@ test('one approved exercise supplies the full review and an independently graded
   assert.ok(item.followUps)
   const contents = { p: { lesson, images: 0, exercises: [item] } }
   const date = '2026-03-29'
-  assert.deepEqual(reviewPlace(course, contents, date, 5)?.exercises, [item.id])
+  const place = reviewPlace(course, contents, date, 5)!
+  assert.deepEqual(place.exercises, [item.id])
   assert.deepEqual(quickPlace(course, contents, date, 'o')?.exercises, [item.id])
   const selected = [item.options.findIndex((o) => o.correct)]
   const moreSelected = item.followUps.map((q) => [q.options.findIndex((o) => o.correct)])
@@ -467,4 +472,18 @@ test('one approved exercise supplies the full review and an independently graded
   assert.equal(autoGrade(item, { selected }).result, 'partial')
   assert.equal(autoGrade(item, { selected, moreSelected }).result, 'correct')
   assert.equal(seen.length, 1)
+
+  const reviewing = { id: 'a', course, place }
+  const help = { place: place.id, exercises: [item.id] }
+  assert.deepEqual(assistanceFor(reviewing, contents, anchor), help)
+  course.attempts.push({
+    ...course.attempts[0],
+    id: 'submitted',
+    sessionId: place.id,
+    exerciseId: item.id,
+    result: 'partial',
+  })
+  assert.equal(assistanceFor(reviewing, contents, anchor), undefined)
+  place.inputs = { [item.id]: { retryStarted: 0 } }
+  assert.deepEqual(assistanceFor(reviewing, contents, anchor), help)
 })

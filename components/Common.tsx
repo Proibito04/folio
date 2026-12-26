@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, FileText, Pause, Play, X, Sparkles } from 'lucide-react'
 import { lookup, message, request } from '../lib/client'
 import type { Actions } from '../lib/client'
@@ -19,7 +19,8 @@ export function Modal({
   wide?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // Close while the dialog is still mounted so the browser restores focus to its opener.
+  useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     return () => dialog.close()

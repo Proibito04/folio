@@ -34,7 +34,9 @@ Ogni capitolo del percorso corrisponde a un modulo. Nella prima parte, dopo la s
 
 Ogni parte ha un **Test di 10 domande** obbligatorio negli esercizi. Cinque domande richiedono una sola risposta e cinque richiedono tutte le opzioni corrette. Folio controlla le chiavi e la progressione prima del salvataggio. Con **Solo concetti** il test dura al massimo quattro minuti e riguarda solo lo scopo e il riconoscimento di esempi. La consegna vale un esercizio e mostra il punteggio su dieci.
 
-Per **Scelta con motivazione** la soluzione indica la lettera corretta e un solo motivo. Le nuove risposte di riferimento hanno una frase di massimo 20 parole e 160 caratteri. I criteri restano disponibili per la valutazione. Per i vecchi esercizi Folio mostra la prima frase o, se più breve, il motivo associato alla scelta corretta.
+Dopo la correzione, ogni risposta errata o parziale ha una spiegazione sotto la domanda. Nei quiz a scelta trovi la lettera, il testo e il motivo di ogni opzione corretta. La spiegazione comune a più quesiti compare una sola volta accanto al punteggio. **Vai al primo errore** ti riporta al primo quesito da rivedere. **Riprova** nasconde le correzioni fino alla nuova consegna.
+
+Per **Scelta con motivazione** puoi aprire **Mostra la soluzione** per leggere anche un esempio di motivazione. Le nuove risposte di riferimento hanno una frase di massimo 20 parole e 160 caratteri. I criteri restano disponibili per la valutazione. Per i vecchi esercizi Folio mostra la prima frase o, se più breve, il motivo associato alla scelta corretta.
 
 I moduli già pronti conservano il formato originale. In **Percorso** puoi scegliere **Aggiungi test da 10 domande** per integrare gli esercizi. Folio richiede solo i nuovi quesiti, conserva le spiegazioni e gli indici delle annotazioni e sostituisce le verifiche nella lettura senza cancellare le risposte storiche. Le nuove attività contano per il completamento e si aggiungono al tempo stimato per gli esercizi precedenti.
 
@@ -59,6 +61,8 @@ Quando un esercizio viene scartato, la seconda richiesta riporta nel campo `reje
 ## Correzioni indipendenti
 
 Le azioni `grade` e `english` condividono l'identificatore del tentativo. Il correttore linguistico riceve soltanto il testo inglese congelato. Una richiesta per una risposta italiana, una scelta priva di motivazione o un esercizio non più attivo viene rifiutata. Il server ricontrolla il consenso anche dopo la richiesta del catalogo, prima dell'invio dei dati. Le impostazioni aggiornano un ruolo alla volta. Un valore esplicito `null` rimuove la relativa preferenza.
+
+Il revisore di inglese propone fino a quattro correzioni puntuali, ciascuna con una breve spiegazione in italiano. Folio accetta solo citazioni univoche della risposta e scarta quelle sovrapposte, le variazioni di sola forma, le modifiche ai numeri e le riscritture che coinvolgono più di quattro parole consecutive. La versione corretta si ottiene applicando al testo originale le sole modifiche mostrate. Lo stesso filtro si applica alla lettura dello storico senza modificare i tentativi già salvati.
 
 Il processo ammette fino a sei richieste concorrenti. Al massimo quattro possono essere generazioni in background, anche quando si preparano corsi diversi. Le richieste interattive hanno precedenza in coda.
 

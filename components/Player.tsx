@@ -4,7 +4,15 @@ import { request, type Actions } from '../lib/client'
 import { clock, shift, localDay } from '../lib/dates'
 import { finishPatch } from '../lib/lesson-clock'
 import { choiceQuestion, quickView, selectedText } from '../lib/choices'
-import { dueObjectives, stepsFor, type Contents, type Lang, type StudyPath, type Step } from '../lib/path'
+import {
+  dueObjectives,
+  pathObjectives,
+  stepsFor,
+  type Contents,
+  type Lang,
+  type StudyPath,
+  type Step,
+} from '../lib/path'
 import type { Exercise } from '../lib/path-schema'
 import { checkpointPlace, itemIdentity, previouslyHelped, visibleSteps } from '../lib/session'
 import { Specific, UndoScope } from './Depth'
@@ -15,6 +23,7 @@ import type { Attempt, Notebook, Place, Ref } from '../lib/types'
 import { ConfirmInterrupt, interruptLabel, leaveLesson, References } from './Common'
 import { ExerciseCard, verdicts, type Answered } from './Exercise'
 import { LessonView } from './Lesson'
+import { TheoryDialog } from './Theory'
 import { useLessonClock } from './useLessonClock'
 import styles from './Path.module.css'
 
@@ -53,6 +62,7 @@ export function Player({
   const place = book.place!
   const [activity] = useState(() => new AbortController())
   const [confirming, setConfirming] = useState(false)
+  const [theory, setTheory] = useState<{ exercise: Exercise; assisted: boolean }>()
   const initialSeconds = useRef(place.seconds)
   const stepStarted = place.stepStarted ?? initialSeconds.current
   const all = useMemo(
@@ -312,6 +322,7 @@ export function Player({
           !!place.inputs?.[e.id]?.consulted ||
           previouslyHelped(book, today, e.id, place.verification?.day)
         }
+        showTheory={(assisted) => setTheory({ exercise: e, assisted })}
         answered={(value) => record(e, value)}
       />
       {place.kind === 'review' && attemptFor(e.id) && (
@@ -539,6 +550,31 @@ export function Player({
           </button>
         </div>
       </article>
+      {theory && (
+        <TheoryDialog close={() => setTheory(undefined)} assisted={theory.assisted}>
+          {pathObjectives(path)
+            .filter(
+              ({ id }) => id === theory.exercise.objectiveId || id === theory.exercise.linkedObjectiveId,
+            )
+            .map(({ id, title, part, description }) => (
+              <section className="stack" key={id}>
+                <h3>{title}</h3>
+                {contents[part.id] ? (
+                  <LessonView
+                    id={'theory-' + id}
+                    actions={actions}
+                    part={part}
+                    lesson={contents[part.id].lesson}
+                    optionalBlocks={optionalBlocks(book.course, part, contents[part.id])}
+                    theoryFor={id}
+                  />
+                ) : (
+                  <p>{description}</p>
+                )}
+              </section>
+            ))}
+        </TheoryDialog>
+      )}
       <div className="row center">
         <button className="secondary" onClick={() => setConfirming(true)}>
           <X size={17} />

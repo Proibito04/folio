@@ -83,7 +83,7 @@ const skip = new Set(
   ).split(' '),
 )
 
-function terms(text: string): string[] {
+export function terms(text: string): string[] {
   const tokens = normalize(text).match(/[\p{L}\p{N}]+/gu) || []
   return [
     ...new Set(
@@ -100,7 +100,7 @@ function terms(text: string): string[] {
 }
 
 const key = (text: string) => terms(text).join(' ') || normalize(text)
-function matches(titleTerms: string[], passage: Set<string>): boolean {
+export function matches(titleTerms: string[], passage: Set<string>): boolean {
   if (!titleTerms.length) return false
   const hits = titleTerms.filter((term) => passage.has(term)).length
   return hits === titleTerms.length || (hits >= 2 && hits >= titleTerms.length * 0.65)

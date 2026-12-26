@@ -123,8 +123,12 @@ export function assistanceFor(
   const exercises = ids.filter((id) => {
     const previous = course.attempts.findLast((a) => a.sessionId === place.id && a.exerciseId === id)
     const input = place.inputs?.[id]
-    return (
-      !previous || input?.retryStarted !== undefined || (previous.result !== 'correct' && !input?.solution)
+    if (!previous || input?.retryStarted !== undefined) return true
+    if (previous.result === 'correct' || input?.solution) return false
+    if (previous.result === 'ungraded') return true
+    // Graded choice sets already show every key. Written solutions still need to be opened.
+    return !Object.values(contents).some((part) =>
+      part.exercises.some((item) => item.id === id && item.type === 'choice'),
     )
   })
   if (exercises.length) return { place: place.id, exercises }

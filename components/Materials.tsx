@@ -43,13 +43,21 @@ type Draft = {
 
 const emptyDraft: Draft = { id: 'text', pages: [], name: '', examId: '', heldOut: false }
 
-export function AddMaterial({ actions, close }: { actions: Actions; close: () => void }) {
+export function AddMaterial({
+  actions,
+  close,
+  examOnly = false,
+}: {
+  actions: Actions
+  close: () => void
+  examOnly?: boolean
+}) {
   const {
     book: { course },
     update,
     ai,
   } = actions
-  const [kind, setKind] = useState<SourceKind>('notes')
+  const [kind, setKind] = useState<SourceKind>(examOnly ? 'exam' : 'notes')
   const [text, setText] = useState('')
   const [paste, setPaste] = useState(emptyDraft)
   const [pdfs, setPdfs] = useState<Draft[]>([])
@@ -91,11 +99,13 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
         errors.push(file.name + ' — This PDF exceeds the 64 MB limit.')
         continue
       }
-      const progress = 'Reading PDF ' + (index + 1) + ' of ' + files.length
+      const progress = examOnly
+        ? 'Lettura PDF ' + (index + 1) + ' di ' + files.length
+        : 'Reading PDF ' + (index + 1) + ' of ' + files.length
       try {
         setBusy(progress + '…')
         const pages = await extractPDF(file, (n, total) =>
-          setBusy(progress + ' · page ' + n + ' of ' + total),
+          setBusy(progress + (examOnly ? ' · pagina ' + n + ' di ' : ' · page ' + n + ' of ') + total),
         )
         if (!pages.length) throw Error('This PDF has no pages.')
         added.push({
@@ -123,7 +133,13 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
     const failed: Draft[] = []
     for (const [index, draft] of drafts.entries()) {
       const { name, file, pages, heldOut, examId, suggestions } = draft
-      setBusy(file ? 'Saving PDF ' + (index + 1) + ' of ' + drafts.length + '…' : 'Saving material…')
+      setBusy(
+        examOnly
+          ? 'Salvo gli appelli…'
+          : file
+            ? 'Saving PDF ' + (index + 1) + ' of ' + drafts.length + '…'
+            : 'Saving material…',
+      )
       try {
         const next = await importSource(
           changed,
@@ -153,7 +169,7 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
     setBusy('')
     if (changed !== course) {
       update({ course: changed })
-      actions.go('Course')
+      if (!examOnly) actions.go('Course')
     }
     if (!failed.length) close()
     else if (pdfs.length) {
@@ -188,23 +204,23 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
                 setNotice('')
               }}
             >
-              Remove
+              {examOnly ? 'Rimuovi' : 'Remove'}
             </button>
           </div>
         )}
         <label>
-          Material name
+          {examOnly ? 'Nome dell’appello' : 'Material name'}
           <input
             value={name}
             onChange={(e) => edit(draft, { name: e.target.value })}
-            placeholder="e.g. Week 1 notes"
+            placeholder={examOnly ? 'Es. Reti · gennaio' : 'e.g. Week 1 notes'}
           />
         </label>
         {kind === 'exam' && (
           <label>
-            Unique exam ID
+            {examOnly ? 'Identificativo univoco' : 'Unique exam ID'}
             <input
-              placeholder="e.g. 2025-06-18, morning"
+              placeholder={examOnly ? 'Es. 18 giugno 2025, mattina' : 'e.g. 2025-06-18, morning'}
               value={examId}
               required
               pattern=".*\S.*"
@@ -219,14 +235,22 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
               checked={heldOut}
               onChange={(e) => edit(draft, { heldOut: e.target.checked })}
             />
-            Set aside for a timed mock exam. Exclude from study and statistics.
+            {examOnly
+              ? 'Riserva per una simulazione. Escludi dallo studio e dalle statistiche.'
+              : 'Set aside for a timed mock exam. Exclude from study and statistics.'}
           </label>
         )}
         {flags > 0 && (
           <p className="warning">
-            {flags} {file ? 'page' : 'paragraph'}
-            {flags === 1 ? ' needs' : 's need'} attention. Open the source after saving to add missing
-            details.
+            {examOnly ? (
+              'Testo da verificare. Dopo il salvataggio, apri il materiale per integrare le parti mancanti.'
+            ) : (
+              <>
+                {flags} {file ? 'page' : 'paragraph'}
+                {flags === 1 ? ' needs' : 's need'} attention. Open the source after saving to add missing
+                details.
+              </>
+            )}
           </p>
         )}
         {suggestions && (
@@ -248,7 +272,7 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
 
   return (
     <Modal
-      title="Add material"
+      title={examOnly ? 'Carica appelli' : 'Add material'}
       close={() => {
         if (!busy) close()
       }}
@@ -260,23 +284,32 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
         }}
       >
         <fieldset className="stack materialForm" disabled={!!busy}>
-          <label>
-            Material type
-            <select
-              aria-describedby="kindEffect"
-              value={kind}
-              onChange={(e) => changeKind(e.target.value as SourceKind)}
-            >
-              {Object.entries(kinds).map(([v, label]) => (
-                <option key={v} value={v}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p id="kindEffect" className="small">
-            {course.guided && !isExam ? guidedEffect : effects[kind]}
-          </p>
+          {examOnly ? (
+            <p className="small">
+              Carica un PDF per appello oppure incolla il testo di una prova. Usa la data o il turno per
+              distinguere gli appelli.
+            </p>
+          ) : (
+            <>
+              <label>
+                Material type
+                <select
+                  aria-describedby="kindEffect"
+                  value={kind}
+                  onChange={(e) => changeKind(e.target.value as SourceKind)}
+                >
+                  {Object.entries(kinds).map(([v, label]) => (
+                    <option key={v} value={v}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p id="kindEffect" className="small">
+                {course.guided && !isExam ? guidedEffect : effects[kind]}
+              </p>
+            </>
+          )}
           <input
             hidden
             ref={picker}
@@ -304,8 +337,16 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
             onClick={() => picker.current?.click()}
           >
             <UploadCloud size={pdfs.length ? 18 : 23} />
-            {pdfs.length ? 'Add more PDFs' : 'Drop PDFs here or click to browse'}
-            {!pdfs.length && <span className="muted small">Up to 64 MB each</span>}
+            {examOnly
+              ? pdfs.length
+                ? 'Aggiungi altri PDF'
+                : 'Trascina o scegli i PDF'
+              : pdfs.length
+                ? 'Add more PDFs'
+                : 'Drop PDFs here or click to browse'}
+            {!pdfs.length && (
+              <span className="muted small">{examOnly ? 'Fino a 64 MB per PDF' : 'Up to 64 MB each'}</span>
+            )}
           </button>
           {skipped.length > 0 && (
             <div role="alert">
@@ -316,7 +357,7 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
           )}
           {!pdfs.length && (
             <label>
-              Or paste text
+              {examOnly ? 'Oppure incolla il testo dell’appello' : 'Or paste text'}
               <textarea
                 rows={5}
                 value={text}
@@ -324,7 +365,7 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
                   setText(e.target.value)
                   edit(paste, { pages: textPages(e.target.value), suggestions: undefined })
                 }}
-                placeholder="Paste your course material here…"
+                placeholder={examOnly ? 'Incolla qui le domande…' : 'Paste your course material here…'}
               />
             </label>
           )}
@@ -332,11 +373,16 @@ export function AddMaterial({ actions, close }: { actions: Actions; close: () =>
           <div className={pdfs.length > 1 ? 'stack pdfList' : 'stack'}>{drafts.map(renderDraft)}</div>
           <div className="spread wrap">
             <span className="muted small" role="status">
-              {busy || (pdfs.length > 1 ? pdfs.length + ' PDFs selected' : 'Saved in Folio')}
+              {busy ||
+                (examOnly
+                  ? 'Salvataggio in Folio'
+                  : pdfs.length > 1
+                    ? pdfs.length + ' PDFs selected'
+                    : 'Saved in Folio')}
             </span>
             <button className="primary" disabled={!pdfs.length && !paste.pages.length}>
               <Plus size={16} />
-              Add material
+              {examOnly ? 'Salva appelli' : 'Add material'}
             </button>
           </div>
         </fieldset>

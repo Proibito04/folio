@@ -104,20 +104,47 @@ test('a lesson embeds the cited PDF crop, links to the original and keeps its ca
 
 for (const width of [375, 1280])
   test(
-    'solution opens below a stable trigger and stays bound to its option at ' + width,
+    'a wrong choice shows its key below the question, and gap solutions stay keyboard accessible at ' + width,
     async ({ page }) => {
       await page.setViewportSize({ width, height: 812 })
       await prepareLesson(page)
       await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
       const wrong = page.getByRole('button', { name: /Accesso amministratore/ })
+      const right = page.getByRole('button', { name: /Sola lettura sul report/ })
+      const letter = (await right.innerText())[0]
+      const correction = page.getByRole('group', { name: 'Correzione', exact: true })
       await wrong.click()
+      await expect(correction).toHaveCount(0)
+      await expect(page.getByText('È il minimo necessario.')).toHaveCount(0)
       await page.getByRole('button', { name: 'Correggi' }).click()
+      await expect(correction).toContainText('Risposta corretta')
+      await expect(correction).toContainText(letter + '. Sola lettura sul report')
+      await expect(correction).toContainText('È il minimo necessario.')
+      await expect(correction).toContainText('Bastano i permessi necessari.')
+      expect(await correction.evaluate((el) => el.previousElementSibling?.textContent)).toBe(
+        'Quale scelta segue il least privilege?',
+      )
+      await expect(right).toHaveAttribute('aria-pressed', 'false')
+      await expect.poll(async () => (await course(page)).course.attempts.length).toBe(1)
+      await page.reload()
+      await expect(wrong).toHaveAttribute('aria-pressed', 'true')
+      await expect(correction).toContainText(letter + '. Sola lettura sul report')
+      await expect(page.getByText('Concedi più di quanto serve.')).toBeVisible()
+      await page.getByRole('button', { name: 'Riprova' }).click()
+      await expect(correction).toHaveCount(0)
+      await expect(page.getByText('È il minimo necessario.')).toHaveCount(0)
+
+      await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+      await page.getByLabel('Spazio 1').fill('other')
+      await page.getByRole('button', { name: 'Correggi' }).click()
+      await expect(correction).toContainText('Bastano i permessi necessari.')
       const reveal = page.getByRole('button', { name: 'Mostra la soluzione' })
       await reveal.focus()
       const before = await page.evaluate(() => scrollY)
       await reveal.press('Enter')
       const panel = page.getByRole('region', { name: 'Soluzione' })
-      await expect(panel).toContainText('È il minimo necessario.')
+      await expect(panel).toContainText('privilege')
+      await expect(panel).not.toContainText('Bastano i permessi necessari.')
       const toggle = page.getByRole('button', { name: 'Nascondi la soluzione' })
       await expect(toggle).toHaveAttribute('aria-expanded', 'true')
       const button = (await toggle.boundingBox())!
@@ -125,14 +152,32 @@ for (const width of [375, 1280])
       expect(await page.evaluate(() => scrollY)).toBe(before)
       await toggle.press('Tab')
       await expect(panel).toBeFocused()
-      await expect.poll(async () => (await course(page)).course.attempts.length).toBe(1)
-      await page.reload()
-      await expect(wrong).toHaveAttribute('aria-pressed', 'true')
-      await expect(page.getByText('Concedi più di quanto serve.')).toBeVisible()
       await page.getByRole('button', { name: 'Riprova' }).click()
       await expect(panel).toHaveCount(0)
+      await expect(correction).toHaveCount(0)
     },
   )
+
+test('a wrong justified choice shows the right option before the sample reason', async ({ page }) => {
+  await prepareLesson(page)
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  const wrong = page.getByRole('button', { name: /Modifica del registro/ })
+  await wrong.click()
+  await page.getByLabel('La tua risposta').fill('Potrebbe servire una modifica.')
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  const correction = page.getByRole('group', { name: 'Correzione', exact: true })
+  await expect(correction).toContainText(/[A-F]\. Lettura temporanea del registro/)
+  await expect(correction).toContainText('È il minimo necessario.')
+  await expect(page.getByText('Concedi più di quanto serve.')).toBeVisible()
+  await expect(page.getByText('Darei la sola lettura fino a fine giornata.')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Mostra la soluzione' }).click()
+  await expect(page.getByRole('region', { name: 'Soluzione' })).toContainText('Darei la sola lettura')
+  await page.getByRole('button', { name: 'Migliora la risposta' }).click()
+  await expect(correction).toHaveCount(0)
+  await expect(wrong).toHaveAttribute('aria-pressed', 'true')
+})
 
 test('pausing a lesson keeps the current step, help and active time through reload and completion', async ({
   page,
@@ -537,14 +582,18 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await page.getByRole('button', { name: 'Correggi' }).click()
   await expect(page.getByText('Non corretta')).toBeVisible()
   await expect(page.getByText('Concedi più di quanto serve.')).toBeVisible()
-  await expect(page.getByText('È il minimo necessario.')).toHaveCount(0)
+  await expect(page.getByText('È il minimo necessario.')).toBeVisible()
+  const clarification = page.waitForRequest(
+    (req) => req.url().endsWith('/api/path') && req.postDataJSON()?.action === 'clarify',
+  )
   await page.getByRole('button', { name: 'Fammi un esempio' }).click()
+  expect((await clarification).postDataJSON().input.revealed).toBe(true)
   await expect(page.getByRole('log')).toContainText('Pensa a una chiave')
   const question = page.getByLabel('Domanda sulla spiegazione')
   await question.fill('Quando va tolto il permesso?')
   await question.press('Enter')
   await expect(page.getByRole('log')).toContainText('Quando finisce il compito')
-  await expect(page.getByText('È il minimo necessario.')).toHaveCount(0)
+  await expect(page.getByText('È il minimo necessario.')).toBeVisible()
   await page.getByRole('button', { name: 'Riprova' }).click()
   await page.getByRole('button', { name: /Sola lettura sul report/ }).click()
   await page.getByRole('button', { name: 'Correggi' }).click()
@@ -576,8 +625,10 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await expect(page.getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Correggi' }).click()
   await expect(page.getByText('Parzialmente corretta')).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Correzione' })).toContainText('Bastano i permessi necessari.')
   await expect(page.getByText('Per quanto tempo servono?')).toBeVisible()
   await expect(page.getByText('Dopo must non si usa to.')).toBeVisible()
+  await expect(page.getByText('La tua risposta con le correzioni')).toBeVisible()
   await expect(page.getByText('Limita la durata')).toHaveCount(0)
   await page.getByRole('button', { name: 'Più semplice' }).click()
   await expect(page.getByRole('log')).toContainText('Pensa a una chiave')
@@ -605,7 +656,7 @@ test('from slides to an approved path, a lesson, corrected exercises and a revie
   await expect(mistakes.getByText('Dopo must non si usa to.')).toBeVisible()
   await mistakes.getByText('Rivedi la risposta').click()
   await expect(mistakes.getByText('You must to give read-only access')).toBeVisible()
-  await expect(mistakes.getByText('She must be given read-only access.')).toBeVisible()
+  await expect(mistakes.getByText('You must give read-only access', { exact: true })).toBeVisible()
   await mistakes.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('navigation').getByRole('button', { name: 'Today' }).click()
   await expect(page.getByRole('button', { name: 'Errori di inglese · 1' })).toBeVisible()
@@ -677,9 +728,16 @@ test('completing a lesson keeps earlier English errors and a due review takes pr
   await expect(page.getByRole('button', { name: 'Errori di inglese · 1' })).toBeVisible()
   await expect.poll(async () => (await course(page)).place).toBeUndefined()
 
-  // A lesson finished before durations were saved still shows as completed, with its answers.
+  // Older lessons may lack durations and include unchanged phrases among genuine mistakes.
   const { workspace, rev } = await (await page.request.get('/api/state')).json()
-  delete workspace.books.find((b: Notebook) => b.id === workspace.current).completions
+  const legacy: Notebook = workspace.books.find((b: Notebook) => b.id === workspace.current)
+  delete legacy.completions
+  const english = legacy.course.attempts.map((a) => a.review?.english).find(Boolean)!
+  english.corrections.push({
+    original: 'read-only access',
+    better: 'read-only access',
+    why: 'La frase è già corretta.',
+  })
   const headers = { origin: new URL(page.url()).origin }
   expect((await page.request.post('/api/state', { data: { workspace, rev }, headers })).ok()).toBe(true)
   await page.reload()
@@ -688,6 +746,7 @@ test('completing a lesson keeps earlier English errors and a due review takes pr
   await page.getByRole('button', { name: 'Storico delle risposte' }).click()
   const history = page.getByRole('dialog', { name: 'Study history' })
   await expect(history).toContainText('6 personal attempts')
+  await expect(history.locator('s')).toHaveText(['must to give'])
   await expect(history.getByText('Completed lessons')).toHaveCount(0)
   await history.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('navigation').getByRole('button', { name: 'Percorso' }).click()
@@ -825,13 +884,36 @@ test('a course can start over from its materials, and a late correction does not
   await expect(page.getByText(name)).toHaveCount(0)
 })
 
+async function prepareEnglishAnswer(page: Page) {
+  const name = await prepareLesson(page)
+  await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
+  await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
+  await page.getByRole('button', { name: 'English' }).click()
+  return name
+}
+
+test('unchanged English keeps its clarity rating and adds no mistakes', async ({ page }) => {
+  const name = await prepareEnglishAnswer(page)
+  const answer = 'The connection from East to West remains valid.'
+  await page.getByLabel('La tua risposta').fill(answer)
+  await page.getByRole('button', { name: 'Correggi' }).click()
+  await expect(page.getByText(/^Il tuo inglese · /)).toBeVisible()
+  await expect(page.getByText(/Correzioni salvate/)).toHaveCount(0)
+  await expect(page.getByText('La tua risposta con le correzioni')).toHaveCount(0)
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1)
+  await expect
+    .poll(async () => (await course(page)).course.attempts[0]?.review?.english)
+    .toMatchObject({ corrections: [], improved: answer })
+  await page.getByRole('button', { name: 'Termina' }).click()
+  await page.getByRole('button', { name: 'Torna al percorso' }).click()
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Errori di inglese/ })).toHaveCount(0)
+})
+
 for (const slow of ['grade', 'english'])
   test('independent corrections when ' + slow + ' finishes last', async ({ page }) => {
-    await prepareLesson(page)
-    await page.getByRole('button', { name: 'Studia Limitare i privilegi' }).click()
-    await page.getByRole('button', { name: 'Passa agli esercizi' }).click()
-    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Salta' }).click()
-    await page.getByRole('button', { name: 'English' }).click()
+    await prepareEnglishAnswer(page)
     await page.getByLabel('La tua risposta').fill('You must to give read-only access')
     await expect.poll(async () => (await course(page)).place?.draft).toContain('read-only')
     let release = () => {}
@@ -908,4 +990,99 @@ test('one lecture spans several sessions and can be split and joined on mobile w
   await expect(lecture).toContainText('0 of 3 tried')
   await expect(lecture.locator('.objective')).toHaveCount(3)
   await expect(lecture.locator('h4')).toHaveText(['Modulo Uno · Modulo Due', 'Modulo Tre'])
+})
+test('exam priorities preview a paste, apply selected edits to the draft, generate and stay editable', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await open(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Autorizza').click()
+  await button('Proponi i moduli').click()
+  const priorities = button('Priorità d’esame')
+  await priorities.click()
+  const paste = page.getByLabel('Indicazioni di studio')
+  await paste.fill('2 Least privilege 10/10\n3 Defense in depth 5/10\nAltro 8/10')
+  await button('Vedi proposta').click()
+  const review = page.getByRole('dialog', { name: 'Controlla le priorità' })
+  const first = review.getByRole('group', { name: 'Least privilege' })
+  const second = review.getByRole('group', { name: 'Defense in depth' })
+  await expect(first.getByLabel('Importanza')).toHaveValue('10')
+  await expect(first.getByLabel('Profondità')).toHaveValue('advanced')
+  await expect(second.getByLabel('Profondità')).toHaveValue('concept')
+  await expect(review).toContainText('Indicazioni senza corrispondenza · 1')
+  expect(await review.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth)).toBe(0)
+  expect((await course(page)).course.scopes).toBeUndefined()
+  await first.getByLabel('Importanza').selectOption('7')
+  await expect(first.getByLabel('Profondità')).toHaveValue('exam')
+  await first.getByLabel('Profondità').selectOption('advanced')
+  await second.getByRole('checkbox').uncheck()
+  await button('Approva · 1').click()
+  await expect(button('Profondità Least privilege · Approfondito · Importanza 7/10')).toBeVisible()
+  await expect(button('Profondità Defense in depth · Da esame')).toBeVisible()
+  await expect(button('Genera il modulo')).toHaveCount(0)
+  await button('Conferma il percorso').click()
+  await button('Genera il modulo').click()
+  await expect(button('Studia Limitare i privilegi')).toBeVisible()
+  const book = await course(page)
+  const { contents } = await (await page.request.get('/api/path?book=' + book.id)).json()
+  const id = book.course.objectives[0].id
+  expect(book.course.scopes?.importance).toEqual({ [id]: 7 })
+  expect(JSON.stringify(book)).not.toContain('Altro 8/10')
+  expect(Object.values(contents)).toContainEqual(
+    expect.objectContaining({
+      exercises: expect.arrayContaining([expect.objectContaining({ objectiveId: id, depth: 'advanced' })]),
+    }),
+  )
+  await page.reload()
+  await button('Profondità Least privilege · Approfondito · Importanza 7/10').click()
+  const depth = page.getByRole('dialog', { name: 'Profondità' })
+  await depth.getByLabel('Importanza all’esame').selectOption('4')
+  await expect(depth.getByLabel('Livello')).toHaveValue('concept')
+  await depth.getByRole('button', { name: 'Applica' }).click()
+  await expect.poll(async () => (await course(page)).course.scopes?.importance?.[id]).toBe(4)
+  await button('Annulla').click()
+  await expect.poll(async () => (await course(page)).course.scopes?.importance?.[id]).toBe(7)
+  await expect(button('Profondità Least privilege · Approfondito · Importanza 7/10')).toBeVisible()
+})
+
+test('exam priorities support optional interpretation and direct import of past exams', async ({ page }) => {
+  await open(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Autorizza').click()
+  await button('Proponi i moduli').click()
+  await button('Conferma il percorso').click()
+  await button('Priorità d’esame').click()
+  await page
+    .getByLabel('Indicazioni di studio')
+    .fill('Per la prova devo saper limitare i permessi al minimo indispensabile.')
+  await page.getByLabel('Interpreta con ChatGPT').check()
+  await button('Vedi proposta').click()
+  const review = page.getByRole('dialog', { name: 'Controlla le priorità' })
+  await expect(review).toContainText('IA · «limitare i permessi al minimo indispensabile»')
+  await expect(review.getByLabel('Importanza')).toHaveValue('9')
+  await button('Annulla').click()
+  expect((await course(page)).course.scopes).toBeUndefined()
+  await button('Priorità d’esame').click()
+  await button('Esami caricati').click()
+  await expect(button('Vedi proposta')).toBeDisabled()
+  await button('Carica appelli').click()
+  const add = page.getByRole('dialog', { name: 'Carica appelli' })
+  await add
+    .getByLabel('Oppure incolla il testo dell’appello')
+    .fill('1. Spiegare Least privilege.\n2. Spiegare Defense in depth.')
+  await add.getByLabel('Nome dell’appello').fill('Gennaio')
+  await add.getByLabel('Identificativo univoco').fill('gennaio-2026')
+  await button('Salva appelli').click()
+  await expect(page.getByText('1 appello disponibile')).toBeVisible()
+  await button('Vedi proposta').click()
+  await expect(review).toContainText('1 su 1 appello · Gennaio')
+  await button('Approva · 2').click()
+  await expect
+    .poll(async () => Object.values((await course(page)).course.scopes?.importance ?? {}))
+    .toEqual([10, 10])
+  await button('Annulla').click()
+  await expect.poll(async () => (await course(page)).course.scopes?.importance).toBeUndefined()
+  await expect(button('Profondità Least privilege · Da esame')).toBeVisible()
+  await expect(button('Profondità Defense in depth · Da esame')).toBeVisible()
 })

@@ -6,6 +6,9 @@ import { statusFor } from '../lib/planner'
 import { scopeState } from '../lib/scope-schema'
 import {
   changeScope,
+  applyPriorities,
+  changeTopic,
+  suggestedLevel,
   compatible,
   compatibleAttempt,
   effectiveScope,
@@ -356,4 +359,69 @@ test('raising a concept-only goal to exam requires new evidence even for explana
   assert.equal(compatibleAttempt(exam, outcome({ ...choice, id: 'legacy' }, today)), true)
   assert.equal(statusFor(undoScope(exam), goal.id, today).confirmed, true)
   assert.equal(exam.attempts.length, 2)
+})
+
+test('one approval updates only requested depths, retains other constraints, and undoes scores with them', () => {
+  const initial = changeScope(course, contents, iso, {
+    ...limited,
+    required: 'Spiegare il ruolo dei controlli',
+  })
+  const before = structuredClone(initial)
+  const next = applyPriorities(initial, contents, [
+    { topic: iso, score: 9, depth: 'advanced' },
+    { topic: other, score: 6, depth: 'concept' },
+  ])
+  assert.deepEqual(initial, before)
+  assert.deepEqual(next.scopes?.importance, { iso: 9, other: 6 })
+  assert.deepEqual(effectiveScope(next, iso.id), {
+    depth: 'advanced',
+    excluded: ['codes'],
+    required: 'Spiegare il ruolo dei controlli',
+    revision: 2,
+  })
+  assert.equal(effectiveScope(next, other.id).depth, 'concept')
+  assert.deepEqual(next.scopes?.undo?.ids, ['iso', 'other'])
+  assert.ok(next.scopes?.objectives.iso.retired.includes(choice.id))
+  const saved = scopeState.parse(JSON.parse(JSON.stringify(next.scopes)))
+  const approved = approve({ ...next, scopes: saved }, path)
+  assert.deepEqual(approved.scopes?.importance, { iso: 9, other: 6 })
+  const restored = undoScope(approved)
+  assert.equal(restored.scopes?.importance, undefined)
+  assert.deepEqual(restored.scopes?.objectives, initial.scopes?.objectives)
+  assert.deepEqual(restored.scopes?.revisions, { iso: 3, other: 2 })
+  assert.equal(effectiveScope(restored, other.id).depth, 'exam')
+})
+
+test('scores are optional, editable and separate from inherited scope and model inputs', () => {
+  assert.deepEqual(
+    Array.from({ length: 10 }, (_, i) => suggestedLevel(i + 1)),
+    [
+      'concept',
+      'concept',
+      'concept',
+      'concept',
+      'concept',
+      'concept',
+      'exam',
+      'exam',
+      'advanced',
+      'advanced',
+    ],
+  )
+  const onlyScore = applyPriorities(course, contents, [{ topic: iso, score: 7, depth: 'exam' }])
+  assert.deepEqual(onlyScore.scopes?.objectives, {})
+  assert.deepEqual(effectiveScope(onlyScore, iso.id), effectiveScope(course, iso.id))
+  assert.deepEqual(onlyScore.scopes?.revisions, {})
+  assert.equal(applyPriorities(onlyScore, contents, [{ topic: iso, score: 7, depth: 'exam' }]), onlyScore)
+  const adjusted = changeScope(onlyScore, contents, part, concept)
+  assert.equal(adjusted.scopes?.importance?.iso, 7)
+  const manual = changeTopic(adjusted, contents, { topic: iso, score: 8 })
+  assert.deepEqual(effectiveScope(manual, iso.id), effectiveScope(adjusted, iso.id))
+  assert.deepEqual(manual.scopes?.importance, { iso: 8 })
+  const cleared = changeTopic(manual, contents, { topic: iso, score: null })
+  assert.deepEqual(cleared.scopes?.importance, {})
+  assert.deepEqual(undoScope(cleared).scopes?.importance, { iso: 8 })
+  for (const score of [0, 11, -1, 1.1, '9', null]) {
+    assert.equal(scopeState.safeParse({ ...manual.scopes, importance: { iso: score } }).success, false)
+  }
 })

@@ -10,6 +10,18 @@ Le preferenze sono salvate nel JSON del corso per ID stabile. La revisione cresc
 
 Gli esercizi nuovi dichiarano conoscenze e dettagli necessari, comprese le alternative errate. La verifica locale controlla anche testo, chiavi, rubriche e spiegazioni. Per il materiale preesistente la verifica linguistica è prudenziale. Il controllo di codici ed espressioni in italiano e inglese non può garantire il riconoscimento di ogni implicazione semantica.
 
+## Priorità d’esame
+
+Apri **Percorso → Priorità d’esame** accanto a **Lezioni**. Puoi farlo mentre controlli la bozza o in seguito, anche dopo aver studiato un modulo.
+
+- **Testo libero** accetta indicazioni come «Priorità alta per GRE» e righe di tabella come «87–92 Security Policy Database (SPD) 10/10». Se hai più documenti, scegli quello a cui si riferiscono i numeri di pagina. Folio dà precedenza ai voti espliciti, poi ai nomi e alle sigle, infine agli intervalli più stretti. Se una sigla riconosciuta e le pagine indicano argomenti diversi, trovi la riga tra le indicazioni senza corrispondenza.
+- **Interpreta con ChatGPT** è facoltativo e richiede un corso autorizzato. Invia a OpenAI il testo incollato e i titoli e le descrizioni degli argomenti, con i numeri di pagina del documento scelto. L’anteprima mostra il passaggio da cui deriva ogni proposta. Folio salva soltanto le scelte approvate.
+- **Esami caricati** usa gli appelli completi del corso. Puoi aggiungere un PDF per appello oppure incollare le domande con **Carica appelli**. Folio confronta localmente titoli, sigle e collegamenti delle domande. Conta una volta ogni prova utilizzabile, escludendo duplicati e simulazioni riservate. Quattro presenze su cinque danno 8/10. Con un solo appello, una presenza dà 10/10. Il voto misura la frequenza nel materiale caricato e può cambiare molto quando hai pochi appelli.
+
+Con **Vedi proposta** controlli le corrispondenze e i valori attuali. Da 1 a 6 Folio propone **Solo concetti**, da 7 a 8 **Da esame**, da 9 a 10 **Approfondito**. Puoi correggere entrambi i valori e deselezionare le righe che vuoi lasciare invariate. **Approva** applica la selezione in blocco. **Annulla** ripristina le scelte precedenti. Gli argomenti senza corrispondenza restano invariati.
+
+Se il percorso è ancora in bozza, scegli **Conferma il percorso**. Avvia la generazione con **Genera il modulo**. Per correggere o togliere il voto in seguito, seleziona il nome dell’argomento e modifica **Importanza all’esame**. Cambiare solo il voto mantiene validi gli stessi esercizi. Cambiare la profondità aggiorna i requisiti e può richiedere nuove verifiche. Le lezioni già scritte e le risposte rimangono salvate.
+
 ## Ripasso separato
 
 In **Today** o **Percorso** scegli una durata indicativa di 5, 10 o 15 minuti. Folio usa la stima per scegliere quante domande proporti. Puoi rispondere con calma anche dopo aver superato la stima. Il cronometro conta il tempo di studio mentre la pagina è visibile, anche quando ti fermi a ragionare. Si ferma quando metti in pausa, esci o cambi scheda.

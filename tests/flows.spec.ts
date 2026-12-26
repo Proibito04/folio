@@ -434,6 +434,21 @@ test('pasted material becomes a complete session and the answer survives a reloa
   await expect(history.getByText('Local feedback')).toBeVisible()
 })
 
+test('standalone theory reopens the lesson without resetting the answer', async ({ page }) => {
+  const { name } = await startLesson(page)
+  await page.getByRole('button', { name: 'Try a question' }).click()
+  await page.getByLabel('Your answer').fill('pigment')
+  await page.getByRole('button', { name: 'Show theory' }).click()
+  const theory = page.getByRole('dialog', { name: 'Theory' })
+  await expect(theory.getByText(first, { exact: true })).toBeVisible()
+  await expect(theory.getByText('Worked example')).toBeVisible()
+  await theory.getByRole('button', { name: 'Back to question' }).click()
+  await expect(page.getByLabel('Your answer')).toHaveValue('pigment')
+  await page.getByRole('button', { name: 'Check answer' }).click()
+  await expect(page.getByText('Try again without help next session.')).toBeVisible()
+  await saved(page, name, (b) => !!b.course.attempts[0]?.assisted)
+})
+
 test('an unfinished question resumes with the draft and hint, then offers a new variation', async ({
   page,
 }) => {
@@ -451,7 +466,11 @@ test('an unfinished question resumes with the draft and hint, then offers a new 
   await expect(page.getByRole('button', { name: 'Show hint' })).toBeDisabled()
   await page.getByRole('button', { name: 'Check answer' }).click()
   await expect(page.getByText('Not quite', { exact: true })).toBeVisible()
+  await expect(page.locator('h3.question + p')).toHaveText(first)
+  await page.getByText('Review the example', { exact: true }).click()
+  await expect(page.locator('details[open] .prose')).toBeVisible()
   await page.getByRole('button', { name: 'Try a variation' }).click()
+  await expect(page.getByText(first, { exact: true })).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 3 })).not.toHaveText(question)
   await expect(page.getByLabel('Your answer')).toBeEmpty()
   await page.getByRole('button', { name: 'Start from scratch' }).click()

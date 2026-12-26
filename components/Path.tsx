@@ -35,6 +35,7 @@ import { outlineKey, pathLectures, unassignedPages, unassignedReason } from '../
 import { scopedContents, missingObjectives, practiceNeeds } from '../lib/scope'
 import { ReviewCard } from './ReviewCard'
 import { Depth, UndoScope } from './Depth'
+import { Priorities } from './Priorities'
 import {
   buildPlan,
   estimatePlan,
@@ -772,19 +773,24 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
             </button>
           </div>
         ) : (
-          <button
-            className="link"
-            disabled={busy}
-            onClick={() => {
-              editingBase.current = outlineKey(path)
-              setEditing(
-                lectures.flatMap((l) => l.sections.map(({ id, title }) => ({ id, title, lecture: l.title }))),
-              )
-            }}
-          >
-            <Pencil size={16} />
-            Modifica
-          </button>
+          <div className="row wrap">
+            <Priorities actions={actions} contents={data.contents} path={path} busy={busy} />
+            <button
+              className="link"
+              disabled={busy}
+              onClick={() => {
+                editingBase.current = outlineKey(path)
+                setEditing(
+                  lectures.flatMap((l) =>
+                    l.sections.map(({ id, title }) => ({ id, title, lecture: l.title })),
+                  ),
+                )
+              }}
+            >
+              <Pencil size={16} />
+              Modifica
+            </button>
+          </div>
         )}
       </div>
       {editing ? (
@@ -980,7 +986,13 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
                       {canAddTests && (
                         <button
                           className="secondary"
-                          disabled={!!job || !!outline || !path.consent || !actions.ai}
+                          disabled={
+                            !!job ||
+                            !!outline ||
+                            !path.consent ||
+                            !actions.ai ||
+                            actions.saveStatus !== 'saved'
+                          }
                           onClick={() => void act({ action: 'generate', module: m.id, addTests: true })}
                         >
                           <Sparkles size={17} />
@@ -1009,7 +1021,14 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
                       {ready.length < m.parts.length && (
                         <button
                           className="primary"
-                          disabled={!!job || pending || !!outline || !path.consent || !actions.ai}
+                          disabled={
+                            !!job ||
+                            pending ||
+                            !!outline ||
+                            !path.consent ||
+                            !actions.ai ||
+                            actions.saveStatus !== 'saved'
+                          }
                           onClick={() => generate(m)}
                         >
                           <Sparkles size={17} />

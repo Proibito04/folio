@@ -6,6 +6,7 @@ import type { Exercise } from '../lib/path-schema'
 import { questionStep, reconcilePlan } from '../lib/session'
 import {
   changeScope,
+  changeTopic,
   compatibleAttempt,
   detailNames,
   levels,
@@ -15,6 +16,7 @@ import {
   scopedContents,
   standardScope,
   suggestedDetail,
+  suggestedLevel,
   suggestDepth,
   undoScope,
   type DepthLevel,
@@ -30,7 +32,7 @@ interface Editor {
   contents: Contents
 }
 
-function save({ actions, contents }: Editor, apply: (course: Course) => Course) {
+export function saveScope({ actions, contents }: Editor, apply: (course: Course) => Course) {
   actions.update((latest) => {
     if (latest.id !== actions.book.id) return
     const course = apply(latest.course)
@@ -44,7 +46,7 @@ export function UndoScope(props: Editor) {
   return (
     <div className={'inset spread wrap small ' + styles.notice}>
       <span role="status">Aggiornato · {undo.label}</span>
-      <button className="link" onClick={() => save(props, undoScope)}>
+      <button className="link" onClick={() => saveScope(props, undoScope)}>
         <Undo2 size={16} /> Annulla
       </button>
     </div>
@@ -76,7 +78,27 @@ function Outcome({ value, change }: { value: string; change: (text: string) => v
 }
 
 const detailKeys = Object.keys(detailNames) as Detail[]
-const depthKeys = Object.keys(levels) as DepthLevel[]
+export const depthKeys = Object.keys(levels) as DepthLevel[]
+export function Importance({
+  score,
+  change,
+  optional,
+}: {
+  score?: number
+  change: (score: number) => void
+  optional?: boolean
+}) {
+  return (
+    <select value={score ?? ''} onChange={(e) => change(Number(e.target.value))}>
+      {optional && <option value="">Non impostata</option>}
+      {Array.from({ length: 10 }, (_, i) => (
+        <option key={i} value={i + 1}>
+          {i + 1}/10
+        </option>
+      ))}
+    </select>
+  )
+}
 const withDetail = (scope: Scope, detail: Detail, enabled: boolean): Scope => ({
   ...scope,
   excluded: enabled ? [...new Set([...scope.excluded, detail])] : scope.excluded.filter((d) => d !== detail),
@@ -96,6 +118,7 @@ export function Depth(props: DepthProps) {
   const preset = course.scopes?.parts[part.id] ?? standardScope
   const pref = objective && course.scopes?.objectives[objective.id]
   const scope = pref ?? (objective ? standardScope : preset)
+  const score = objective && course.scopes?.importance?.[objective.id]
   const level = levels[scope.depth]
   const custom = pref?.explicit || scope.depth !== preset.depth
   const target = objective ?? part
@@ -116,7 +139,9 @@ export function Depth(props: DepthProps) {
       <button
         className={objective ? styles.topic : 'link ' + styles.preset}
         aria-haspopup="dialog"
-        aria-label={'Profondità ' + target.title + ' · ' + level}
+        aria-label={
+          'Profondità ' + target.title + ' · ' + level + (score ? ' · Importanza ' + score + '/10' : '')
+        }
         title={
           objective
             ? (custom ? 'Profondità personalizzata' : 'Profondità della parte') + ' · ' + level
@@ -128,7 +153,12 @@ export function Depth(props: DepthProps) {
           <>
             <span className={styles.label}>
               <span>{objective.title}</span>
-              {custom && <span className={styles.override}>{level}</span>}
+              {(custom || score) && (
+                <span className={styles.override}>
+                  {score ? score + '/10 · ' : ''}
+                  {level}
+                </span>
+              )}
             </span>
             <Pencil size={13} />
           </>
@@ -219,9 +249,11 @@ function DepthDialog({ initial, close, ...props }: DepthProps & { initial: Scope
     excluded: initial.excluded,
   })
   const inherited = course.scopes?.parts[part.id] ?? standardScope
-  const [inherit, setInherit] = useState(
-    !!objective && !course.scopes?.objectives[objective.id]?.explicit && initial.depth === inherited.depth,
-  )
+  const originalScore = objective && course.scopes?.importance?.[objective.id]
+  const [score, setScore] = useState(originalScore)
+  const followsPart =
+    !!objective && !course.scopes?.objectives[objective.id]?.explicit && initial.depth === inherited.depth
+  const [inherit, setInherit] = useState(followsPart)
   const suggestion = objective && suggestDepth(course, objective)
   const remap =
     objective &&
@@ -264,6 +296,21 @@ function DepthDialog({ initial, close, ...props }: DepthProps & { initial: Scope
             Accetta il suggerimento · {levels[suggestion.depth]}
           </button>
         </div>
+      )}
+      {objective && (
+        <label>
+          Importanza all’esame
+          <Importance
+            score={score}
+            optional
+            change={(value) => {
+              setScore(value || undefined)
+              if (value && suggestedLevel(value) !== scope.depth)
+                choose({ ...scope, depth: suggestedLevel(value) })
+            }}
+          />
+          <small>Il punteggio suggerisce la profondità. Puoi cambiarla qui sotto.</small>
+        </label>
       )}
       <label>
         Livello
@@ -308,7 +355,21 @@ function DepthDialog({ initial, close, ...props }: DepthProps & { initial: Scope
         <button
           className="primary"
           onClick={() => {
-            save(props, (current) => changeScope(current, contents, target, scope, undefined, inherit))
+            const same =
+              inherit === followsPart &&
+              scope.depth === initial.depth &&
+              scope.required === initial.required &&
+              scope.excluded === initial.excluded
+            if (!objective) saveScope(props, (current) => changeScope(current, contents, part, scope))
+            else if (!same || originalScore !== score)
+              saveScope(props, (current) =>
+                changeTopic(current, contents, {
+                  topic: objective,
+                  scope: same ? undefined : scope,
+                  inherit,
+                  score: score === originalScore ? undefined : (score ?? null),
+                }),
+              )
             close()
           }}
         >
@@ -397,7 +458,7 @@ export function Specific(props: Editor & { exercise: Exercise; skip: () => void 
             <button
               className="primary"
               onClick={() => {
-                save(props, (current) => changeScope(current, contents, topic, scope, exercise.id))
+                saveScope(props, (current) => changeScope(current, contents, topic, scope, exercise.id))
                 close()
               }}
             >
@@ -417,7 +478,7 @@ export function Specific(props: Editor & { exercise: Exercise; skip: () => void 
             className="primary"
             disabled={!note.trim()}
             onClick={() => {
-              save(props, (current) => reportError(current, exercise, note))
+              saveScope(props, (current) => reportError(current, exercise, note))
               close()
             }}
           >

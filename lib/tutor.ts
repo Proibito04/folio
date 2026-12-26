@@ -226,7 +226,8 @@ function recallTasks(objective: Objective, activity: Activity, page: Evidence): 
       question =
         'A classmate left a gap in these notes. Supply the missing ' + unit + '. “' + mask(item) + '”'
     }
-    const keyPoint = (binary ? key + '. ' : '') + 'The missing ' + unit + ' is “' + word + '”. ' + line
+    const correction = (binary ? key + '. ' : '') + 'The missing ' + unit + ' is “' + word + '”.'
+    const keyPoint = correction + ' ' + line
     return {
       lesson: { explanation, example, question, keyPoints: [key], hint, refs: page.refs },
       evaluate(answer) {
@@ -244,7 +245,10 @@ function recallTasks(objective: Objective, activity: Activity, page: Evidence): 
               )
             : !answer.includes(' ')
         if (definite || skipped.test(answer))
-          return { result: 'incorrect', feedback: 'Check the wording in the source. ' + keyPoint }
+          return {
+            result: 'incorrect',
+            feedback: multiple ? 'Correct answer · ' + letter + '. ' + word : correction,
+          }
         return ungraded('I can only check the exact answer from this passage offline. ' + keyPoint)
       },
     }

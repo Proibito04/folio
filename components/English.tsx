@@ -1,4 +1,5 @@
 import { correctEnglish, pending, storeEnglish, subscribe } from '../lib/correction'
+import { reviewForAttempt } from '../lib/english'
 import type { Actions } from '../lib/client'
 import type { Attempt } from '../lib/types'
 import { useSyncExternalStore, useState } from 'react'
@@ -26,18 +27,23 @@ function Corrections({ english }: { english: English }) {
 }
 
 export function EnglishFeedback({ english }: { english: English }) {
+  const hasCorrections = english.corrections.length > 0
   return (
     <div className={styles.english} lang="it">
       <strong>Il tuo inglese · {clarity[english.clarity]}</strong>
       <small>
         Non influisce sul giudizio dei contenuti.
-        {english.corrections.length > 0 && ' Correzioni salvate in «Errori di inglese».'}
+        {hasCorrections ? ' Correzioni salvate in «Errori di inglese».' : ' Nessuna correzione da segnalare.'}
       </small>
       <Corrections english={english} />
-      <details>
-        <summary>La tua risposta in un inglese da esame</summary>
-        <p lang="en">{english.improved}</p>
-      </details>
+      {hasCorrections && (
+        <details>
+          <summary>La tua risposta con le correzioni</summary>
+          <p className="prose" lang="en">
+            {english.improved}
+          </p>
+        </details>
+      )}
     </div>
   )
 }
@@ -46,7 +52,7 @@ export function EnglishMistakes({ course }: { course: Course }) {
   const [open, setOpen] = useState(false)
   // Keep the original attempt as the only copy, including answers before a retry.
   const entries = course.attempts.flatMap((attempt) => {
-    const english = attempt.review?.english
+    const english = reviewForAttempt(attempt)?.english
     return english?.corrections.length ? [{ attempt, english }] : []
   })
   if (!entries.length) return null
@@ -77,7 +83,7 @@ export function EnglishMistakes({ course }: { course: Course }) {
                     <strong>{attempt.question}</strong>
                     <p className="prose">{attempt.answer}</p>
                     <div>
-                      <strong lang="it">In inglese da esame</strong>
+                      <strong lang="it">Con le correzioni</strong>
                       <p className="prose">{english.improved}</p>
                     </div>
                   </div>
@@ -107,7 +113,8 @@ export function LanguageReview({
     () => pending(attempt.id),
     () => false,
   )
-  if (attempt.review?.english) return <EnglishFeedback english={attempt.review.english} />
+  const english = reviewForAttempt(attempt)?.english
+  if (english) return <EnglishFeedback english={english} />
   if (attempt.review?.lang !== 'en' || !attempt.reasonText || !attempt.exerciseId) return null
   if (busy) return <small role="status">Correzione inglese in corso…</small>
   return (
