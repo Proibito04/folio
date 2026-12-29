@@ -39,3 +39,21 @@ figure.figure figcaption {
   font-size: 16px;
   line-height: 1.6;
 }
+.printed {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.printed img {
+  max-width: 100%;
+  max-height: 105mm;
+}
+.extra > small {
+  margin-bottom: 6px;
+  break-after: avoid;
+}
+@media print {
+  .figure figcaption p {
+    font-size: 14.5px;
+  }
+}

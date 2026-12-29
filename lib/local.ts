@@ -20,10 +20,11 @@ export function database() {
   }
   return globalDb.folioDb
 }
-export function loopback(req: Request) {
+type Incoming = { method: string; headers: Pick<Headers, 'get'> }
+export function loopback(req: Pick<Incoming, 'headers'>) {
   return /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.get('host') || '')
 }
-export function local(req: Request) {
+export function local(req: Incoming) {
   const host = req.headers.get('host')
   if (!host) return false
   const expected = loopback(req) ? 'http://' + host : 'https://' + host

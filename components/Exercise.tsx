@@ -31,7 +31,7 @@ export type Answered = Pick<
   | 'id'
 >
 
-const typeNames: Record<Exercise['type'], string> = {
+export const typeNames: Record<Exercise['type'], string> = {
   choice: 'Scelta multipla',
   choiceJustify: 'Scelta con motivazione',
   cloze: 'Completamento',
@@ -43,7 +43,7 @@ const typeNames: Record<Exercise['type'], string> = {
   case: 'Caso pratico',
 }
 const levels = ['', 'Base', 'Intermedio', 'Avanzato']
-const optionLetter = (index: number) => 'ABCDEF'[index]
+export const optionLetter = (index: number) => 'ABCDEF'[index]
 const truthLabel = (value: boolean, english: boolean) =>
   english ? (value ? 'True' : 'False') : value ? 'Vero' : 'Falso'
 type Options = Extract<Exercise, { type: 'choice' }>['options']
@@ -672,29 +672,7 @@ export function ExerciseCard({
                   )}
                 </>
               )}
-              {e.type === 'order' && (
-                <ol>
-                  {e.steps.map((s) => (
-                    <li key={s}>{s}</li>
-                  ))}
-                </ol>
-              )}
-              {e.type === 'match' &&
-                e.pairs.map((p) => (
-                  <p key={p.left}>
-                    {p.left} → <strong>{p.right}</strong>
-                  </p>
-                ))}
-              {e.type === 'cloze' && (
-                <p>
-                  {e.text.split(/_{3,}/).map((text, i) => (
-                    <span key={i}>
-                      {text}
-                      <strong>{e.gaps[i]?.answer}</strong>
-                    </span>
-                  ))}
-                </p>
-              )}
+              <AnswerKey exercise={e} />
               {!mistake && e.type !== 'choiceJustify' && <p lang={questionLang}>{e.explanation}</p>}
             </section>
           )}
@@ -704,7 +682,36 @@ export function ExerciseCard({
   )
 }
 
-function Correction({
+/** The expected answer of the exercises that are filled in, matched or put in order. */
+export function AnswerKey({ exercise: e }: { exercise: Exercise }) {
+  if (e.type === 'order')
+    return (
+      <ol>
+        {e.steps.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
+      </ol>
+    )
+  if (e.type === 'match')
+    return e.pairs.map((p) => (
+      <p key={p.left}>
+        {p.left} → <strong>{p.right}</strong>
+      </p>
+    ))
+  if (e.type === 'cloze')
+    return (
+      <p>
+        {e.text.split(/_{3,}/).map((text, i) => (
+          <span key={i}>
+            {text}
+            <strong>{e.gaps[i]?.answer}</strong>
+          </span>
+        ))}
+      </p>
+    )
+}
+
+export function Correction({
   options,
   truth,
   explanation,

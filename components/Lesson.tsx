@@ -5,6 +5,8 @@ import type { Actions } from '../lib/client'
 import { lessonPassages } from '../lib/annotations'
 import { teachingPage } from '../lib/source-eligibility'
 import type { PathPart } from '../lib/path'
+import type { Handout } from '../lib/handout'
+import type { Ref } from '../lib/types'
 import { Annotatable } from './Annotations'
 import styles from './Path.module.css'
 import figureStyles from './Lesson.module.css'
@@ -326,24 +328,53 @@ function PageCrop({ url, box }: { url: string; box: FigureBlock['box'] }) {
   )
 }
 
-function LessonFigure({ block, index, actions }: { block: FigureBlock; index: number; actions?: Actions }) {
+const pageImage = (book: string, ref: Ref) =>
+  '/api/path/image?' + new URLSearchParams({ book, source: ref.sourceId, page: String(ref.page) })
+
+/** What a lesson needs on paper, where nothing can be opened or loaded later. */
+export type Printed = Pick<Handout, 'book' | 'pages'>
+
+/** Paper is laid out before any script runs, so the browser crops the page itself. */
+function PrintedFigure({ block, printed }: { block: FigureBlock; printed: Printed }) {
+  const ref = block.refs?.[0]
+  const name = ref && printed.pages[ref.sourceId + ':' + ref.page]
+  if (!ref || !name) return <span className="small muted">Figura non disponibile</span>
+  const [left, top, right, bottom] = block.box
+  const inset = [top, 1000 - right, 1000 - bottom, left].map((n) => n / 10 + '%').join(' ')
+  return (
+    <div className={figureStyles.printed}>
+      <img src={pageImage(printed.book, ref)} alt="" style={{ objectViewBox: `inset(${inset})` }} />
+      <span className={figureStyles.source}>
+        {name} · p. {ref.page}
+      </span>
+    </div>
+  )
+}
+
+function LessonFigure({
+  block,
+  index,
+  actions,
+  printed,
+}: {
+  block: FigureBlock
+  index: number
+  actions?: Actions
+  printed?: Printed
+}) {
   const ref = block.refs?.[0]
   const source = actions && ref && teachingPage(actions.book.course, ref)?.source
   return (
     <figure className={figureStyles.figure}>
-      {actions && ref && source ? (
+      {printed ? (
+        <PrintedFigure block={block} printed={printed} />
+      ) : actions && ref && source ? (
         <button
           type="button"
           onClick={() => actions.source(ref)}
           aria-label={`Apri ${source.name} a pagina ${ref.page}`}
         >
-          <PageCrop
-            url={
-              '/api/path/image?' +
-              new URLSearchParams({ book: actions.book.id, source: ref.sourceId, page: String(ref.page) })
-            }
-            box={block.box}
-          />
+          <PageCrop url={pageImage(actions.book.id, ref)} box={block.box} />
           <span className={figureStyles.source}>
             <FileText size={14} />
             {source.name} · p. {ref.page}
@@ -358,6 +389,31 @@ function LessonFigure({ block, index, actions }: { block: FigureBlock; index: nu
         <Rich text={block.caption} />
       </figcaption>
     </figure>
+  )
+}
+
+/** Folded on screen and always open on paper, where its label stays with what follows. */
+function Extra({
+  title,
+  open,
+  printed,
+  children,
+}: {
+  title: string
+  open?: boolean
+  printed?: Printed
+  children: ReactNode
+}) {
+  return printed ? (
+    <div className={figureStyles.extra}>
+      <small>{title}</small>
+      {children}
+    </div>
+  ) : (
+    <details open={open}>
+      <summary>{title}</summary>
+      {children}
+    </details>
   )
 }
 
@@ -380,6 +436,7 @@ export function LessonView({
   id,
   check,
   theoryFor,
+  printed,
 }: {
   lesson: LessonContent
   actions?: Actions
@@ -390,6 +447,7 @@ export function LessonView({
   check?: (slot: Slot) => ReactNode
   /** Read-only reference for a single exercise objective. */
   theoryFor?: string
+  printed?: Printed
 }) {
   const passages = useMemo(
     () => (part && !theoryFor ? lessonPassages(part, lesson) : []),
@@ -419,7 +477,7 @@ export function LessonView({
           if (block.type === 'check') return check && <Fragment key={key}>{check(block.slot)}</Fragment>
           if (!relevant(block)) return null
           if (block.type === 'figure')
-            return <LessonFigure key={key} block={block} index={i} actions={actions} />
+            return <LessonFigure key={key} block={block} index={i} actions={actions} printed={printed} />
           if (block.type === 'text')
             return (
               <section key={key} data-passage={i}>
@@ -499,22 +557,20 @@ export function LessonView({
         })
         .map((node, i) =>
           node && optionalBlocks?.has(i) ? (
-            <details key={id + '-' + i}>
-              <summary>Approfondisci · facoltativo</summary>
+            <Extra key={id + '-' + i} title="Approfondisci · facoltativo" printed={printed}>
               {node}
-            </details>
+            </Extra>
           ) : (
             node
           ),
         )}
       {lesson.workedExample && relevant(lesson.workedExample) && (
-        <details open={showExample}>
-          <summary>Esempio svolto · facoltativo</summary>
+        <Extra title="Esempio svolto · facoltativo" open={showExample} printed={printed}>
           <section className={styles.example} data-passage="example">
             <strong>{lesson.workedExample.title}</strong>
             <Rich text={lesson.workedExample.text} />
           </section>
-        </details>
+        </Extra>
       )}
       {!theoryFor && summary}
     </div>

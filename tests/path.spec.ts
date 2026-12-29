@@ -1,6 +1,7 @@
 import { completeGroup } from './grouped-choices'
 import { randomUUID } from 'node:crypto'
-import { expect, test, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { expect, test, type Download, type Page } from '@playwright/test'
 import { PDFDocument, rgb } from 'pdf-lib'
 import type { Notebook, Workspace } from '../lib/types'
 
@@ -57,6 +58,68 @@ async function prepareLesson(page: Page, prefix?: string) {
   await expect(page.getByRole('button', { name: 'Studia Limitare i privilegi' })).toBeVisible()
   return name
 }
+
+async function pdfText(download: Download) {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const pdf = await getDocument({ data: new Uint8Array(await readFile(await download.path())) }).promise
+  let text = ''
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const { items } = await (await pdf.getPage(i)).getTextContent()
+    text += items.map((item) => ('str' in item ? item.str + (item.hasEOL ? ' ' : '') : '')).join('') + ' '
+  }
+  const outline = ((await pdf.getOutline()) ?? []).map((entry) => entry.title)
+  return { text: text.replace(/\s+/g, ' '), outline }
+}
+
+test('ready lessons download as a PDF with figures, optional exercises and their solutions', async ({
+  page,
+}) => {
+  // Each download starts another browser on the server.
+  test.slow()
+  await page.setViewportSize({ width: 375, height: 812 })
+  await prepareLesson(page, 'Illustrated')
+  const before = await course(page)
+  await page.getByRole('button', { name: 'Scarica il PDF di Principi di sicurezza' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Scarica in PDF' })
+  await expect(dialog.getByRole('checkbox', { name: 'Principi di sicurezza' })).toBeChecked()
+  const save = async () => {
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      dialog.getByRole('button', { name: 'Scarica', exact: true }).click(),
+    ])
+    await expect(dialog.getByRole('status')).toHaveText('PDF scaricato.')
+    expect(file.suggestedFilename()).toBe('Principi di sicurezza.pdf')
+    return pdfText(file)
+  }
+  const complete = await save()
+  for (const text of [
+    'Limitare i privilegi',
+    'Difendere a strati',
+    'Il permesso di Marta',
+    'slides.pdf · p. 2',
+  ])
+    expect(complete.text).toContain(text)
+  expect(complete.text.indexOf('Vai alle soluzioni')).toBeGreaterThan(0)
+  // The key only appears after every question.
+  expect(complete.text.indexOf('Risposta corretta')).toBeGreaterThan(
+    complete.text.lastIndexOf('Vai alle soluzioni'),
+  )
+  expect(complete.outline).toEqual(expect.arrayContaining(['Limitare i privilegi', 'Soluzioni']))
+  await dialog.getByRole('checkbox', { name: 'Includi esercizi' }).uncheck()
+  const theory = await save()
+  expect(theory.text).toContain('Il permesso di Marta')
+  expect(theory.text).not.toContain('Esercizio 1')
+  expect(theory.outline).not.toContain('Soluzioni')
+  // Reading on paper is not evidence of study.
+  expect(await course(page)).toEqual(before)
+
+  // The printed figure shows the same crop as the lesson: 990 × 371 of the page.
+  const { path } = await (await page.request.get('/api/path?book=' + before.id)).json()
+  await page.goto('/print?' + new URLSearchParams({ book: before.id, module: path.modules[0].id }))
+  await expect(page).toHaveTitle('Principi di sicurezza')
+  const crop = await page.locator('figure img').first().boundingBox()
+  expect(crop!.width / crop!.height).toBeCloseTo(990 / 371, 1)
+})
 
 test('a lesson embeds the cited PDF crop, links to the original and keeps its caption if the image is unavailable', async ({
   page,

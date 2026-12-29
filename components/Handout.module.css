@@ -1,0 +1,155 @@
+/* The page behind each PDF. app/styles.css sets the paper size and page numbers. */
+.handout {
+  max-width: 720px;
+  margin: 0 auto;
+  font-size: 14px;
+}
+.handout h1 {
+  font-size: 32px;
+  margin: 4px 0 24px;
+}
+.handout h2 {
+  font-size: 23px;
+}
+.handout h3 {
+  font-size: 15px;
+}
+.handout h1,
+.handout h2,
+.handout h3 {
+  break-after: avoid;
+}
+.handout small {
+  color: var(--muted);
+}
+.handout a {
+  color: var(--green);
+}
+.handout p,
+.handout li {
+  orphans: 3;
+  widows: 3;
+}
+.handout > article + article {
+  break-before: page;
+}
+.contents {
+  margin-bottom: 40px;
+}
+.contents[data-long='true'] {
+  break-after: page;
+}
+.contents > div {
+  break-inside: avoid;
+}
+.contents strong {
+  display: block;
+  margin: 14px 0 4px;
+}
+.contents div a {
+  display: block;
+  padding: 3px 0 3px 14px;
+}
+.exercises {
+  margin-top: 34px;
+}
+.exercises > section {
+  margin-top: 24px;
+}
+.exercises > a {
+  display: block;
+  break-after: avoid;
+  font-size: 13px;
+}
+.exercises p,
+.exercises li {
+  font-size: 14px;
+  line-height: 1.5;
+}
+/* Blocks rather than a grid, so that a scenario stays with its question. */
+.question > *,
+.solution > * {
+  margin-top: 10px;
+}
+.item {
+  break-inside: avoid;
+}
+.item + .item {
+  margin-top: 18px;
+}
+.item strong p {
+  color: var(--ink);
+}
+.context {
+  break-inside: avoid;
+  break-after: avoid;
+  white-space: pre-line;
+  padding: 10px 14px;
+  border-left: 3px solid var(--edge);
+}
+.options {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.options li {
+  display: flex;
+  gap: 10px;
+  margin-top: 5px;
+}
+.letter {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border: 1px solid var(--control);
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 640;
+}
+.exercises .cloze {
+  line-height: 2.1;
+}
+.pairs {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 20px;
+  break-inside: avoid;
+}
+.pairs ol,
+.steps,
+.solution ol,
+.solution ul {
+  margin-bottom: 0;
+  padding-left: 22px;
+}
+.pairs li,
+.steps li {
+  margin-bottom: 6px;
+}
+.steps {
+  list-style: '☐  ';
+}
+/* Room to answer by hand. */
+.line,
+.lines {
+  height: 26px;
+  border-bottom: 1px solid var(--control);
+}
+.lines {
+  height: 104px;
+  break-inside: avoid;
+  border: none;
+  background: repeating-linear-gradient(transparent 0 25px, var(--control) 25px 26px);
+}
+.pairs ol {
+  margin-top: 0;
+}
+.solution > * {
+  break-inside: avoid;
+}
+.numbered {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+}

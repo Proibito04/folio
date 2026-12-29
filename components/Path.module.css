@@ -859,3 +859,54 @@
     animation-duration: 3s;
   }
 }
+@media print {
+  .lesson {
+    gap: 20px;
+  }
+  .lesson p,
+  .lesson li,
+  .lesson figure {
+    font-size: 14.5px;
+    line-height: 1.6;
+  }
+  .lesson figure,
+  .definition,
+  .example,
+  .pitfall,
+  .summary,
+  .table tr {
+    break-inside: avoid;
+  }
+  /* A box that scrolls cannot continue on the next page. */
+  .lesson pre,
+  .table,
+  .diagram {
+    overflow: visible;
+  }
+  .lesson pre {
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+  .table table {
+    min-width: 0;
+  }
+  .table th,
+  .table td,
+  .table td p {
+    font-size: 13px;
+  }
+  .diagram svg {
+    min-width: 0 !important;
+  }
+  .summary {
+    background: var(--pale);
+    color: var(--deep);
+  }
+  .summary li,
+  .summary p {
+    color: var(--ink);
+  }
+  .summary code {
+    background: var(--card);
+  }
+}

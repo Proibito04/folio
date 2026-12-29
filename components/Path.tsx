@@ -6,6 +6,7 @@ import {
   CalendarDays,
   Check,
   Clock3,
+  Download,
   Pencil,
   RefreshCw,
   Route,
@@ -35,6 +36,7 @@ import { outlineKey, pathLectures, unassignedPages, unassignedReason } from '../
 import { scopedContents, missingObjectives, practiceGaps, practiceNeeds } from '../lib/scope'
 import { ReviewCard } from './ReviewCard'
 import { Depth, UndoScope } from './Depth'
+import { DownloadLessons } from './Download'
 import { Priorities } from './Priorities'
 import {
   buildPlan,
@@ -398,6 +400,8 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
   const editingBase = useRef('')
   const [editing, setEditing] = useState<{ id: string; title: string; lecture: string }[]>()
   const [settings, setSettings] = useState(false)
+  // The module to download first, or none to start from all of them.
+  const [downloading, setDownloading] = useState<{ module?: string }>()
   const [preparing, setPreparing] = useState('')
   // Modules whose pages are being drawn here, before the server can start on them.
   const [drawing, setDrawing] = useState<string[]>([])
@@ -829,6 +833,12 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
               <Pencil size={16} />
               Modifica
             </button>
+            {!draft && Object.keys(contents).length > 0 && (
+              <button className="link" onClick={() => setDownloading({})}>
+                <Download size={16} />
+                Scarica PDF
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1020,7 +1030,7 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
                       storico.
                     </p>
                   )}
-                  {!draft && (ready.length < m.parts.length || job || ready.length === 2 || canAddTests) && (
+                  {!draft && (
                     <div className="row wrap">
                       {canAddTests && (
                         <button
@@ -1106,6 +1116,16 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
                           Modulo intero · 90 min con 10 min di pausa facoltativa
                         </button>
                       )}
+                      {ready.length > 0 && (
+                        <button
+                          className="link"
+                          aria-label={'Scarica il PDF di ' + m.title}
+                          onClick={() => setDownloading({ module: m.id })}
+                        >
+                          <Download size={16} />
+                          PDF
+                        </button>
+                      )}
                     </div>
                   )}
                 </section>
@@ -1148,6 +1168,15 @@ export function PathPage({ navigation, ...actions }: Actions & { navigation: Les
             ))}
           </div>
         </details>
+      )}
+      {downloading && (
+        <DownloadLessons
+          actions={actions}
+          lectures={lectures}
+          contents={contents}
+          initial={downloading.module}
+          close={() => setDownloading(undefined)}
+        />
       )}
       {settings && (
         <PathSettings

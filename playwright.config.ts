@@ -1,9 +1,10 @@
-import { defineConfig } from '@playwright/test'
+import { chromium, defineConfig } from '@playwright/test'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 const baseURL = 'http://127.0.0.1:3178'
+const system = existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined
 export default defineConfig({
   testDir: 'tests',
   testMatch: '**/*.spec.ts',
@@ -12,7 +13,7 @@ export default defineConfig({
   use: {
     channel: 'chromium',
     baseURL,
-    launchOptions: { executablePath: existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined },
+    launchOptions: { executablePath: system },
   },
   webServer: [
     {
@@ -26,6 +27,7 @@ export default defineConfig({
       env: {
         FOLIO_DATA: mkdtempSync(join(tmpdir(), 'folio-e2e-path-' + port + '-')),
         FOLIO_FAKE_OPENAI: '1',
+        FOLIO_CHROMIUM: system ?? chromium.executablePath(),
         NODE_OPTIONS: '--import ' + pathToFileURL('tests/fake-openai.mjs').href,
       },
       url: 'http://127.0.0.1:' + port,
